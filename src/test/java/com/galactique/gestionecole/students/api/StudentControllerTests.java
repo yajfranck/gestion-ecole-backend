@@ -76,7 +76,12 @@ class StudentControllerTests {
 		mockMvc.perform(get(studentUrl(establishment.id()))
 			.with(administrator("can_student_read")))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$", hasSize(2)));
+			.andExpect(jsonPath("$.content", hasSize(2)))
+			.andExpect(jsonPath("$.page").value(0))
+			.andExpect(jsonPath("$.first").value(true))
+			.andExpect(jsonPath("$.last").value(true))
+			.andExpect(jsonPath("$.totalElements").value(2))
+			.andExpect(jsonPath("$.totalPages").value(1));
 
 		mockMvc.perform(get(studentUrl(establishment.id()) + "/" + studentId)
 			.with(administrator("can_student_read")))
@@ -97,6 +102,46 @@ class StudentControllerTests {
 		mockMvc.perform(get(studentUrl(establishment.id()) + "/" + studentId)
 			.with(administrator("can_student_read")))
 			.andExpect(status().isNotFound());
+	}
+
+	@Test
+	void studentListIsPaginatedInAlphabeticalOrder() throws Exception {
+		var establishment = createEstablishment();
+		for (String lastName : new String[] {"Charlie", "Alpha", "Bravo"}) {
+			mockMvc.perform(post(studentUrl(establishment.id()))
+				.with(administrator("can_student_create"))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"firstName\":\"Eve\",\"lastName\":\"" + lastName + "\"}"))
+				.andExpect(status().isCreated());
+		}
+
+		mockMvc.perform(get(studentUrl(establishment.id()) + "?page=1&size=2")
+			.with(administrator("can_student_read")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.content", hasSize(1)))
+			.andExpect(jsonPath("$.content[0].lastName").value("Charlie"))
+			.andExpect(jsonPath("$.page").value(1))
+			.andExpect(jsonPath("$.first").value(false))
+			.andExpect(jsonPath("$.last").value(true))
+			.andExpect(jsonPath("$.totalElements").value(3))
+			.andExpect(jsonPath("$.totalPages").value(2));
+
+		mockMvc.perform(get(studentUrl(establishment.id()) + "?page=5&size=2")
+			.with(administrator("can_student_read")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.content", hasSize(0)))
+			.andExpect(jsonPath("$.last").value(true));
+	}
+
+	@Test
+	void invalidPaginationParametersAreRejected() throws Exception {
+		var establishment = createEstablishment();
+
+		for (String query : new String[] {"?size=0", "?size=101", "?page=-1"}) {
+			mockMvc.perform(get(studentUrl(establishment.id()) + query)
+				.with(administrator("can_student_read")))
+				.andExpect(status().isBadRequest());
+		}
 	}
 
 	@Test

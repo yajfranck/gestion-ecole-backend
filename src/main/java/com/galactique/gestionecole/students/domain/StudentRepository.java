@@ -11,6 +11,8 @@ public interface StudentRepository {
 
 	List<Student> findAllByEstablishmentId(UUID establishmentId);
 
+	StudentPage findPageByEstablishmentId(UUID establishmentId, int page, int size);
+
 	List<Student> findActiveByEstablishmentIdAndIds(UUID establishmentId, List<UUID> studentIds);
 
 	Optional<Student> findByIdAndEstablishmentId(UUID studentId, UUID establishmentId);

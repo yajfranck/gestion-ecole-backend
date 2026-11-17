@@ -5,10 +5,13 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.galactique.gestionecole.students.domain.Student;
+import com.galactique.gestionecole.students.domain.StudentPage;
 import com.galactique.gestionecole.students.domain.StudentRepository;
 
 @Repository
@@ -50,6 +53,16 @@ public class JpaStudentRepositoryAdapter implements StudentRepository {
 	public List<Student> findAllByEstablishmentId(UUID establishmentId) {
 		return jpaRepository.findAllByEstablishmentIdAndEnabledTrueOrderByLastNameAscFirstNameAscStudentNumberAsc(
 			establishmentId).stream().map(this::toDomain).toList();
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public StudentPage findPageByEstablishmentId(UUID establishmentId, int page, int size) {
+		// Même ordre que la liste non paginée ; le numéro d’élève départage les homonymes de façon stable.
+		var pageable = PageRequest.of(page, size, Sort.by("lastName", "firstName", "studentNumber"));
+		var result = jpaRepository.findAllByEstablishmentIdAndEnabledTrue(establishmentId, pageable);
+		return new StudentPage(result.getContent().stream().map(this::toDomain).toList(), page, size,
+			result.getTotalElements());
 	}
 
 	@Override

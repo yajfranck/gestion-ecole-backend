@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
@@ -15,6 +17,8 @@ public interface StudentJpaRepository extends JpaRepository<StudentEntity, UUID>
 
 	List<StudentEntity> findAllByEstablishmentIdAndEnabledTrueOrderByLastNameAscFirstNameAscStudentNumberAsc(
 		UUID establishmentId);
+
+	Page<StudentEntity> findAllByEstablishmentIdAndEnabledTrue(UUID establishmentId, Pageable pageable);
 
 	List<StudentEntity> findAllByEstablishmentIdAndIdInAndEnabledTrue(UUID establishmentId, List<UUID> ids);
 

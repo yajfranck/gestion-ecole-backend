@@ -14,10 +14,13 @@ import com.galactique.gestionecole.establishments.domain.Establishment;
 import com.galactique.gestionecole.licenses.application.LicenseApplicationService;
 import com.galactique.gestionecole.licenses.domain.LicenseFeature;
 import com.galactique.gestionecole.students.domain.Student;
+import com.galactique.gestionecole.students.domain.StudentPage;
 import com.galactique.gestionecole.students.domain.StudentRepository;
 
 @Service
 public class StudentApplicationService {
+	private static final int MAX_PAGE_SIZE = 100;
+
 	private final StudentRepository studentRepository;
 	private final EmployeeApplicationService employeeApplicationService;
 	private final LicenseApplicationService licenseApplicationService;
@@ -45,6 +48,15 @@ public class StudentApplicationService {
 	public List<Student> findAll(UUID establishmentId, EmployeeActor actor) {
 		requireAccessibleEstablishment(establishmentId, actor);
 		return studentRepository.findAllByEstablishmentId(establishmentId);
+	}
+
+	@Transactional(readOnly = true)
+	public StudentPage findPage(UUID establishmentId, int page, int size, EmployeeActor actor) {
+		requireAccessibleEstablishment(establishmentId, actor);
+		if (page < 0 || size < 1 || size > MAX_PAGE_SIZE) {
+			throw new InvalidStudentPageException();
+		}
+		return studentRepository.findPageByEstablishmentId(establishmentId, page, size);
 	}
 
 	@Transactional(readOnly = true)

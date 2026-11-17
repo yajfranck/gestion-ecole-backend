@@ -1,6 +1,5 @@
 package com.galactique.gestionecole.students.api.controller;
 
-import java.util.List;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
@@ -13,10 +12,12 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.galactique.gestionecole.employees.application.EmployeeActor;
+import com.galactique.gestionecole.shared.api.dto.PageResponse;
 import com.galactique.gestionecole.students.api.dto.CreateStudentRequest;
 import com.galactique.gestionecole.students.api.dto.StudentResponse;
 import com.galactique.gestionecole.students.api.dto.UpdateStudentRequest;
@@ -24,6 +25,7 @@ import com.galactique.gestionecole.students.application.CreateStudentCommand;
 import com.galactique.gestionecole.students.application.StudentApplicationService;
 import com.galactique.gestionecole.students.application.UpdateStudentCommand;
 import com.galactique.gestionecole.students.domain.Student;
+import com.galactique.gestionecole.students.domain.StudentPage;
 
 import jakarta.validation.Valid;
 
@@ -36,13 +38,16 @@ public class StudentController {
 		this.studentApplicationService = studentApplicationService;
 	}
 
-	/** Retourne les élèves actifs d’un établissement. */
+	/** Retourne une page d’élèves actifs d’un établissement. */
 	@GetMapping
 	@PreAuthorize("hasAuthority('can_student_read')")
-	public List<StudentResponse> getStudents(@PathVariable UUID establishmentId, Authentication authentication) {
-		return studentApplicationService.findAll(establishmentId, toActor(authentication)).stream()
-			.map(StudentResponse::from)
-			.toList();
+	public PageResponse<StudentResponse> getStudents(@PathVariable UUID establishmentId,
+		@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size,
+		Authentication authentication) {
+		StudentPage students = studentApplicationService.findPage(establishmentId, page, size,
+			toActor(authentication));
+		return PageResponse.of(students.content().stream().map(StudentResponse::from).toList(),
+			students.page(), students.size(), students.totalElements());
 	}
 
 	/** Crée une fiche élève dans l’établissement. */

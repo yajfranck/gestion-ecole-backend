@@ -7,6 +7,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
+import com.galactique.gestionecole.students.application.InvalidStudentPageException;
 import com.galactique.gestionecole.students.application.StudentAccessDeniedException;
 import com.galactique.gestionecole.students.application.StudentConflictException;
 import com.galactique.gestionecole.students.application.StudentNotFoundException;
@@ -26,6 +27,11 @@ public class StudentExceptionHandler {
 	@ExceptionHandler({StudentConflictException.class, DataIntegrityViolationException.class})
 	ResponseEntity<ProblemDetail> handleConflict() {
 		return problem(HttpStatus.CONFLICT, "Student number already exists in this establishment");
+	}
+
+	@ExceptionHandler(InvalidStudentPageException.class)
+	ResponseEntity<ProblemDetail> handleInvalidPage(InvalidStudentPageException exception) {
+		return problem(HttpStatus.BAD_REQUEST, exception.getMessage());
 	}
 
 	@ExceptionHandler(IllegalArgumentException.class)
