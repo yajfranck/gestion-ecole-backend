@@ -31,3 +31,10 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Claude Code : préférences et état privés ###
+.claude/settings.local.json
+CLAUDE.local.md
+.claude/agent-memory-local/
+.claude/worktrees/
+.claude/**/__pycache__/
