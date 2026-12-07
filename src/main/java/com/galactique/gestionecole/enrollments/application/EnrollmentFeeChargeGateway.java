@@ -6,5 +6,5 @@ import java.util.List;
 
 public interface EnrollmentFeeChargeGateway {
 	List<EnrollmentPaymentReceipt> applyFeesAndRecordPayments(Enrollment enrollment,
-		List<EnrollmentPaymentInput> payments, EmployeeActor actor);
+		List<EnrollmentPaymentInput> payments, List<EnrollmentFinancialSelection> financialSelections, EmployeeActor actor);
 }

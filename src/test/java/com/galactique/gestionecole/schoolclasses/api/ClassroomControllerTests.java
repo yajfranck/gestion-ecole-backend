@@ -92,7 +92,7 @@ class ClassroomControllerTests {
 		mvc.perform(post(fixture.enrollments()).with(admin("can_enrollment_create"))
 			.contentType(MediaType.APPLICATION_JSON).content(enrollment(fixture, studentId, secondId)))
 			.andExpect(status().isNotFound());
-		mvc.perform(delete(fixture.classUrl()).with(admin("can_school_class_delete"))).andExpect(status().isNoContent());
+		mvc.perform(delete(fixture.classItemUrl()).with(admin("can_school_class_delete"))).andExpect(status().isNoContent());
 		mvc.perform(get(fixture.rooms()).with(admin("can_school_class_read"))).andExpect(status().isNotFound());
 	}
 
@@ -158,14 +158,14 @@ class ClassroomControllerTests {
 		Fixture foreign = fixture();
 		String room = firstClassroom(fixture);
 		String foreignRoom = firstClassroom(foreign);
-		var otherClass = catalog.createClass(fixture.schoolId(), fixture.yearId(),
+		var otherClass = catalog.createClass(fixture.schoolId(),
 			new CreateSchoolClassCommand("OTHER", "Other class", null), new EmployeeActor("admin-tech"));
 		var otherClassroom = catalog.createClassroom(fixture.schoolId(), fixture.yearId(), otherClass.id(),
 			"A", "Other class A", 40, new EmployeeActor("admin-tech"));
 		String otherRoom = otherClassroom.id().toString();
 		var otherYear = years.save(fixture.schoolId(), "2027-2028", LocalDate.of(2027, 9, 1), LocalDate.of(2028, 6, 30));
-		var nextClass = catalog.createClass(fixture.schoolId(), otherYear.id(),
-			new CreateSchoolClassCommand("6", "Sixième", null), new EmployeeActor("admin-tech"));
+		var nextClass = catalog.createClass(fixture.schoolId(),
+			new CreateSchoolClassCommand("5", "Cinquième", null), new EmployeeActor("admin-tech"));
 		var nextClassroom = catalog.createClassroom(fixture.schoolId(), otherYear.id(), nextClass.id(),
 			"A", "Sixième A", 40, new EmployeeActor("admin-tech"));
 		String nextRoom = nextClassroom.id().toString();
@@ -209,7 +209,7 @@ class ClassroomControllerTests {
 		var school = LicensedEstablishmentFixture.create(schools, licenses,
 			"ROOM-" + UUID.randomUUID().toString().substring(0, 8), "Classroom School");
 		var year = years.save(school.id(), "2026-2027", LocalDate.of(2026, 9, 1), LocalDate.of(2027, 6, 30));
-		var schoolClass = catalog.createClass(school.id(), year.id(),
+		var schoolClass = catalog.createClass(school.id(),
 			new CreateSchoolClassCommand("6", "Sixième", null), new EmployeeActor("admin-tech"));
 		catalog.createClassroom(school.id(), year.id(), schoolClass.id(), "A", "Sixième A", 40,
 			new EmployeeActor("admin-tech"));
@@ -242,6 +242,7 @@ class ClassroomControllerTests {
 	private record Fixture(UUID schoolId, UUID yearId, UUID classId) {
 		String yearUrl() { return "/api/v1/establishments/" + schoolId + "/school-years/" + yearId; }
 		String classUrl() { return yearUrl() + "/classes/" + classId; }
+		String classItemUrl() { return "/api/v1/establishments/" + schoolId + "/classes/" + classId; }
 		String rooms() { return classUrl() + "/classrooms"; }
 		String enrollments() { return yearUrl() + "/enrollments"; }
 	}

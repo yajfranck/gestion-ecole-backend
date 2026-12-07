@@ -12,20 +12,16 @@ import jakarta.persistence.LockModeType;
 public interface SchoolClassJpaRepository extends JpaRepository<SchoolClassEntity, UUID> {
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("SELECT c FROM SchoolClassEntity c WHERE c.id = :id AND c.establishmentId = :establishmentId "
-		+ "AND c.academicYearId = :academicYearId AND c.enabled = true")
-	Optional<SchoolClassEntity> findForUpdate(UUID id, UUID establishmentId, UUID academicYearId);
-	boolean existsByAcademicYearIdAndCodeIgnoreCase(UUID academicYearId, String code);
+		+ "AND c.enabled = true")
+	Optional<SchoolClassEntity> findForUpdate(UUID id, UUID establishmentId);
 
-	boolean existsByAcademicYearIdAndCodeIgnoreCaseAndIdNot(UUID academicYearId, String code, UUID id);
+	boolean existsByEstablishmentIdAndCodeIgnoreCase(UUID establishmentId, String code);
 
-	List<SchoolClassEntity> findAllByEstablishmentIdAndAcademicYearIdAndEnabledTrueOrderByNameAsc(
-		UUID establishmentId, UUID academicYearId);
+	boolean existsByEstablishmentIdAndCodeIgnoreCaseAndIdNot(UUID establishmentId, String code, UUID id);
+
+	List<SchoolClassEntity> findAllByEstablishmentIdAndEnabledTrueOrderByNameAsc(UUID establishmentId);
 
 	Optional<SchoolClassEntity> findByIdAndEstablishmentIdAndEnabledTrue(UUID id, UUID establishmentId);
 
-	Optional<SchoolClassEntity> findByIdAndEstablishmentIdAndAcademicYearIdAndEnabledTrue(
-		UUID id, UUID establishmentId, UUID academicYearId);
-
-	Optional<SchoolClassEntity> findByIdAndEstablishmentIdAndAcademicYearId(
-		UUID id, UUID establishmentId, UUID academicYearId);
+	Optional<SchoolClassEntity> findByIdAndEstablishmentId(UUID id, UUID establishmentId);
 }

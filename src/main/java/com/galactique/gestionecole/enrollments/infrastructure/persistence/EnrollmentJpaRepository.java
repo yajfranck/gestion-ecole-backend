@@ -7,9 +7,13 @@ import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface EnrollmentJpaRepository extends JpaRepository<EnrollmentEntity, UUID> {
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("select e from EnrollmentEntity e where e.id=:id and e.establishmentId=:school and e.academicYearId=:year and e.status='ACTIVE'")
+    Optional<EnrollmentEntity> findActiveForUpdate(@org.springframework.data.repository.query.Param("school") UUID school,
+        @org.springframework.data.repository.query.Param("year") UUID year,@org.springframework.data.repository.query.Param("id") UUID id);
 	Optional<EnrollmentEntity> findByIdAndEstablishmentIdAndAcademicYearId(UUID id, UUID establishmentId, UUID academicYearId);
 	boolean existsByStudentIdAndAcademicYearId(UUID studentId, UUID academicYearId);
-	long countByClassroomId(UUID classroomId);
+	long countByClassroomIdAndStatus(UUID classroomId, String status);
 
 	List<EnrollmentEntity> findAllByEstablishmentIdAndAcademicYearIdOrderByCreatedAtAsc(
 		UUID establishmentId, UUID academicYearId);

@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.EntityGraph;
 
 public interface TuitionFeeJpaRepository extends JpaRepository<TuitionFeeEntity, UUID> {
+	boolean existsByEstablishmentIdAndFeeTypeId(UUID establishmentId, UUID feeTypeId);
 	@EntityGraph(attributePaths = "schoolClasses")
 	List<TuitionFeeEntity> findAllByEstablishmentIdAndAcademicYearIdOrderByCreatedAtAsc(
 		UUID establishmentId, UUID academicYearId);

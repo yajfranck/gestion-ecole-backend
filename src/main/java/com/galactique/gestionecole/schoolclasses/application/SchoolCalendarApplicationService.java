@@ -19,6 +19,7 @@ import com.galactique.gestionecole.schoolclasses.domain.AcademicPeriod;
 import com.galactique.gestionecole.schoolclasses.domain.AcademicPeriodRepository;
 import com.galactique.gestionecole.schoolclasses.domain.AcademicYear;
 import com.galactique.gestionecole.schoolclasses.domain.AcademicYearRepository;
+import com.galactique.gestionecole.tuition.application.TuitionFeeTypeProvisioningService;
 
 @Service
 public class SchoolCalendarApplicationService {
@@ -27,17 +28,20 @@ public class SchoolCalendarApplicationService {
 	private final EmployeeApplicationService employeeApplicationService;
 	private final LicenseApplicationService licenseApplicationService;
 	private final GuardianApplicationService guardianApplicationService;
+	private final TuitionFeeTypeProvisioningService feeTypeProvisioningService;
 
 	public SchoolCalendarApplicationService(
 		AcademicYearRepository academicYearRepository,
 		AcademicPeriodRepository academicPeriodRepository,
 		EmployeeApplicationService employeeApplicationService,
-		LicenseApplicationService licenseApplicationService, GuardianApplicationService guardianApplicationService) {
+		LicenseApplicationService licenseApplicationService, GuardianApplicationService guardianApplicationService,
+		TuitionFeeTypeProvisioningService feeTypeProvisioningService) {
 		this.academicYearRepository = academicYearRepository;
 		this.academicPeriodRepository = academicPeriodRepository;
 		this.employeeApplicationService = employeeApplicationService;
 		this.licenseApplicationService = licenseApplicationService;
 		this.guardianApplicationService = guardianApplicationService;
+		this.feeTypeProvisioningService = feeTypeProvisioningService;
 	}
 
 	@Transactional(readOnly = true)
@@ -62,7 +66,9 @@ public class SchoolCalendarApplicationService {
 			throw new AcademicCalendarConflictException();
 		}
 		try {
-			return academicYearRepository.save(establishmentId, command.name(), command.startsOn(), command.endsOn());
+			AcademicYear year = academicYearRepository.save(establishmentId, command.name(), command.startsOn(), command.endsOn());
+			feeTypeProvisioningService.provisionDefaults(establishmentId);
+			return year;
 		} catch (DataIntegrityViolationException exception) {
 			throw new AcademicCalendarConflictException();
 		}

@@ -64,7 +64,7 @@ public class EnrollmentApplicationService {
 		UUID schoolClassId, UUID classroomId, EmployeeActor actor) {
 		validateAcademicYear(establishmentId, academicYearId, actor);
 		try {
-			schoolCatalogApplicationService.findClass(establishmentId, academicYearId, schoolClassId, actor);
+			schoolCatalogApplicationService.findClassInYear(establishmentId, academicYearId, schoolClassId, actor);
 			if (classroomId != null) {
 				schoolCatalogApplicationService.findClassroom(establishmentId, academicYearId, schoolClassId, classroomId, actor);
 			}
@@ -76,7 +76,7 @@ public class EnrollmentApplicationService {
 		List<Student> students = new java.util.ArrayList<>();
 		for (Enrollment enrollment : enrollmentRepository.findAllByEstablishmentIdAndAcademicYearId(
 			establishmentId, academicYearId)) {
-			if (!enrollment.schoolClassId().equals(schoolClassId)) {
+			if (!enrollment.active() || !enrollment.schoolClassId().equals(schoolClassId)) {
 				continue;
 			}
 			if (classroomId != null && !enrollment.classroomId().equals(classroomId)) {
@@ -98,14 +98,14 @@ public class EnrollmentApplicationService {
 		UUID schoolClassId, EmployeeActor actor) {
 		validateAcademicYear(establishmentId, academicYearId, actor);
 		try {
-			schoolCatalogApplicationService.findClass(establishmentId, academicYearId, schoolClassId, actor);
+			schoolCatalogApplicationService.findClassInYear(establishmentId, academicYearId, schoolClassId, actor);
 		} catch (SchoolCatalogNotFoundException exception) {
 			throw new EnrollmentNotFoundException();
 		} catch (SchoolCatalogAccessDeniedException exception) {
 			throw new EnrollmentAccessDeniedException();
 		}
 		return enrollmentRepository.findAllByEstablishmentIdAndAcademicYearIdAndSchoolClassId(
-			establishmentId, academicYearId, schoolClassId);
+			establishmentId, academicYearId, schoolClassId).stream().filter(Enrollment::active).toList();
 	}
 
 	@Transactional(readOnly = true)
@@ -152,7 +152,7 @@ public class EnrollmentApplicationService {
 		try {
 			Enrollment enrollment = enrollmentRepository.save(establishmentId, command.studentId(), academicYearId,
 				command.schoolClassId(), classroom.id(), command.acceptAdvance(), actor.username());
-			var payments = enrollmentFeeChargeGateway.applyFeesAndRecordPayments(enrollment, command.payments(), actor);
+			var payments = enrollmentFeeChargeGateway.applyFeesAndRecordPayments(enrollment, command.payments(), command.financialSelections(), actor);
 			return new EnrollmentCreationResult(enrollment, payments);
 		} catch (DataIntegrityViolationException exception) {
 			throw new EnrollmentConflictException();
@@ -165,10 +165,13 @@ public class EnrollmentApplicationService {
 		validateAcademicYear(establishmentId, academicYearId, actor);
 		Enrollment enrollment = enrollmentRepository.findById(establishmentId, academicYearId, enrollmentId)
 			.orElseThrow(EnrollmentNotFoundException::new);
+        if (!enrollment.active()) { throw new EnrollmentConflictException(); }
 		try {
 			studentApplicationService.findById(establishmentId, enrollment.studentId(), actor);
 			var classroom = schoolCatalogApplicationService.resolveEnrollmentClassroom(establishmentId, academicYearId,
 				enrollment.schoolClassId(), classroomId, actor);
+            enrollment = enrollmentRepository.findActiveForUpdate(establishmentId,academicYearId,enrollmentId)
+                .orElseThrow(EnrollmentConflictException::new);
 			if (!classroom.id().equals(enrollment.classroomId())) {
 				ensureClassroomCapacity(classroom);
 			}

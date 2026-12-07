@@ -26,6 +26,7 @@ import com.galactique.gestionecole.employees.domain.Employee;
 import com.galactique.gestionecole.employees.domain.EmployeeRepository;
 import com.galactique.gestionecole.establishments.domain.Establishment;
 import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
+import com.galactique.gestionecole.establishments.domain.EstablishmentType;
 import com.galactique.gestionecole.guardians.domain.GuardianRepository;
 import com.galactique.gestionecole.positions.domain.PositionRepository;
 import com.galactique.gestionecole.security.domain.Permission;
@@ -222,7 +223,7 @@ class EstablishmentVisibilityControllerTests {
 	}
 
 	private Establishment school() {
-		return schools.save("VIS-" + UUID.randomUUID(), "Visibility school");
+		return schools.save("VIS-" + UUID.randomUUID(), "Visibility school", Set.of(EstablishmentType.PRIMAIRE));
 	}
 
 	private String localRole(UUID schoolId, String permission) {

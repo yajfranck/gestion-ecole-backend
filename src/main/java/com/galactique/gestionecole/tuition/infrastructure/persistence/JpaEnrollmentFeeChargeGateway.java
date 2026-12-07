@@ -11,6 +11,10 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.galactique.gestionecole.enrollments.application.EnrollmentFeeChargeGateway;
+import com.galactique.gestionecole.enrollments.application.EnrollmentFinancialSelection;
+import com.galactique.gestionecole.tuition.application.PaymentScheduleManager;
+import com.galactique.gestionecole.tuition.application.PaymentScheduleApplicationService;
+import com.galactique.gestionecole.tuition.domain.PaymentScheduleRepository;
 import com.galactique.gestionecole.enrollments.application.EnrollmentAccessDeniedException;
 import com.galactique.gestionecole.enrollments.application.EnrollmentNotFoundException;
 import com.galactique.gestionecole.enrollments.application.EnrollmentPaymentConflictException;
@@ -37,26 +41,31 @@ public class JpaEnrollmentFeeChargeGateway implements EnrollmentFeeChargeGateway
 	private final StudentRepository studentRepository;
 	private final TuitionPaymentRecorder paymentRecorder;
 	private final LicenseApplicationService licenseApplicationService;
+	private final PaymentScheduleManager schedules;
+	private final PaymentScheduleRepository scheduleRepository;
 
 	public JpaEnrollmentFeeChargeGateway(TuitionRepository tuitionRepository,
 		StudentRepository studentRepository, TuitionPaymentRecorder paymentRecorder,
-		LicenseApplicationService licenseApplicationService) {
+		LicenseApplicationService licenseApplicationService, PaymentScheduleManager schedules, PaymentScheduleRepository scheduleRepository) {
 		this.tuitionRepository = tuitionRepository;
 		this.studentRepository = studentRepository;
 		this.paymentRecorder = paymentRecorder;
 		this.licenseApplicationService = licenseApplicationService;
+		this.schedules = schedules;
+		this.scheduleRepository = scheduleRepository;
 	}
 
 	@Override
 	@Transactional
 	public List<EnrollmentPaymentReceipt> applyFeesAndRecordPayments(Enrollment enrollment,
-		List<EnrollmentPaymentInput> payments, EmployeeActor actor) {
+		List<EnrollmentPaymentInput> payments, List<EnrollmentFinancialSelection> financialSelections, EmployeeActor actor) {
+		var selections = PaymentScheduleApplicationService.selectionMap(financialSelections);
 		List<TuitionFee> fees = tuitionRepository.findFees(enrollment.establishmentId(), enrollment.academicYearId())
 			.stream().filter(TuitionFee::enabled)
 			.filter(fee -> fee.studentId() == null || fee.studentId().equals(enrollment.studentId()))
 			.filter(fee -> fee.schoolClassIds().isEmpty() || fee.schoolClassIds().contains(enrollment.schoolClassId())).toList();
 		if (fees.isEmpty()) {
-			if (!payments.isEmpty()) { throw new EnrollmentNotFoundException(); }
+			if (!payments.isEmpty() || !selections.isEmpty()) { throw new EnrollmentNotFoundException(); }
 			return List.of();
 		}
 		if (!licenseApplicationService.canAccessFeature(enrollment.establishmentId(), LicenseFeature.TUITION,
@@ -71,6 +80,7 @@ public class JpaEnrollmentFeeChargeGateway implements EnrollmentFeeChargeGateway
 			}
 			if (!applicableIds.contains(payment.feeId())) { throw new EnrollmentNotFoundException(); }
 		}
+		if (!applicableIds.containsAll(selections.keySet())) { throw new EnrollmentNotFoundException(); }
 		var student = studentRepository.findByIdAndEstablishmentId(
 			enrollment.studentId(), enrollment.establishmentId()).orElseThrow();
 		for (TuitionFee fee : fees) {
@@ -84,10 +94,19 @@ public class JpaEnrollmentFeeChargeGateway implements EnrollmentFeeChargeGateway
 			.collect(Collectors.toMap(StudentFeeCharge::feeId, Function.identity()));
 		List<EnrollmentPaymentReceipt> receipts = new ArrayList<>();
 		try {
+            for (StudentFeeCharge charge : chargesByFee.values()) {
+                schedules.initialize(charge, enrollment, selections.get(charge.feeId()), true, actor.username());
+            }
+            // Recurring plans and discounts change only this new charge's snapshot.
+            chargesByFee = tuitionRepository.findChargesForStudentAndYear(enrollment.establishmentId(),
+                enrollment.studentId(), enrollment.academicYearId()).stream()
+                .filter(charge -> applicableIds.contains(charge.feeId()))
+                .collect(Collectors.toMap(StudentFeeCharge::feeId, Function.identity()));
 			for (EnrollmentPaymentInput input : payments) {
 				var charge = chargesByFee.get(input.feeId());
 				var result = paymentRecorder.record(enrollment.establishmentId(), enrollment.studentId(), charge.id(),
-					input.amount(), input.paymentMethodCode(), input.reference(), actor.username());
+					input.amount(), input.paymentMethodCode(), input.reference(), actor.username(),
+                        schedules.enrollmentAllocations(enrollment.establishmentId(),enrollment.studentId(),charge.id(),input.amount()));
 				var payment = result.payment();
 				receipts.add(new EnrollmentPaymentReceipt(payment.id(), input.feeId(), charge.id(), payment.receiptNumber(),
 					payment.amount(), payment.currency(), payment.paymentMethodCode(), payment.paymentMethodName(),
@@ -101,15 +120,29 @@ public class JpaEnrollmentFeeChargeGateway implements EnrollmentFeeChargeGateway
 			throw new EnrollmentPaymentConflictException();
 		}
 		boolean hasPayment = false;
-		List<UUID> unpaidFees = new ArrayList<>();
-		for (StudentFeeCharge charge : chargesByFee.values()) {
-			var paid = tuitionRepository.sumPayments(charge.id());
-			hasPayment |= paid.signum() > 0;
-			if (paid.compareTo(charge.amount()) < 0) { unpaidFees.add(charge.feeId()); }
-		}
-		if (!hasPayment || !enrollment.advanceAccepted() && !unpaidFees.isEmpty()) {
-			throw new EnrollmentPaymentRequiredException(unpaidFees);
-		}
+        boolean hasLegacyFees = false;
+        boolean legacyBalanceRemaining = false;
+        List<UUID> unpaidFees = new ArrayList<>();
+        for (StudentFeeCharge charge : chargesByFee.values()) {
+            var paid = tuitionRepository.sumPayments(charge.id());
+            hasPayment |= paid.signum() > 0;
+            var schedule = scheduleRepository.schedule(enrollment.establishmentId(),enrollment.studentId(),charge.id()).orElseThrow();
+            if (schedule.legacy() && charge.amount().signum() > 0) {
+                hasLegacyFees = true;
+                if (paid.compareTo(charge.amount()) < 0) { legacyBalanceRemaining = true; unpaidFees.add(charge.feeId()); }
+            } else if (paid.compareTo(schedule.minimumAtEnrollment()) < 0
+                || schedule.minimumAtEnrollment().signum()>0 && scheduleRepository.installments(enrollment.establishmentId(),enrollment.studentId(),charge.id()).stream()
+                    .anyMatch(item->item.requiredAtEnrollment() && item.balance().signum()>0)) { unpaidFees.add(charge.feeId()); }
+        }
+        boolean unmetNewMinimum = chargesByFee.values().stream().anyMatch(charge -> {
+            var schedule = scheduleRepository.schedule(enrollment.establishmentId(),enrollment.studentId(),charge.id()).orElseThrow();
+            return !schedule.legacy() && (tuitionRepository.sumPayments(charge.id()).compareTo(schedule.minimumAtEnrollment()) < 0
+                || schedule.minimumAtEnrollment().signum()>0 && scheduleRepository.installments(enrollment.establishmentId(),enrollment.studentId(),charge.id()).stream()
+                    .anyMatch(item->item.requiredAtEnrollment() && item.balance().signum()>0));
+        });
+        if (hasLegacyFees && (!hasPayment || !enrollment.advanceAccepted() && legacyBalanceRemaining) || unmetNewMinimum) {
+            throw new EnrollmentPaymentRequiredException(unpaidFees);
+        }
 		return List.copyOf(receipts);
 	}
 }

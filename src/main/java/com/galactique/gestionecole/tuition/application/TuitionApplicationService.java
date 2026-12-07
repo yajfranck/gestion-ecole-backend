@@ -36,6 +36,7 @@ import com.galactique.gestionecole.students.application.StudentApplicationServic
 import com.galactique.gestionecole.students.application.StudentNotFoundException;
 import com.galactique.gestionecole.students.domain.Student;
 import com.galactique.gestionecole.tuition.domain.StudentFeeCharge;
+import com.galactique.gestionecole.tuition.domain.DefaultTuitionFeeType;
 import com.galactique.gestionecole.tuition.domain.TuitionFee;
 import com.galactique.gestionecole.tuition.domain.TuitionFeeDraft;
 import com.galactique.gestionecole.tuition.domain.TuitionFeeType;
@@ -54,6 +55,8 @@ public class TuitionApplicationService {
 	private final EnrollmentApplicationService enrollmentApplicationService;
 	private final LicenseApplicationService licenseApplicationService;
 	private final TuitionPaymentRecorder paymentRecorder;
+	private final PaymentScheduleManager paymentSchedules;
+	private final com.galactique.gestionecole.tuition.domain.PaymentScheduleRepository scheduleRepository;
 
 	public TuitionApplicationService(TuitionRepository tuitionRepository,
 		EmployeeApplicationService employeeApplicationService,
@@ -61,7 +64,8 @@ public class TuitionApplicationService {
 		SchoolCalendarApplicationService schoolCalendarApplicationService,
 		SchoolCatalogApplicationService schoolCatalogApplicationService,
 		EnrollmentApplicationService enrollmentApplicationService,
-		LicenseApplicationService licenseApplicationService, TuitionPaymentRecorder paymentRecorder) {
+		LicenseApplicationService licenseApplicationService, TuitionPaymentRecorder paymentRecorder,
+		PaymentScheduleManager paymentSchedules, com.galactique.gestionecole.tuition.domain.PaymentScheduleRepository scheduleRepository) {
 		this.tuitionRepository = tuitionRepository;
 		this.employeeApplicationService = employeeApplicationService;
 		this.studentApplicationService = studentApplicationService;
@@ -70,6 +74,8 @@ public class TuitionApplicationService {
 		this.enrollmentApplicationService = enrollmentApplicationService;
 		this.licenseApplicationService = licenseApplicationService;
 		this.paymentRecorder = paymentRecorder;
+		this.paymentSchedules = paymentSchedules;
+		this.scheduleRepository = scheduleRepository;
 	}
 
 	@Transactional(readOnly = true)
@@ -92,7 +98,7 @@ public class TuitionApplicationService {
 		String normalizedName = required(command.name(), "name", 120);
 		BigDecimal normalizedAmount = normalizeAmount(command.amount());
 		String normalizedCurrency = normalizeCurrency(command.currency());
-		var feeType = tuitionRepository.findFeeType(command.feeTypeId(), establishmentId)
+		var feeType = tuitionRepository.findFeeTypeForUpdate(command.feeTypeId(), establishmentId)
 			.filter(TuitionFeeType::enabled).orElseThrow(TuitionNotFoundException::new);
 		List<UUID> schoolClassIds = resolveSchoolClassIds(command);
 		if (command.dueDate() == null || command.dueDate().isBefore(year.startsOn())
@@ -102,7 +108,7 @@ public class TuitionApplicationService {
 		}
 		try {
 			for (UUID schoolClassId : schoolClassIds) {
-				schoolCatalogApplicationService.findClass(
+				schoolCatalogApplicationService.findClassInYear(
 					establishmentId, academicYearId, schoolClassId, actor);
 			}
 			if (command.studentId() != null) {
@@ -122,6 +128,9 @@ public class TuitionApplicationService {
 		} catch (DataIntegrityViolationException exception) {
 			throw new TuitionConflictException();
 		}
+        if (command.paymentTerms() != null) {
+            paymentSchedules.createFeePlan(fee, command.paymentTerms(), actor.username());
+        }
 		int createdCharges = applyFeeToCurrentEnrollments(fee, actor);
 		if (command.studentId() != null && createdCharges == 0) {
 			throw new TuitionValidationException("The selected student must have an active enrollment in this academic year");
@@ -200,15 +209,7 @@ public class TuitionApplicationService {
 			.orElseThrow(TuitionNotFoundException::new);
 		StudentFeeCharge charge = tuitionRepository.findChargesForStudentAndYear(establishmentId, payment.studentId(), academicYearId).stream()
 			.filter(item -> item.id().equals(payment.chargeId())).findFirst().orElseThrow(TuitionNotFoundException::new);
-		BigDecimal paidThroughReceipt = BigDecimal.ZERO;
-		for (TuitionPayment recordedPayment : tuitionRepository.findPayments(charge.id()).stream()
-			.sorted(java.util.Comparator.comparing(transaction -> transaction.receiptNumber())).toList()) {
-			paidThroughReceipt = paidThroughReceipt.add(recordedPayment.amount());
-			if (recordedPayment.id().equals(payment.id())) {
-				break;
-			}
-		}
-		return new Receipt(payment, charge, charge.amount().subtract(paidThroughReceipt));
+        return new Receipt(payment, charge, payment.balanceAfterPayment());
 	}
 
 	@Transactional(readOnly = true)
@@ -249,7 +250,8 @@ public class TuitionApplicationService {
 		if (!normalizedCode.matches("[A-Z][A-Z0-9_]*")) {
 			throw new TuitionValidationException("Fee type code must use uppercase letters, numbers, and underscores");
 		}
-		if (tuitionRepository.feeTypeCodeExists(establishmentId, normalizedCode)
+		if (DefaultTuitionFeeType.isReserved(normalizedCode, normalizedName)
+			|| tuitionRepository.feeTypeCodeExists(establishmentId, normalizedCode)
 			|| tuitionRepository.feeTypeNameExists(establishmentId, normalizedName)) {
 			throw new TuitionConflictException();
 		}
@@ -263,10 +265,12 @@ public class TuitionApplicationService {
 	@Transactional
 	public TuitionFeeType renameFeeType(UUID establishmentId, UUID feeTypeId, String name, EmployeeActor actor) {
 		requireEstablishment(establishmentId, actor);
-		TuitionFeeType current = tuitionRepository.findFeeType(feeTypeId, establishmentId)
+		TuitionFeeType current = tuitionRepository.findFeeTypeForUpdate(feeTypeId, establishmentId)
 			.filter(TuitionFeeType::enabled).orElseThrow(TuitionNotFoundException::new);
+		requireCustomFeeType(current);
 		String normalizedName = required(name, "name", 100);
-		if (tuitionRepository.feeTypeNameExistsExcept(establishmentId, normalizedName, feeTypeId)) {
+		if (DefaultTuitionFeeType.isReserved(null, normalizedName)
+			|| tuitionRepository.feeTypeNameExistsExcept(establishmentId, normalizedName, feeTypeId)) {
 			throw new TuitionConflictException();
 		}
 		try {
@@ -279,9 +283,20 @@ public class TuitionApplicationService {
 	@Transactional
 	public void deleteFeeType(UUID establishmentId, UUID feeTypeId, EmployeeActor actor) {
 		requireEstablishment(establishmentId, actor);
-		if (tuitionRepository.findFeeType(feeTypeId, establishmentId).filter(TuitionFeeType::enabled).isEmpty()
-			|| !tuitionRepository.disableFeeType(feeTypeId, establishmentId)) {
+		TuitionFeeType current = tuitionRepository.findFeeTypeForUpdate(feeTypeId, establishmentId)
+			.orElseThrow(TuitionNotFoundException::new);
+		requireCustomFeeType(current);
+		if (tuitionRepository.isFeeTypeUsed(feeTypeId, establishmentId)) {
+			throw new TuitionFeeTypeConflictException("A fee type already used by a fee cannot be deleted");
+		}
+		if (!tuitionRepository.disableFeeType(feeTypeId, establishmentId)) {
 			throw new TuitionNotFoundException();
+		}
+	}
+
+	private void requireCustomFeeType(TuitionFeeType type) {
+		if (type.system()) {
+			throw new TuitionFeeTypeConflictException("System fee types cannot be modified or deleted");
 		}
 	}
 
@@ -329,7 +344,7 @@ public class TuitionApplicationService {
 	}
 
 	private boolean matchesFee(TuitionFee fee, Enrollment enrollment, EmployeeActor actor) {
-		if (fee.studentId() != null && !fee.studentId().equals(enrollment.studentId())) {
+		if (!enrollment.active() || fee.studentId() != null && !fee.studentId().equals(enrollment.studentId())) {
 			return false;
 		}
 		if (fee.schoolClassIds().isEmpty()) {
@@ -339,7 +354,7 @@ public class TuitionApplicationService {
 			return false;
 		}
 		try {
-			SchoolClass schoolClass = schoolCatalogApplicationService.findClass(fee.establishmentId(),
+			SchoolClass schoolClass = schoolCatalogApplicationService.findClassInYear(fee.establishmentId(),
 				fee.academicYearId(), enrollment.schoolClassId(), actor);
 			return fee.schoolClassIds().contains(schoolClass.id());
 		} catch (SchoolCatalogNotFoundException exception) {
@@ -355,7 +370,8 @@ public class TuitionApplicationService {
 		}
 		try {
 			Student student = studentApplicationService.findById(fee.establishmentId(), enrollment.studentId(), actor);
-			tuitionRepository.saveCharge(fee, student);
+			var charge = tuitionRepository.saveCharge(fee, student);
+			paymentSchedules.initialize(charge, enrollment, null, false, actor.username());
 			return true;
 		} catch (StudentNotFoundException exception) {
 			return false;
@@ -370,9 +386,10 @@ public class TuitionApplicationService {
 	}
 
 	private ChargeBalance toBalance(StudentFeeCharge charge, List<TuitionPayment> payments) {
-		BigDecimal paid = payments.stream().map(TuitionPayment::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
+		BigDecimal paid = tuitionRepository.sumPayments(charge.id());
 		return new ChargeBalance(charge, paid, charge.amount().subtract(paid),
-			charge.dueDate().isBefore(LocalDate.now(ZoneOffset.UTC)) && charge.amount().compareTo(paid) > 0, payments);
+			scheduleRepository.installments(charge.establishmentId(), charge.studentId(), charge.id()).stream()
+				.anyMatch(item -> item.overdue(paymentSchedules.today(charge.establishmentId()))), payments);
 	}
 
 	private void validateStudent(UUID establishmentId, UUID studentId, EmployeeActor actor) {

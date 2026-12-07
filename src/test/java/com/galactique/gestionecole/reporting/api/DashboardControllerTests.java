@@ -33,6 +33,7 @@ import com.galactique.gestionecole.employees.domain.EmployeeRepository;
 import com.galactique.gestionecole.enrollments.domain.EnrollmentRepository;
 import com.galactique.gestionecole.establishments.domain.Establishment;
 import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
+import com.galactique.gestionecole.establishments.domain.EstablishmentType;
 import com.galactique.gestionecole.licenses.application.LicenseApplicationService;
 import com.galactique.gestionecole.licenses.domain.PlatformLicense;
 import com.galactique.gestionecole.positions.domain.PositionRepository;
@@ -99,9 +100,9 @@ class DashboardControllerTests {
 		LocalDate today = LocalDate.now(ZoneOffset.UTC);
 		AcademicYear year = year(fixture, "Current", today.minusMonths(6), today.plusMonths(6));
 		AcademicYear oldYear = year(fixture, "Old", today.minusYears(2), today.minusYears(1));
-		var classA = classes.save(fixture.school().id(), year.id(), "A", "Class A", "Scientifique");
-		var classB = classes.save(fixture.school().id(), year.id(), "B", "Class B", "Littéraire");
-		classes.save(fixture.school().id(), year.id(), "EMPTY", "Empty class", null);
+		var classA = classes.save(fixture.school().id(), "A", "Class A", "Scientifique");
+		var classB = classes.save(fixture.school().id(), "B", "Class B", "Littéraire");
+		classes.save(fixture.school().id(), "EMPTY", "Empty class", null);
 		var roomA = classrooms.save(fixture.school().id(), year.id(), classA.id(), "A", "Room A", 40);
 		var roomB = classrooms.save(fixture.school().id(), year.id(), classB.id(), "B", "Room B", 40);
 		var first = students.save(fixture.school().id(), "First", "Student");
@@ -218,7 +219,7 @@ class DashboardControllerTests {
 	}
 
 	private Fixture fixture(boolean licensed) {
-		Establishment school = schools.save("DSH-" + UUID.randomUUID().toString().substring(0, 8), "Dashboard School");
+		Establishment school = schools.save("DSH-" + UUID.randomUUID().toString().substring(0, 8), "Dashboard School", Set.of(EstablishmentType.PRIMAIRE));
 		PlatformLicense license = licensed ? licenses.assign(school.id(), OFFER, null, null, "TEST") : null;
 		var position = positions.save(school.id(), "Administrator", Set.of("ESTABLISHMENT_ADMIN"));
 		String email = "dashboard-" + UUID.randomUUID() + "@example.org";
@@ -249,13 +250,23 @@ class DashboardControllerTests {
 			 student_number, student_first_name, student_last_name, name, amount, currency, due_date, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, 'First', 'Student', 'Tuition', ?, ?, ?, CURRENT_TIMESTAMP)
 			""", chargeId, feeId, fixture.school().id(), year.id(), studentId, studentId.toString(), amount, currency, due);
+
+        jdbc.update("INSERT INTO student_payment_schedules(charge_id,establishment_id,student_id,academic_year_id,legacy,gross_amount,discount_amount,minimum_at_enrollment,created_at,created_by) VALUES(?,?,?,?,TRUE,?,0,?,CURRENT_TIMESTAMP,'TEST')",
+            chargeId,fixture.school().id(),studentId,year.id(),amount,amount);
+        jdbc.update("INSERT INTO student_payment_installments(id,charge_id,establishment_id,student_id,installment_order,label,original_amount,amount,due_on,grace_ends_on,required_at_enrollment,created_at) VALUES(?,?,?,?,0,'Tuition',?,?,?,?,TRUE,CURRENT_TIMESTAMP)",
+            chargeId,chargeId,fixture.school().id(),studentId,amount,amount,due,due);
+        int paid = 0;
 		for (int payment : payments) {
+            UUID paymentId = UUID.randomUUID();
+            paid += payment;
 			jdbc.update("""
 				INSERT INTO tuition_payments (id, charge_id, establishment_id, student_id, receipt_number,
-				 amount, currency, payment_method_code, payment_method_name, received_at, recorded_by)
-				VALUES (?, ?, ?, ?, ?, ?, ?, 'CASH', 'Cash', CURRENT_TIMESTAMP, 'TEST')
-				""", UUID.randomUUID(), chargeId, fixture.school().id(), studentId,
-				UUID.randomUUID().toString().replace("-", ""), payment, currency);
+				 amount, currency, payment_method_code, payment_method_name, received_at, recorded_by, receipt_charge_amount, receipt_balance)
+				VALUES (?, ?, ?, ?, ?, ?, ?, 'CASH', 'Cash', CURRENT_TIMESTAMP, 'TEST', ?, ?)
+				""", paymentId, chargeId, fixture.school().id(), studentId,
+				UUID.randomUUID().toString().replace("-", ""), payment, currency, amount, amount-paid);
+            jdbc.update("INSERT INTO tuition_payment_allocations(id,payment_id,installment_id,charge_id,establishment_id,student_id,amount,created_at) VALUES(?,?,?,?,?,?,?,CURRENT_TIMESTAMP)",
+                paymentId,paymentId,chargeId,chargeId,fixture.school().id(),studentId,payment);
 		}
 	}
 	private void seedContent(Fixture fixture, AcademicYear year, UUID classId, UUID subject, String type, String state) {

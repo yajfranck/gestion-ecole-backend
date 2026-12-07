@@ -48,10 +48,10 @@ public class JdbcDashboardRepository implements DashboardRepository {
 			 (SELECT COUNT(*) FROM employees WHERE establishment_id = :school AND enabled = TRUE) AS employees,
 			 (SELECT COUNT(*) FROM subjects WHERE establishment_id = :school AND enabled = TRUE) AS subjects,
 			 (SELECT COUNT(*) FROM school_classes WHERE establishment_id = :school
-			   AND academic_year_id = :year AND enabled = TRUE) AS classes,
+			   AND enabled = TRUE) AS classes,
 			 (SELECT COUNT(*) FROM enrollments e JOIN students s ON s.id = e.student_id AND s.enabled = TRUE
 			   JOIN school_classes c ON c.id = e.school_class_id AND c.enabled = TRUE
-			   WHERE e.establishment_id = :school AND e.academic_year_id = :year) AS enrollments
+			   WHERE e.establishment_id = :school AND e.academic_year_id = :year AND e.status='ACTIVE') AS enrollments
 			""", parameters(establishmentId, academicYearId), (rs, row) -> new Dashboard.SchoolCounts(
 				rs.getLong("students"), rs.getLong("employees"), rs.getLong("subjects"),
 				rs.getLong("classes"), rs.getLong("enrollments")));
@@ -62,9 +62,9 @@ public class JdbcDashboardRepository implements DashboardRepository {
 		return jdbc.query("""
 			SELECT c.id, c.code, c.name, c.series, COUNT(s.id) AS students FROM school_classes c
 			LEFT JOIN enrollments e ON e.school_class_id = c.id AND e.establishment_id = c.establishment_id
-			 AND e.academic_year_id = c.academic_year_id
+			 AND e.academic_year_id = :year AND e.status='ACTIVE'
 			LEFT JOIN students s ON s.id = e.student_id AND s.enabled = TRUE
-			WHERE c.establishment_id = :school AND c.academic_year_id = :year AND c.enabled = TRUE
+			WHERE c.establishment_id = :school AND c.enabled = TRUE
 			GROUP BY c.id, c.code, c.name, c.series ORDER BY c.name, c.id
 			""", parameters(establishmentId, academicYearId), (rs, row) -> new Dashboard.ClassEnrollment(
 				rs.getObject("id", UUID.class), rs.getString("code"), rs.getString("name"), rs.getString("series"),
@@ -92,11 +92,13 @@ public class JdbcDashboardRepository implements DashboardRepository {
 		return jdbc.query("""
 			SELECT c.currency, SUM(c.amount) AS billed, SUM(COALESCE(p.paid, 0)) AS paid,
 			 SUM(c.amount - COALESCE(p.paid, 0)) AS balance,
-			 SUM(CASE WHEN c.due_date < :date THEN c.amount - COALESCE(p.paid, 0) ELSE 0 END) AS overdue
+			 SUM(COALESCE(o.overdue, 0)) AS overdue
 			FROM student_fee_charges c LEFT JOIN (
-			 SELECT charge_id, establishment_id, SUM(amount) AS paid FROM tuition_payments
+			 SELECT charge_id, establishment_id, SUM(net_amount) AS paid FROM tuition_net_payments
 			 WHERE establishment_id = :school GROUP BY charge_id, establishment_id
 			) p ON p.charge_id = c.id AND p.establishment_id = c.establishment_id
+            LEFT JOIN (SELECT charge_id,SUM(remaining) AS overdue FROM tuition_installment_balances
+                WHERE establishment_id=:school AND lifecycle='ACTIVE' AND grace_ends_on<:date GROUP BY charge_id) o ON o.charge_id=c.id
 			WHERE c.establishment_id = :school AND c.academic_year_id = :year
 			GROUP BY c.currency ORDER BY c.currency
 			""", parameters(establishmentId, academicYearId).addValue("date", date), (rs, row) ->

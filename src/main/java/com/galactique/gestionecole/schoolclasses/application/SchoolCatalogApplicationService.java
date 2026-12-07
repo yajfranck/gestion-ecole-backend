@@ -132,10 +132,9 @@ public class SchoolCatalogApplicationService {
 	}
 
 	@Transactional(readOnly = true)
-	public List<SchoolClass> findClasses(UUID establishmentId, UUID academicYearId, EmployeeActor actor) {
+	public List<SchoolClass> findClasses(UUID establishmentId, EmployeeActor actor) {
 		requireEstablishment(establishmentId, actor);
-		findAcademicYear(establishmentId, academicYearId);
-		return schoolClassRepository.findAllByEstablishmentIdAndAcademicYearId(establishmentId, academicYearId);
+		return schoolClassRepository.findAllByEstablishmentId(establishmentId);
 	}
 
 	@Transactional(readOnly = true)
@@ -147,31 +146,27 @@ public class SchoolCatalogApplicationService {
 	}
 
 	@Transactional(readOnly = true)
-	public SchoolClass findClass(UUID establishmentId, UUID academicYearId, UUID schoolClassId, EmployeeActor actor) {
+	public SchoolClass findClass(UUID establishmentId, UUID schoolClassId, EmployeeActor actor) {
 		requireEstablishment(establishmentId, actor);
-		findAcademicYear(establishmentId, academicYearId);
-		return findClass(establishmentId, academicYearId, schoolClassId);
+		return findClass(establishmentId, schoolClassId);
 	}
 
 	@Transactional(readOnly = true)
-	public SchoolClass findClassForGuardian(UUID establishmentId, UUID academicYearId, UUID schoolClassId) {
-		return schoolClassRepository.findIncludingArchivedByIdAndEstablishmentIdAndAcademicYearId(
-			schoolClassId, establishmentId, academicYearId).orElseThrow(SchoolCatalogNotFoundException::new);
+	public SchoolClass findClassForGuardian(UUID establishmentId, UUID schoolClassId) {
+		return schoolClassRepository.findIncludingArchivedByIdAndEstablishmentId(schoolClassId, establishmentId)
+			.orElseThrow(SchoolCatalogNotFoundException::new);
 	}
 
 	@Transactional
-	public SchoolClass createClass(UUID establishmentId, UUID academicYearId,
-		CreateSchoolClassCommand command, EmployeeActor actor) {
+	public SchoolClass createClass(UUID establishmentId, CreateSchoolClassCommand command, EmployeeActor actor) {
 		requireEstablishment(establishmentId, actor);
-		findAcademicYear(establishmentId, academicYearId);
-		return createClassInScope(establishmentId, academicYearId, command);
+		return createClassInScope(establishmentId, command);
 	}
 
 	@Transactional
-	public List<SchoolClass> createClasses(UUID establishmentId, UUID academicYearId,
-		List<CreateSchoolClassCommand> commands, EmployeeActor actor) {
+	public List<SchoolClass> createClasses(UUID establishmentId, List<CreateSchoolClassCommand> commands,
+		EmployeeActor actor) {
 		requireEstablishment(establishmentId, actor);
-		findAcademicYear(establishmentId, academicYearId);
 		if (commands == null || commands.isEmpty() || commands.size() > 100) {
 			throw new IllegalArgumentException("Provide between 1 and 100 classes");
 		}
@@ -183,8 +178,8 @@ public class SchoolCatalogApplicationService {
 				if (!requestedCodes.add(code)) {
 					throw new SchoolClassBulkValidationException(index, "class code is duplicated in this request");
 				}
-				if (schoolClassRepository.existsByAcademicYearIdAndCode(academicYearId, code)) {
-					throw new SchoolClassBulkConflictException(index, "class code already exists in this academic year");
+				if (schoolClassRepository.existsByEstablishmentIdAndCode(establishmentId, code)) {
+					throw new SchoolClassBulkConflictException(index, "class code already exists in this establishment");
 				}
 			} catch (IllegalArgumentException exception) {
 				throw new SchoolClassBulkValidationException(index, exception.getMessage());
@@ -193,9 +188,9 @@ public class SchoolCatalogApplicationService {
 		List<SchoolClass> created = new java.util.ArrayList<>(commands.size());
 		for (int index = 0; index < commands.size(); index++) {
 			try {
-				created.add(createClassInScope(establishmentId, academicYearId, commands.get(index)));
+				created.add(createClassInScope(establishmentId, commands.get(index)));
 			} catch (SchoolCatalogConflictException exception) {
-				throw new SchoolClassBulkConflictException(index, "class code already exists in this academic year");
+				throw new SchoolClassBulkConflictException(index, "class code already exists in this establishment");
 			} catch (IllegalArgumentException exception) {
 				throw new SchoolClassBulkValidationException(index, exception.getMessage());
 			}
@@ -203,15 +198,14 @@ public class SchoolCatalogApplicationService {
 		return List.copyOf(created);
 	}
 
-	private SchoolClass createClassInScope(UUID establishmentId, UUID academicYearId,
-		CreateSchoolClassCommand command) {
+	private SchoolClass createClassInScope(UUID establishmentId, CreateSchoolClassCommand command) {
 		validateClassCommand(command);
 		String code = normalizeCode(command.code());
-		if (schoolClassRepository.existsByAcademicYearIdAndCode(academicYearId, code)) {
+		if (schoolClassRepository.existsByEstablishmentIdAndCode(establishmentId, code)) {
 			throw new SchoolCatalogConflictException();
 		}
 		try {
-			return schoolClassRepository.save(establishmentId, academicYearId, code, command.name(),
+			return schoolClassRepository.save(establishmentId, code, command.name(),
 				SchoolClass.normalizeSeries(command.series()));
 		} catch (DataIntegrityViolationException exception) {
 			throw new SchoolCatalogConflictException();
@@ -229,51 +223,49 @@ public class SchoolCatalogApplicationService {
 	}
 
 	@Transactional
-	public SchoolClass updateClass(UUID establishmentId, UUID academicYearId, UUID schoolClassId,
+	public SchoolClass updateClass(UUID establishmentId, UUID schoolClassId,
 		UpdateSchoolClassCommand command, EmployeeActor actor) {
 		requireEstablishment(establishmentId, actor);
-		findAcademicYear(establishmentId, academicYearId);
-		SchoolClass current = findClass(establishmentId, academicYearId, schoolClassId);
+		SchoolClass current = findClass(establishmentId, schoolClassId);
 		String code = command.code() == null ? current.code() : normalizeCode(command.code());
 		String name = command.name() == null ? current.name() : command.name();
 		String series = command.series() == null ? current.series() : SchoolClass.normalizeSeries(command.series());
-		if (schoolClassRepository.existsByAcademicYearIdAndCodeAndIdNot(academicYearId, code, schoolClassId)) {
+		if (schoolClassRepository.existsByEstablishmentIdAndCodeAndIdNot(establishmentId, code, schoolClassId)) {
 			throw new SchoolCatalogConflictException();
 		}
 		try {
-			return schoolClassRepository.update(schoolClassId, establishmentId, academicYearId, code, name, series);
+			return schoolClassRepository.update(schoolClassId, establishmentId, code, name, series);
 		} catch (DataIntegrityViolationException exception) {
 			throw new SchoolCatalogConflictException();
 		}
 	}
 
 	@Transactional
-	public void archiveClass(UUID establishmentId, UUID academicYearId, UUID schoolClassId, EmployeeActor actor) {
+	public void archiveClass(UUID establishmentId, UUID schoolClassId, EmployeeActor actor) {
 		requireEstablishment(establishmentId, actor);
-		findAcademicYear(establishmentId, academicYearId);
-		lockClass(establishmentId, academicYearId, schoolClassId);
-		schoolClassRepository.archive(schoolClassId, establishmentId, academicYearId);
+		lockClass(establishmentId, schoolClassId);
+		schoolClassRepository.archive(schoolClassId, establishmentId);
 	}
 
 	@Transactional(readOnly = true)
 	public List<Classroom> findClassrooms(UUID establishmentId, UUID academicYearId, UUID schoolClassId,
 		EmployeeActor actor) {
-		findClass(establishmentId, academicYearId, schoolClassId, actor);
+		findClassInYear(establishmentId, academicYearId, schoolClassId, actor);
 		return classroomRepository.findAll(establishmentId, academicYearId, schoolClassId);
 	}
 
 	@Transactional(readOnly = true)
 	public Classroom findClassroom(UUID establishmentId, UUID academicYearId, UUID schoolClassId, UUID classroomId,
 		EmployeeActor actor) {
-		findClass(establishmentId, academicYearId, schoolClassId, actor);
+		findClassInYear(establishmentId, academicYearId, schoolClassId, actor);
 		return requireClassroom(establishmentId, academicYearId, schoolClassId, classroomId);
 	}
 
 	@Transactional
 	public Classroom createClassroom(UUID establishmentId, UUID academicYearId, UUID schoolClassId,
 		String code, String name, int maxStudents, EmployeeActor actor) {
-		findClass(establishmentId, academicYearId, schoolClassId, actor);
-		lockClass(establishmentId, academicYearId, schoolClassId);
+		findClassInYear(establishmentId, academicYearId, schoolClassId, actor);
+		lockClass(establishmentId, schoolClassId);
 		try {
 			return classroomRepository.save(establishmentId, academicYearId, schoolClassId, normalizeCode(code), name,
 				maxStudents);
@@ -285,8 +277,8 @@ public class SchoolCatalogApplicationService {
 	@Transactional
 	public Classroom updateClassroom(UUID establishmentId, UUID academicYearId, UUID schoolClassId, UUID classroomId,
 		String code, String name, Integer maxStudents, EmployeeActor actor) {
-		findClass(establishmentId, academicYearId, schoolClassId, actor);
-		lockClass(establishmentId, academicYearId, schoolClassId);
+		findClassInYear(establishmentId, academicYearId, schoolClassId, actor);
+		lockClass(establishmentId, schoolClassId);
 		Classroom current = requireClassroom(establishmentId, academicYearId, schoolClassId, classroomId);
 		int updatedMaxStudents = maxStudents == null ? current.maxStudents() : maxStudents;
 		if (updatedMaxStudents < classroomRepository.countEnrollments(classroomId)) {
@@ -303,8 +295,8 @@ public class SchoolCatalogApplicationService {
 	@Transactional
 	public void archiveClassroom(UUID establishmentId, UUID academicYearId, UUID schoolClassId, UUID classroomId,
 		EmployeeActor actor) {
-		findClass(establishmentId, academicYearId, schoolClassId, actor);
-		lockClass(establishmentId, academicYearId, schoolClassId);
+		findClassInYear(establishmentId, academicYearId, schoolClassId, actor);
+		lockClass(establishmentId, schoolClassId);
 		Classroom current = requireClassroom(establishmentId, academicYearId, schoolClassId, classroomId);
 		if (classroomRepository.hasEnrollments(classroomId) || classroomRepository.hasTimetableEntries(classroomId)) {
 			throw new SchoolCatalogConflictException();
@@ -316,8 +308,8 @@ public class SchoolCatalogApplicationService {
 	@Transactional
 	public Classroom resolveEnrollmentClassroom(UUID establishmentId, UUID academicYearId, UUID schoolClassId,
 		UUID classroomId, EmployeeActor actor) {
-		findClass(establishmentId, academicYearId, schoolClassId, actor);
-		lockClass(establishmentId, academicYearId, schoolClassId);
+		findClassInYear(establishmentId, academicYearId, schoolClassId, actor);
+		lockClass(establishmentId, schoolClassId);
 		schoolClassOperationalityService.requireActiveClassroom(establishmentId, academicYearId, schoolClassId);
 		if (classroomId != null) {
 			return requireClassroom(establishmentId, academicYearId, schoolClassId, classroomId);
@@ -334,9 +326,21 @@ public class SchoolCatalogApplicationService {
 			.orElseThrow(SchoolCatalogNotFoundException::new);
 	}
 
-	private SchoolClass lockClass(UUID establishmentId, UUID academicYearId, UUID schoolClassId) {
-		return schoolClassRepository.findForUpdate(schoolClassId, establishmentId, academicYearId)
+	private SchoolClass lockClass(UUID establishmentId, UUID schoolClassId) {
+		return schoolClassRepository.findForUpdate(schoolClassId, establishmentId)
 			.orElseThrow(SchoolCatalogNotFoundException::new);
+	}
+
+	/**
+	 * Garde des ressources rattachées à une année : la classe est permanente, mais l'année reste
+	 * vérifiée pour qu'une année absente, archivée ou d'un autre établissement renvoie toujours 404.
+	 */
+	@Transactional(readOnly = true)
+	public SchoolClass findClassInYear(UUID establishmentId, UUID academicYearId, UUID schoolClassId,
+		EmployeeActor actor) {
+		requireEstablishment(establishmentId, actor);
+		findAcademicYear(establishmentId, academicYearId);
+		return findClass(establishmentId, schoolClassId);
 	}
 
 	@Transactional(readOnly = true)
@@ -344,7 +348,7 @@ public class SchoolCatalogApplicationService {
 		UUID establishmentId, UUID academicYearId, UUID schoolClassId, EmployeeActor actor) {
 		requireEstablishment(establishmentId, actor);
 		findAcademicYear(establishmentId, academicYearId);
-		findClass(establishmentId, academicYearId, schoolClassId);
+		findClass(establishmentId, schoolClassId);
 		return classSubjectRepository.findAllByEstablishmentIdAndClassId(establishmentId, schoolClassId);
 	}
 
@@ -353,7 +357,7 @@ public class SchoolCatalogApplicationService {
 		UUID subjectId, EmployeeActor actor) {
 		requireEstablishment(establishmentId, actor);
 		findAcademicYear(establishmentId, academicYearId);
-		findClass(establishmentId, academicYearId, schoolClassId);
+		findClass(establishmentId, schoolClassId);
 		subjectRepository.findByIdAndEstablishmentId(subjectId, establishmentId)
 			.orElseThrow(SchoolCatalogNotFoundException::new);
 		var existing = classSubjectRepository.findByEstablishmentIdAndClassIdAndSubjectId(
@@ -378,7 +382,7 @@ public class SchoolCatalogApplicationService {
 		if (teachers == null) { return assignSubject(establishmentId, academicYearId, schoolClassId, subjectId, actor); }
 		requireEstablishment(establishmentId, actor);
 		findAcademicYear(establishmentId, academicYearId);
-		schoolClassRepository.findForUpdate(schoolClassId, establishmentId, academicYearId).orElseThrow(SchoolCatalogNotFoundException::new);
+		schoolClassRepository.findForUpdate(schoolClassId, establishmentId).orElseThrow(SchoolCatalogNotFoundException::new);
 		if (!teachers.isEmpty()) {
 			schoolClassOperationalityService.requireActiveClassroom(establishmentId, academicYearId, schoolClassId);
 		}
@@ -409,16 +413,16 @@ public class SchoolCatalogApplicationService {
 		UUID subjectId, EmployeeActor actor) {
 		requireEstablishment(establishmentId, actor);
 		findAcademicYear(establishmentId, academicYearId);
-		findClass(establishmentId, academicYearId, schoolClassId);
+		findClass(establishmentId, schoolClassId);
 		var assignment = classSubjectRepository.findByEstablishmentIdAndClassIdAndSubjectId(
 			establishmentId, schoolClassId, subjectId).filter(SchoolClassSubject::enabled)
 			.orElseThrow(SchoolCatalogNotFoundException::new);
 		classSubjectRepository.disable(assignment.id(), establishmentId);
 	}
 
-	private SchoolClass findClass(UUID establishmentId, UUID academicYearId, UUID schoolClassId) {
-		return schoolClassRepository.findByIdAndEstablishmentIdAndAcademicYearId(
-			schoolClassId, establishmentId, academicYearId).orElseThrow(SchoolCatalogNotFoundException::new);
+	private SchoolClass findClass(UUID establishmentId, UUID schoolClassId) {
+		return schoolClassRepository.findByIdAndEstablishmentId(schoolClassId, establishmentId)
+			.orElseThrow(SchoolCatalogNotFoundException::new);
 	}
 
 	private AcademicYear findAcademicYear(UUID establishmentId, UUID academicYearId) {

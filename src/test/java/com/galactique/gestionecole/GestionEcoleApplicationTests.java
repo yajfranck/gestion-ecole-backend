@@ -37,6 +37,7 @@ import com.galactique.gestionecole.employees.application.EmployeeInvitationMaile
 import com.galactique.gestionecole.employees.domain.Employee;
 import com.galactique.gestionecole.employees.domain.EmployeeRepository;
 import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
+import com.galactique.gestionecole.establishments.domain.EstablishmentType;
 import com.galactique.gestionecole.security.domain.UserAccountRepository;
 
 @SpringBootTest
@@ -76,14 +77,14 @@ class GestionEcoleApplicationTests {
 
 		assertTrue(adminAccount.enabled());
 		assertTrue(adminAccount.roles().stream().anyMatch(role -> role.code().equals("ADMIN")));
-		assertTrue(passwordEncoder.matches("admin", adminAccount.passwordHash()));
+		assertTrue(passwordEncoder.matches("admin-tech26", adminAccount.passwordHash()));
 	}
 
 	@Test
 	void refreshTokenRotatesAndReuseRevokesItsFamily() throws Exception {
 		String loginResponse = mockMvc.perform(post("/api/v1/login")
 			.contentType(MediaType.APPLICATION_JSON)
-			.content("{\"login\":\"admin-tech\",\"password\":\"admin\"}"))
+			.content("{\"login\":\"admin-tech\",\"password\":\"admin-tech26\"}"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.refreshToken").isNotEmpty())
 			.andReturn()
@@ -146,8 +147,8 @@ class GestionEcoleApplicationTests {
 
 	@Test
 	void invitedEmployeeCanAcceptInvitationLoginAndOnlySeeTheirEstablishment() throws Exception {
-		var firstEstablishment = establishmentRepository.save("SCHOOL-A", "School A");
-		var secondEstablishment = establishmentRepository.save("SCHOOL-B", "School B");
+		var firstEstablishment = establishmentRepository.save("SCHOOL-A", "School A", Set.of(EstablishmentType.PRIMAIRE));
+		var secondEstablishment = establishmentRepository.save("SCHOOL-B", "School B", Set.of(EstablishmentType.PRIMAIRE));
 
 		String administratorEmail = "principal@school-a.example";
 		String invitationToken = inviteEmployee(
@@ -204,8 +205,8 @@ class GestionEcoleApplicationTests {
 
 	@Test
 	void employeeCanBeUpdatedAndSoftDeletedWithinEstablishmentScope() throws Exception {
-		var firstEstablishment = establishmentRepository.save("SCHOOL-C", "School C");
-		var secondEstablishment = establishmentRepository.save("SCHOOL-D", "School D");
+		var firstEstablishment = establishmentRepository.save("SCHOOL-C", "School C", Set.of(EstablishmentType.PRIMAIRE));
+		var secondEstablishment = establishmentRepository.save("SCHOOL-D", "School D", Set.of(EstablishmentType.PRIMAIRE));
 		String principalEmail = "principal-c@example.org";
 		String teacherEmail = "teacher-c@example.org";
 		String otherTeacherEmail = "teacher-d@example.org";

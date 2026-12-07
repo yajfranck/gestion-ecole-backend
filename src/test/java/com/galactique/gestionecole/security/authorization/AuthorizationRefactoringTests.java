@@ -28,6 +28,7 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 
 import com.galactique.gestionecole.employees.domain.EmployeeRepository;
 import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
+import com.galactique.gestionecole.establishments.domain.EstablishmentType;
 import com.galactique.gestionecole.licenses.application.LicenseApplicationService;
 import com.galactique.gestionecole.licenses.domain.LicenseFeature;
 import com.galactique.gestionecole.positions.domain.PositionRepository;
@@ -111,7 +112,7 @@ class AuthorizationRefactoringTests {
 		mvc.perform(get("/api/v1/admin/license-offers").header(HttpHeaders.AUTHORIZATION, token))
 			.andExpect(status().isForbidden());
 		String login = mvc.perform(post("/api/v1/login").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-			.content("{\"login\":\"admin-tech\",\"password\":\"admin\"}"))
+			.content("{\"login\":\"admin-tech\",\"password\":\"admin-tech26\"}"))
 			.andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
 		String accessToken = com.jayway.jsonpath.JsonPath.read(login, "$.accessToken");
 		String refreshToken = com.jayway.jsonpath.JsonPath.read(login, "$.refreshToken");
@@ -138,10 +139,11 @@ class AuthorizationRefactoringTests {
 			.andExpect(status().isOk());
 		mvc.perform(get("/api/v1/establishments/" + foreign + "/students").header(HttpHeaders.AUTHORIZATION, token))
 			.andExpect(status().isForbidden());
-		mvc.perform(get("/api/v1/establishments/" + school + "/school-years/" + year + "/classes")
+		mvc.perform(get("/api/v1/establishments/" + school + "/classes")
 			.header(HttpHeaders.AUTHORIZATION, token)).andExpect(status().isOk());
-		mvc.perform(get("/api/v1/establishments/" + school + "/school-years/" + foreignYear + "/classes")
-			.header(HttpHeaders.AUTHORIZATION, token)).andExpect(status().isNotFound());
+		// La classe ne dépend plus de l'année : seule la frontière d'établissement subsiste.
+		mvc.perform(get("/api/v1/establishments/" + foreign + "/classes")
+			.header(HttpHeaders.AUTHORIZATION, token)).andExpect(status().isForbidden());
 	}
 
 	@Test
@@ -176,7 +178,7 @@ class AuthorizationRefactoringTests {
 
 	@Test
 	void platformScopeAloneDoesNotGrantBusinessPermissionsOrLicenseExemption() throws Exception {
-		UUID school = schools.save("NO-" + UUID.randomUUID().toString().substring(0, 8), "Unlicensed").id();
+		UUID school = schools.save("NO-" + UUID.randomUUID().toString().substring(0, 8), "Unlicensed", Set.of(EstablishmentType.PRIMAIRE)).id();
 		assertFalse(licenses.canAccessFeature(school, LicenseFeature.SCHOOL_MANAGEMENT, java.time.Instant.now()));
 		mvc.perform(get("/api/v1/establishments/" + school + "/subjects").header(HttpHeaders.AUTHORIZATION, bearer("admin-tech")))
 			.andExpect(status().isForbidden());

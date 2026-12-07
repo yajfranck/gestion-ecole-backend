@@ -29,8 +29,8 @@ class ProductionFlywayTests {
 
 	@Test
 	void appliesAllProductionMigrations() {
-		assertEquals(18, flyway.info().applied().length);
-		assertEquals("19", flyway.info().current().getVersion().toString());
+		assertEquals(22, flyway.info().applied().length);
+		assertEquals("23", flyway.info().current().getVersion().toString());
 	}
 
 	@Autowired

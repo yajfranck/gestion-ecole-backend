@@ -11,6 +11,11 @@ import com.galactique.gestionecole.enrollments.domain.EnrollmentRepository;
 
 @Repository
 public class JpaEnrollmentRepositoryAdapter implements EnrollmentRepository {
+    @Override
+    @Transactional
+    public java.util.Optional<Enrollment> findActiveForUpdate(UUID school,UUID year,UUID id) {
+        return jpaRepository.findActiveForUpdate(school,year,id).map(EnrollmentEntity::toDomain);
+    }
 	private final EnrollmentJpaRepository jpaRepository;
 
 	public JpaEnrollmentRepositoryAdapter(EnrollmentJpaRepository jpaRepository) {
@@ -43,6 +48,13 @@ public class JpaEnrollmentRepositoryAdapter implements EnrollmentRepository {
 		return jpaRepository.saveAndFlush(entity).toDomain();
 	}
 
+    @Override
+    @Transactional
+    public Enrollment cancel(Enrollment enrollment,java.time.Instant at,String actor,String reason) {
+        var entity=jpaRepository.findByIdAndEstablishmentIdAndAcademicYearId(enrollment.id(),enrollment.establishmentId(),enrollment.academicYearId()).orElseThrow();
+        entity.cancel(at,actor,reason);
+        return jpaRepository.saveAndFlush(entity).toDomain();
+    }
 	@Override
 	@Transactional(readOnly = true)
 	public boolean existsByStudentIdAndAcademicYearId(UUID studentId, UUID academicYearId) {
@@ -52,7 +64,7 @@ public class JpaEnrollmentRepositoryAdapter implements EnrollmentRepository {
 	@Override
 	@Transactional(readOnly = true)
 	public long countByClassroomId(UUID classroomId) {
-		return jpaRepository.countByClassroomId(classroomId);
+		return jpaRepository.countByClassroomIdAndStatus(classroomId, "ACTIVE");
 	}
 
 	@Override

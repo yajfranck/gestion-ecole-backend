@@ -8,13 +8,13 @@ import com.galactique.gestionecole.enrollments.application.EnrollmentCreationRes
 import com.galactique.gestionecole.enrollments.application.EnrollmentPaymentReceipt;
 
 public record EnrollmentCreationResponse(UUID id, UUID establishmentId, UUID studentId, UUID academicYearId,
-	UUID schoolClassId, UUID classroomId, boolean advanceAccepted, String paymentDecisionBy, Instant createdAt,
+	UUID schoolClassId, UUID classroomId, boolean advanceAccepted, String paymentDecisionBy, Instant createdAt, String status,
 	List<PaymentResponse> payments) {
 	public static EnrollmentCreationResponse from(EnrollmentCreationResult result) {
 		var enrollment = result.enrollment();
 		return new EnrollmentCreationResponse(enrollment.id(), enrollment.establishmentId(), enrollment.studentId(),
 			enrollment.academicYearId(), enrollment.schoolClassId(), enrollment.classroomId(), enrollment.advanceAccepted(),
-			enrollment.paymentDecisionBy(), enrollment.createdAt(), result.payments().stream().map(PaymentResponse::from).toList());
+			enrollment.paymentDecisionBy(), enrollment.createdAt(), enrollment.status(), result.payments().stream().map(PaymentResponse::from).toList());
 	}
 
 	public record PaymentResponse(UUID id, UUID feeId, UUID chargeId, String receiptNumber, BigDecimal amount,

@@ -1,4 +1,9 @@
 package com.galactique.gestionecole.establishments.application;
 
-public record UpdateEstablishmentCommand(String code, String name) {
+import java.util.Set;
+
+import com.galactique.gestionecole.establishments.domain.EstablishmentType;
+
+/** Les champs à {@code null} désignent une valeur absente de la requête, donc inchangée. */
+public record UpdateEstablishmentCommand(String code, String name, Set<EstablishmentType> types) {
 }

@@ -43,16 +43,12 @@ public class JdbcSchoolYearRolloverRepository implements SchoolYearRolloverRepos
 				return new SourceClassroom(new Classroom(rs.getObject("id", UUID.class), school, year, classId,
 					rs.getString("code"), rs.getString("name"), rs.getInt("max_students"), rs.getBoolean("enabled"),
 					rs.getObject("created_at", OffsetDateTime.class).toInstant(), rs.getObject("updated_at", OffsetDateTime.class).toInstant()),
-					new SchoolClass(classId, school, year, rs.getString("class_code"), rs.getString("class_name"), rs.getString("class_series"),
+					new SchoolClass(classId, school, rs.getString("class_code"), rs.getString("class_name"), rs.getString("class_series"),
 						rs.getBoolean("class_enabled"), rs.getObject("class_created", OffsetDateTime.class).toInstant(), rs.getObject("class_updated", OffsetDateTime.class).toInstant()));
 			});
 	}
-	@Override public Map<UUID, UUID> classLinks(UUID school, UUID sourceYear, UUID targetYear) { return links("school_year_rollover_classes", school, sourceYear, targetYear); }
 	@Override public Map<UUID, UUID> classroomLinks(UUID school, UUID sourceYear, UUID targetYear) { return links("school_year_rollover_classrooms", school, sourceYear, targetYear); }
 	@Override public Map<UUID, UUID> feeLinks(UUID school, UUID sourceYear, UUID targetYear) { return links("school_year_rollover_fees", school, sourceYear, targetYear); }
-	@Override public void linkClass(UUID school, UUID sourceYear, UUID targetYear, UUID source, UUID target, String actor) {
-		link("school_year_rollover_classes", scope(school, sourceYear, targetYear, source, target, actor));
-	}
 	@Override public void linkFee(UUID school, UUID sourceYear, UUID targetYear, UUID source, UUID target, String actor) {
 		link("school_year_rollover_fees", scope(school, sourceYear, targetYear, source, target, actor));
 	}

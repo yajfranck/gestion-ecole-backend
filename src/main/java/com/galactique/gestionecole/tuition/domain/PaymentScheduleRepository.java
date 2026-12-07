@@ -1,0 +1,82 @@
+package com.galactique.gestionecole.tuition.domain;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface PaymentScheduleRepository {
+    record Plan(UUID id, UUID establishmentId, UUID feeTypeId, UUID feeId, UUID academicYearId,
+        UUID schoolClassId, String enrollmentType, String name, int version, UUID replacesPlanId,
+        boolean defaultPlan, boolean enabled, PaymentPlanTerms terms, Instant createdAt, String createdBy) { }
+    record Schedule(UUID chargeId, UUID establishmentId, UUID studentId, UUID academicYearId, UUID enrollmentId,
+        UUID planId, boolean legacy, BigDecimal grossAmount, BigDecimal discountAmount,
+        BigDecimal minimumAtEnrollment, PaymentPlanTerms terms, String lifecycle, Instant createdAt, String createdBy) { }
+    record Installment(UUID id, UUID chargeId, UUID establishmentId, UUID studentId, int order, String label,
+        BigDecimal originalAmount, BigDecimal amount, BigDecimal paid, LocalDate dueOn, LocalDate graceEndsOn,
+        boolean requiredAtEnrollment, boolean deposit, PaymentPlanTerms.DateRule dateRule,
+        String lifecycle, boolean deferred, Instant settledAt, Instant createdAt, String currency, String feeName, String studentName) {
+        public Installment(UUID id,UUID chargeId,UUID establishmentId,UUID studentId,int order,String label,
+            BigDecimal originalAmount,BigDecimal amount,BigDecimal paid,LocalDate dueOn,LocalDate graceEndsOn,
+            boolean requiredAtEnrollment,boolean deposit,PaymentPlanTerms.DateRule dateRule,String lifecycle,
+            boolean deferred,Instant settledAt,Instant createdAt) {
+            this(id,chargeId,establishmentId,studentId,order,label,originalAmount,amount,paid,dueOn,graceEndsOn,
+                requiredAtEnrollment,deposit,dateRule,lifecycle,deferred,settledAt,createdAt,null,null,null);
+        }
+        public BigDecimal balance() { return amount.subtract(paid); }
+        public boolean overdue(LocalDate date) { return lifecycle.equals("ACTIVE") && balance().signum() > 0
+            && graceEndsOn != null && date.isAfter(graceEndsOn); }
+        public String status() {
+            if (lifecycle.equals("CANCELLED") || lifecycle.equals("RESCHEDULED")) { return "CANCELLED"; }
+            if (lifecycle.equals("WAIVED")) { return "WAIVED"; }
+            return balance().signum() == 0 ? "PAID" : paid.signum() > 0 ? "PARTIALLY_PAID" : "PENDING";
+        }
+    }
+    record Allocation(UUID id, UUID paymentId, UUID installmentId, UUID chargeId, UUID establishmentId,
+        UUID studentId, BigDecimal amount, BigDecimal reversed, Instant createdAt) { }
+    record Event(UUID id, UUID chargeId, String kind, String reason, String beforeJson, String afterJson,
+        String createdBy, Instant createdAt) { }
+    record Operation(UUID studentId, String requestHash, String responseJson) { }
+    record Reversal(UUID id, UUID paymentId, UUID chargeId, UUID establishmentId, UUID studentId,
+        BigDecimal amount, String kind, String reason, String createdBy, Instant createdAt) { }
+    record Credit(UUID id, UUID establishmentId, UUID studentId, String currency, BigDecimal amount,
+        String kind, String receiptNumber, String reason, String createdBy, Instant createdAt) { }
+    record ReminderSettings(UUID establishmentId, boolean enabled, int daysBefore, int repeatDays, String zoneId) { }
+    record Notification(UUID id, UUID installmentId, UUID establishmentId, UUID studentId,
+        String kind, LocalDate notificationDate, String message, Instant createdAt) { }
+    record Filter(UUID studentId, UUID schoolClassId, UUID feeTypeId, LocalDate from, LocalDate to,
+        String status, boolean overdueOnly, LocalDate asOf, int page, int size) { }
+    void lockStudent(UUID school, UUID student);
+    List<Plan> plans(UUID school);
+    Optional<Plan> plan(UUID school, UUID plan);
+    void savePlan(Plan plan);
+    void disablePlan(UUID school, UUID plan);
+    Optional<Schedule> schedule(UUID school, UUID student, UUID charge);
+    void saveSchedule(Schedule schedule);
+    void updateSchedule(UUID charge, BigDecimal discount, BigDecimal minimum, String lifecycle);
+    List<Installment> installments(UUID school, UUID student, UUID charge);
+    List<Installment> installments(UUID school, UUID year, Filter filter);
+    void saveInstallment(Installment installment);
+    void updateInstallment(UUID id, BigDecimal amount, LocalDate due, LocalDate grace,
+        String lifecycle, boolean deferred, Instant settledAt);
+    void allocate(Allocation allocation);
+    List<Allocation> allocations(UUID school, UUID payment);
+    void saveReversal(Reversal reversal);
+    void reverseAllocation(UUID reversal, UUID allocation, BigDecimal amount);
+    List<Reversal> reversals(UUID school, UUID student);
+    void event(UUID school, UUID student, Event event);
+    List<Event> events(UUID school, UUID student, UUID charge);
+    Optional<Operation> operation(UUID school, String key);
+    void operation(UUID id, UUID school, UUID student, String key, String hash, String json, String kind, Instant at);
+    List<Credit> credits(UUID school, UUID student);
+    void credit(Credit credit);
+    boolean renewal(UUID school, UUID student, UUID currentEnrollment);
+    ReminderSettings reminderSettings(UUID school);
+    List<ReminderSettings> enabledReminders();
+    void saveReminderSettings(ReminderSettings settings, String actor, Instant at);
+    void notification(Notification notification);
+    List<Notification> notifications(UUID school, int page, int size);
+    List<Notification> guardianNotifications(String username, int page, int size);
+}

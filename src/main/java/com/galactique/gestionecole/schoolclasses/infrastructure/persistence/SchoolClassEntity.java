@@ -17,7 +17,7 @@ import com.galactique.gestionecole.schoolclasses.domain.SchoolClass;
 
 @Entity
 @Table(name = "school_classes", uniqueConstraints = {
-	@UniqueConstraint(name = "uq_school_classes_year_code", columnNames = {"academic_year_id", "code"}),
+	@UniqueConstraint(name = "uq_school_classes_establishment_code", columnNames = {"establishment_id", "code"}),
 	@UniqueConstraint(name = "uq_school_classes_id_establishment", columnNames = {"id", "establishment_id"})
 })
 public class SchoolClassEntity {
@@ -27,9 +27,6 @@ public class SchoolClassEntity {
 
 	@Column(nullable = false)
 	private UUID establishmentId;
-
-	@Column(nullable = false)
-	private UUID academicYearId;
 
 	@Column(nullable = false, length = 40)
 	private String code;
@@ -52,9 +49,8 @@ public class SchoolClassEntity {
 	protected SchoolClassEntity() {
 	}
 
-	public SchoolClassEntity(UUID establishmentId, UUID academicYearId, String code, String name, String series) {
+	public SchoolClassEntity(UUID establishmentId, String code, String name, String series) {
 		this.establishmentId = establishmentId;
-		this.academicYearId = academicYearId;
 		this.code = code;
 		this.name = name;
 		this.series = series;
@@ -74,7 +70,6 @@ public class SchoolClassEntity {
 
 	public UUID getId() { return id; }
 	public UUID getEstablishmentId() { return establishmentId; }
-	public UUID getAcademicYearId() { return academicYearId; }
 	public String getCode() { return code; }
 	public String getName() { return name; }
 	public String getSeries() { return series; }
@@ -93,7 +88,7 @@ public class SchoolClassEntity {
 	}
 
 	public SchoolClass toDomain() {
-		return new SchoolClass(id, establishmentId, academicYearId, code, name, series,
+		return new SchoolClass(id, establishmentId, code, name, series,
 			enabled, createdAt, updatedAt);
 	}
 }

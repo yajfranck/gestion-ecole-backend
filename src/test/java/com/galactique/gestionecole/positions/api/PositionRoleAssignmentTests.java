@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.Set;
 import java.util.UUID;
 
 import com.jayway.jsonpath.JsonPath;
@@ -23,6 +24,7 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import com.galactique.gestionecole.establishments.domain.Establishment;
 import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
+import com.galactique.gestionecole.establishments.domain.EstablishmentType;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -57,9 +59,9 @@ class PositionRoleAssignmentTests {
 			.andExpect(status().isCreated());
 
 		Establishment establishment = establishmentRepository.save(
-			"POS-" + UUID.randomUUID().toString().substring(0, 8), "Position Role School");
+			"POS-" + UUID.randomUUID().toString().substring(0, 8), "Position Role School", Set.of(EstablishmentType.PRIMAIRE));
 		Establishment otherEstablishment = establishmentRepository.save(
-			"POS-" + UUID.randomUUID().toString().substring(0, 8), "Other Position Role School");
+			"POS-" + UUID.randomUUID().toString().substring(0, 8), "Other Position Role School", Set.of(EstablishmentType.PRIMAIRE));
 		String foreignRoleCode = "SCHOOL_ROLE_" + UUID.randomUUID().toString()
 			.replace("-", "").substring(0, 8).toUpperCase();
 		mockMvc.perform(post("/api/v1/establishments/" + otherEstablishment.id() + "/roles")

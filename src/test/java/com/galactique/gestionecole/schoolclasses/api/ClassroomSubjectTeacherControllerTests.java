@@ -110,10 +110,10 @@ class ClassroomSubjectTeacherControllerTests {
 	void rejectsForeignMissingOrInactiveReferencesWithoutPartiallySavingAssignments() throws Exception {
 		var f = fixture();
 		var foreign = fixture();
-		var otherClass = classes.save(f.school(), f.year(), "OTHER", "Other class", null);
+		var otherClass = classes.save(f.school(), "OTHER", "Other class", null);
 		var otherRoom = classrooms.save(f.school(), f.year(), otherClass.id(), "A", "Other room", 40);
 		var nextYear = years.save(f.school(), "2027-2028", LocalDate.of(2027, 9, 1), LocalDate.of(2028, 6, 30));
-		var nextClass = classes.save(f.school(), nextYear.id(), "NEXT", "Next year class", null);
+		var nextClass = classes.save(f.school(), "NEXT", "Next year class", null);
 		var nextRoom = classrooms.save(f.school(), nextYear.id(), nextClass.id(), "A", "Next year room", 40);
 		UUID inactiveTeacher = teacher(f.school(), "STAFF");
 		employees.disable(inactiveTeacher);
@@ -211,7 +211,7 @@ class ClassroomSubjectTeacherControllerTests {
 		var school = LicensedEstablishmentFixture.create(schools, licenses,
 			"TEACH-" + UUID.randomUUID().toString().substring(0, 8), "Subject teacher school");
 		var year = years.save(school.id(), "2026-2027", LocalDate.of(2026, 9, 1), LocalDate.of(2027, 6, 30));
-		var schoolClass = classes.save(school.id(), year.id(), "C", "Class", null);
+		var schoolClass = classes.save(school.id(), "C", "Class", null);
 		return new Fixture(school.id(), year.id(), schoolClass.id(),
 			classrooms.save(school.id(), year.id(), schoolClass.id(), "A", "Room A", 40).id(),
 			classrooms.save(school.id(), year.id(), schoolClass.id(), "B", "Room B", 40).id(),

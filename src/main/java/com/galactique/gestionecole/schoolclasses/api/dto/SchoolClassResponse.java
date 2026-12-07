@@ -6,7 +6,7 @@ import java.util.UUID;
 import com.galactique.gestionecole.schoolclasses.domain.ClassroomStatistics;
 import com.galactique.gestionecole.schoolclasses.domain.SchoolClass;
 
-public record SchoolClassResponse(UUID id, UUID establishmentId, UUID academicYearId, String code, String name,
+public record SchoolClassResponse(UUID id, UUID establishmentId, String code, String name,
 	String series, boolean enabled, Instant createdAt, Instant updatedAt, long classroomCount, long totalCapacity,
 	long enrolledStudentCount) {
 	public static SchoolClassResponse from(SchoolClass schoolClass) {
@@ -14,7 +14,7 @@ public record SchoolClassResponse(UUID id, UUID establishmentId, UUID academicYe
 	}
 
 	public static SchoolClassResponse from(SchoolClass schoolClass, ClassroomStatistics statistics) {
-		return new SchoolClassResponse(schoolClass.id(), schoolClass.establishmentId(), schoolClass.academicYearId(),
+		return new SchoolClassResponse(schoolClass.id(), schoolClass.establishmentId(),
 			schoolClass.code(), schoolClass.name(), schoolClass.series(), schoolClass.enabled(),
 			schoolClass.createdAt(), schoolClass.updatedAt(), statistics.classroomCount(), statistics.totalCapacity(),
 			statistics.enrolledStudentCount());

@@ -21,7 +21,7 @@ public class SchoolClassOperationalityService {
 	}
 
 	public void requireActiveClassroom(UUID establishmentId, UUID academicYearId, UUID schoolClassId) {
-		schoolClassRepository.findByIdAndEstablishmentIdAndAcademicYearId(schoolClassId, establishmentId, academicYearId)
+		schoolClassRepository.findByIdAndEstablishmentId(schoolClassId, establishmentId)
 			.orElseThrow(SchoolCatalogNotFoundException::new);
 		if (classroomRepository.findAll(establishmentId, academicYearId, schoolClassId).isEmpty()) {
 			throw new SchoolClassRequiresClassroomException();

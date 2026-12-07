@@ -228,7 +228,7 @@ public class LearningContentApplicationService {
 		requireFeature(establishmentId);
 		try {
 			schoolCalendarApplicationService.findYear(establishmentId, academicYearId, actor);
-			schoolCatalogApplicationService.findClass(establishmentId, academicYearId, schoolClassId, actor);
+			schoolCatalogApplicationService.findClassInYear(establishmentId, academicYearId, schoolClassId, actor);
 		} catch (AcademicCalendarNotFoundException | SchoolCatalogNotFoundException exception) {
 			throw new LearningContentNotFoundException();
 		} catch (AcademicCalendarAccessDeniedException | SchoolCatalogAccessDeniedException exception) {

@@ -9,7 +9,9 @@ public interface EnrollmentRepository {
 
 	java.util.Optional<Enrollment> findById(UUID establishmentId, UUID academicYearId, UUID enrollmentId);
 
+	java.util.Optional<Enrollment> findActiveForUpdate(UUID establishmentId, UUID academicYearId, UUID enrollmentId);
 	Enrollment updateClassroom(Enrollment enrollment, UUID classroomId);
+	Enrollment cancel(Enrollment enrollment, java.time.Instant at, String actor, String reason);
 
 	boolean existsByStudentIdAndAcademicYearId(UUID studentId, UUID academicYearId);
 	long countByClassroomId(UUID classroomId);

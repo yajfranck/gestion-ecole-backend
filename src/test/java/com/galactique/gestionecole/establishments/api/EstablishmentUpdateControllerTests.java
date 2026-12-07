@@ -1,5 +1,6 @@
 package com.galactique.gestionecole.establishments.api;
 
+import static org.hamcrest.Matchers.contains;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -37,6 +38,7 @@ import com.galactique.gestionecole.employees.application.EmployeeInvitationMaile
 import com.galactique.gestionecole.employees.domain.Employee;
 import com.galactique.gestionecole.establishments.domain.Establishment;
 import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
+import com.galactique.gestionecole.establishments.domain.EstablishmentType;
 import com.galactique.gestionecole.positions.application.PositionApplicationService;
 import com.galactique.gestionecole.security.domain.UserAccountRepository;
 import com.galactique.gestionecole.security.infrastructure.security.SecurityUserPrincipal;
@@ -145,6 +147,41 @@ class EstablishmentUpdateControllerTests {
 	}
 
 	@Test
+	void establishmentCyclesCanBeReplacedAndInvalidValuesAreRejected() throws Exception {
+		Establishment establishment = createEstablishment("CYCLES");
+		var adminAccount = userAccountRepository.findByUsername("admin-tech").orElseThrow();
+
+		mockMvc.perform(patch(establishmentUrl(establishment.id()))
+			.with(user(new SecurityUserPrincipal(adminAccount)))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"types\":[\"COLLEGE\",\"LYCEE\"]}"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.types", contains("COLLEGE", "LYCEE")))
+			.andExpect(jsonPath("$.code").value(establishment.code()));
+
+		// Les cycles remplacent l’ensemble précédent au lieu de s’y ajouter.
+		mockMvc.perform(patch(establishmentUrl(establishment.id()))
+			.with(user(new SecurityUserPrincipal(adminAccount)))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"types\":[\"MATERNELLE\"]}"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.types", contains("MATERNELLE")));
+
+		for (String invalid : new String[] {"{\"types\":[]}", "{\"types\":null}", "{\"types\":\"COLLEGE\"}",
+			"{\"types\":[\"UNIVERSITE\"]}", "{\"types\":[42]}"}) {
+			mockMvc.perform(patch(establishmentUrl(establishment.id()))
+				.with(user(new SecurityUserPrincipal(adminAccount)))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(invalid))
+				.andExpect(status().isBadRequest());
+		}
+
+		// Un refus ne doit pas avoir vidé ni modifié l’ensemble enregistré.
+		assertEquals(Set.of(EstablishmentType.MATERNELLE),
+			establishmentRepository.findById(establishment.id()).orElseThrow().types());
+	}
+
+	@Test
 	void duplicateEstablishmentCodeReturnsConflict() throws Exception {
 		Establishment establishment = createEstablishment("FIRST");
 		Establishment otherEstablishment = createEstablishment("SECOND");
@@ -158,7 +195,8 @@ class EstablishmentUpdateControllerTests {
 			+ "where table_name = 'establishments' and constraint_type = 'UNIQUE'", Integer.class) > 0);
 		String duplicateCode = establishment.code();
 		assertThrows(DataIntegrityViolationException.class,
-			() -> establishmentRepository.save(duplicateCode, "Duplicate Code School"));
+			() -> establishmentRepository.save(duplicateCode, "Duplicate Code School",
+				Set.of(EstablishmentType.PRIMAIRE)));
 
 		mockMvc.perform(patch(establishmentUrl(otherEstablishment.id()))
 			.with(user(new SecurityUserPrincipal(adminAccount)))
@@ -187,7 +225,8 @@ class EstablishmentUpdateControllerTests {
 	}
 
 	private Establishment createEstablishment(String prefix) {
-		return establishmentRepository.save(prefix + "-" + UUID.randomUUID().toString().substring(0, 8), prefix + " School");
+		return establishmentRepository.save(prefix + "-" + UUID.randomUUID().toString().substring(0, 8),
+			prefix + " School", Set.of(EstablishmentType.PRIMAIRE));
 	}
 
 	private static String establishmentUrl(UUID establishmentId) {

@@ -19,6 +19,6 @@ public record PaymentReceiptResponse(String receiptNumber, UUID paymentId, UUID 
 			payment.studentId(), charge.studentNumber(), charge.studentFirstName(), charge.studentLastName(),
 			charge.name(), payment.amount(), payment.currency(), payment.paymentMethodCode(),
 			payment.paymentMethodName(), payment.reference(),
-			payment.receivedAt(), payment.recordedBy(), charge.amount(), receipt.balanceAfterPayment(), charge.dueDate());
+			payment.receivedAt(), payment.recordedBy(), payment.chargeAmountAtPayment(), receipt.balanceAfterPayment(), charge.dueDate());
 	}
 }

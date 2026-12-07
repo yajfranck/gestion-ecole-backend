@@ -24,6 +24,7 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import com.galactique.gestionecole.employees.domain.EmployeeRepository;
 import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
+import com.galactique.gestionecole.establishments.domain.EstablishmentType;
 import com.galactique.gestionecole.licenses.application.LicenseApplicationService;
 import com.galactique.gestionecole.licenses.domain.LicenseFeature;
 import com.galactique.gestionecole.positions.domain.PositionRepository;
@@ -51,7 +52,7 @@ class AdminLicenseExemptionTests {
 			var f = fixture(state);
 			var admin = as("admin-tech", "ROLE_ADMIN", "ADMIN_ACCESS", "can_student_read", "can_academic_year_read",
 				"can_school_class_read", "can_subject_read", "can_enrollment_read", "can_tuition_read", "can_learning_content_read");
-			for (String url : List.of(f.base() + "/students", f.base() + "/school-years", f.yearUrl() + "/classes",
+			for (String url : List.of(f.base() + "/students", f.base() + "/school-years", f.base() + "/classes",
 				f.base() + "/subjects", f.yearUrl() + "/enrollments", f.yearUrl() + "/tuition-fees",
 				f.yearUrl() + "/classes/" + f.schoolClass() + "/learning-content")) {
 				mvc.perform(get(url).with(admin)).andExpect(status().isForbidden());
@@ -89,9 +90,9 @@ class AdminLicenseExemptionTests {
 	}
 
 	private Fixture fixture(String state) {
-		var school = schools.save("EXEMPT-" + UUID.randomUUID().toString().substring(0, 8), "License exemption school");
+		var school = schools.save("EXEMPT-" + UUID.randomUUID().toString().substring(0, 8), "License exemption school", Set.of(EstablishmentType.PRIMAIRE));
 		var year = years.save(school.id(), "2026-2027", LocalDate.of(2026, 9, 1), LocalDate.of(2027, 6, 30));
-		var schoolClass = classes.save(school.id(), year.id(), "6", "Sixième", null);
+		var schoolClass = classes.save(school.id(), "6", "Sixième", null);
 		if (!state.equals("UNLICENSED")) {
 			var offer = licenses.createOffer("EXEMPT-" + UUID.randomUUID().toString().substring(0, 8), "Parent only", Set.of(LicenseFeature.PARENT_PORTAL));
 			var license = licenses.assign(school.id(), offer.id(), state.equals("UPCOMING") ? Instant.now().plusSeconds(3600) : null, null, "admin-tech");

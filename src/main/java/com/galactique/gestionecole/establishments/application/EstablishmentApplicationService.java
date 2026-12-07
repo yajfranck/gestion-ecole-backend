@@ -2,6 +2,7 @@ package com.galactique.gestionecole.establishments.application;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.dao.DataIntegrityViolationException;
@@ -10,25 +11,33 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.galactique.gestionecole.establishments.domain.Establishment;
 import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
+import com.galactique.gestionecole.establishments.domain.EstablishmentType;
 import com.galactique.gestionecole.security.application.CallerScopeService;
+import com.galactique.gestionecole.tuition.application.TuitionPaymentMethodProvisioningService;
 
 @Service
 public class EstablishmentApplicationService {
 	private final CallerScopeService callerScope;
 	private final EstablishmentRepository establishmentRepository;
 	private final EstablishmentEmployeeDeactivation employeeDeactivation;
+	private final TuitionPaymentMethodProvisioningService paymentMethodProvisioning;
 
 	public EstablishmentApplicationService(
 		EstablishmentRepository establishmentRepository,
-		EstablishmentEmployeeDeactivation employeeDeactivation, CallerScopeService callerScope) {
+		EstablishmentEmployeeDeactivation employeeDeactivation, CallerScopeService callerScope,
+		TuitionPaymentMethodProvisioningService paymentMethodProvisioning) {
 		this.callerScope = callerScope;
 		this.establishmentRepository = establishmentRepository;
 		this.employeeDeactivation = employeeDeactivation;
+		this.paymentMethodProvisioning = paymentMethodProvisioning;
 	}
 
 	@Transactional
-	public Establishment create(String code, String name) {
-		return establishmentRepository.save(code.strip().toUpperCase(Locale.ROOT), name.strip());
+	public Establishment create(String code, String name, Set<EstablishmentType> types) {
+		requireAtLeastOneType(types);
+		Establishment establishment = establishmentRepository.save(code.strip().toUpperCase(Locale.ROOT), name.strip(), types);
+		paymentMethodProvisioning.provision(establishment.id());
+		return establishment;
 	}
 
 	@Transactional(readOnly = true)
@@ -50,14 +59,25 @@ public class EstablishmentApplicationService {
 			.orElseThrow(EstablishmentNotFoundException::new);
 		callerScope.requireEstablishment(username, establishmentId);
 
+		if (command.types() != null) {
+			requireAtLeastOneType(command.types());
+		}
 		Establishment updated = new Establishment(current.id(),
 			command.code() == null ? current.code() : command.code(),
 			command.name() == null ? current.name() : command.name(),
+			command.types() == null ? current.types() : command.types(),
 			current.enabled(), current.createdAt(), current.updatedAt());
 		try {
-			return establishmentRepository.update(establishmentId, updated.code(), updated.name());
+			return establishmentRepository.update(establishmentId, updated.code(), updated.name(), updated.types());
 		} catch (DataIntegrityViolationException exception) {
 			throw new EstablishmentConflictException();
+		}
+	}
+
+	/** Un établissement créé ou modifié couvre au moins un cycle scolaire. */
+	private void requireAtLeastOneType(Set<EstablishmentType> types) {
+		if (types == null || types.isEmpty()) {
+			throw new IllegalArgumentException("At least one establishment type must be provided");
 		}
 	}
 

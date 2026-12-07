@@ -3,6 +3,9 @@ package com.galactique.gestionecole.tuition.api;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.matchesPattern;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -27,6 +30,8 @@ import com.galactique.gestionecole.establishments.domain.Establishment;
 import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
 import com.galactique.gestionecole.licenses.application.LicenseApplicationService;
 import com.galactique.gestionecole.support.LicensedEstablishmentFixture;
+import com.galactique.gestionecole.tuition.domain.TuitionFeeTypeDraft;
+import com.galactique.gestionecole.tuition.domain.TuitionRepository;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -35,6 +40,8 @@ class TuitionControllerTests {
 	private final MockMvc mockMvc;
 	private final EstablishmentRepository establishmentRepository;
 	private final LicenseApplicationService licenseApplicationService;
+	@Autowired private TuitionRepository tuitionRepository;
+	@Autowired private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
 	@Autowired
 	TuitionControllerTests(MockMvc mockMvc, EstablishmentRepository establishmentRepository,
@@ -129,6 +136,32 @@ class TuitionControllerTests {
 			.andExpect(jsonPath("$.paymentMethodName").value("Cash desk"))
 			.andExpect(jsonPath("$.balanceAfterPayment").value(70.00));
 
+        String pdfUrl = base + "/school-years/" + academicYearId + "/payments/" + firstPaymentId + "/receipt/pdf";
+        MvcResult pdf = mockMvc.perform(get(pdfUrl).with(admin("can_payment_receipt_read")))
+            .andExpect(status().isOk())
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().contentType(MediaType.APPLICATION_PDF))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Cache-Control", "no-store"))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Content-Disposition", org.hamcrest.Matchers.containsString("recu-")))
+            .andReturn();
+        var pdfReader = new org.openpdf.text.pdf.PdfReader(pdf.getResponse().getContentAsByteArray());
+        try {
+            assertEquals(1, pdfReader.getNumberOfPages());
+            String pdfText = new org.openpdf.text.pdf.parser.PdfTextExtractor(pdfReader).getTextFromPage(1);
+            org.junit.jupiter.api.Assertions.assertTrue(pdfText.contains(firstReceiptNumber));
+            org.junit.jupiter.api.Assertions.assertTrue(pdfText.contains("Ada"));
+            org.junit.jupiter.api.Assertions.assertFalse(pdfText.contains("Augusta"));
+            org.junit.jupiter.api.Assertions.assertTrue(pdfText.contains("Cash desk"));
+            org.junit.jupiter.api.Assertions.assertTrue(pdfText.contains("70,00 USD"));
+        } finally { pdfReader.close(); }
+        mockMvc.perform(get(pdfUrl)).andExpect(status().isUnauthorized());
+        mockMvc.perform(get(pdfUrl).with(admin("can_tuition_read"))).andExpect(status().isForbidden());
+        mockMvc.perform(get(base + "/school-years/" + UUID.randomUUID() + "/payments/" + firstPaymentId + "/receipt/pdf")
+            .with(admin("can_payment_receipt_read"))).andExpect(status().isNotFound());
+        mockMvc.perform(get(newSchoolBase() + "/school-years/" + academicYearId + "/payments/" + firstPaymentId + "/receipt/pdf")
+            .with(admin("can_payment_receipt_read"))).andExpect(status().isNotFound());
+        mockMvc.perform(get(base + "/school-years/" + academicYearId + "/payments/" + UUID.randomUUID() + "/receipt/pdf")
+            .with(admin("can_payment_receipt_read"))).andExpect(status().isNotFound());
+
 		mockMvc.perform(get(chargesUrl).with(admin("can_tuition_read")))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$[0].totalPaid").value(50.00))
@@ -162,10 +195,134 @@ class TuitionControllerTests {
 
 		mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete(
 			base + "/tuition-fee-types/" + feeTypeId).with(admin("can_tuition_fee_type_delete")))
-			.andExpect(status().isNoContent());
+			.andExpect(status().isConflict());
 		mockMvc.perform(get(base + "/tuition-fee-types").with(admin("can_tuition_fee_type_read")))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$", hasSize(0)));
+			.andExpect(jsonPath("$", hasSize(7)))
+			.andExpect(jsonPath("$[?(@.code == 'TUITION')].name", containsInAnyOrder("Renamed Tuition Type")));
+	}
+
+	@Test
+	void createsSixProtectedTypesAndReusesThemAcrossYears() throws Exception {
+		String base = newSchoolBase();
+		createAcademicYear(base);
+		MvcResult initial = mockMvc.perform(get(base + "/tuition-fee-types").with(admin("can_tuition_fee_type_read")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$", hasSize(6)))
+			.andExpect(jsonPath("$[*].code", containsInAnyOrder("PREINSCRIPTION", "INSCRIPTION", "SCOLARITE", "EXAMEN", "DOSSIER", "AUTRES")))
+			.andExpect(jsonPath("$[*].name", containsInAnyOrder("Préinscription", "Inscription", "Scolarité", "Frais d’examen", "Frais de dossier", "Autres")))
+			.andExpect(jsonPath("$[?(@.system == true)]", hasSize(6))).andReturn();
+		java.util.List<String> ids = JsonPath.read(initial.getResponse().getContentAsString(), "$[*].id");
+		for (String id : ids) {
+			mockMvc.perform(patch(base + "/tuition-fee-types/" + id).with(admin("can_tuition_fee_type_update"))
+				.contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Changed\"}"))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value("System fee types cannot be modified or deleted"));
+			mockMvc.perform(delete(base + "/tuition-fee-types/" + id).with(admin("can_tuition_fee_type_delete")))
+				.andExpect(status().isConflict());
+		}
+		mockMvc.perform(post(base + "/school-years").with(admin("can_academic_year_create"))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"name\":\"2026-2027\",\"startsOn\":\"2026-09-01\",\"endsOn\":\"2027-06-30\"}"))
+			.andExpect(status().isCreated());
+		mockMvc.perform(get(base + "/tuition-fee-types").with(admin("can_tuition_fee_type_read")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$[*].id", containsInAnyOrder(ids.toArray())))
+			.andExpect(jsonPath("$[*].name", containsInAnyOrder("Préinscription", "Inscription", "Scolarité", "Frais d’examen", "Frais de dossier", "Autres")));
+	}
+
+	@Test
+	void customTypesCanBeRenamedAndDeletedUntilUsed() throws Exception {
+		String base = newSchoolBase();
+		String id = createFeeType(base);
+		createAcademicYear(base);
+		mockMvc.perform(patch(base + "/tuition-fee-types/" + id).with(admin("can_tuition_fee_type_update"))
+			.contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Transport\"}"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.name").value("Transport"))
+			.andExpect(jsonPath("$.system").value(false));
+		mockMvc.perform(delete(base + "/tuition-fee-types/" + id).with(admin("can_tuition_fee_type_delete")))
+			.andExpect(status().isNoContent());
+		mockMvc.perform(get(base + "/tuition-fee-types").with(admin("can_tuition_fee_type_read")))
+			.andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(6)));
+		mockMvc.perform(patch(base + "/tuition-fee-types/" + id).with(admin("can_tuition_fee_type_update"))
+			.contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Deleted\"}"))
+			.andExpect(status().isNotFound());
+		mockMvc.perform(delete(base + "/tuition-fee-types/" + id).with(admin("can_tuition_fee_type_delete")))
+			.andExpect(status().isNotFound());
+	}
+
+	@Test
+	void usagePreventsDeletionWithoutChargesAndAfterArchivingYearAndFee() throws Exception {
+		String base = newSchoolBase();
+		String year = createAcademicYear(base);
+		String type = createFeeType(base);
+		mockMvc.perform(post(base + "/school-years/" + year + "/tuition-fees").with(admin("can_tuition_create"))
+			.contentType(MediaType.APPLICATION_JSON).content(feeRequest(type, "\"schoolClassIds\":null")))
+			.andExpect(status().isCreated()).andExpect(jsonPath("$.chargesCreated").value(0));
+		mockMvc.perform(delete(base + "/tuition-fee-types/" + type).with(admin("can_tuition_fee_type_delete")))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.detail").value("A fee type already used by a fee cannot be deleted"));
+		jdbc.update("UPDATE tuition_fee_definitions SET enabled = FALSE WHERE fee_type_id = ?", UUID.fromString(type));
+		mockMvc.perform(delete(base + "/school-years/" + year).with(admin("can_academic_year_delete")))
+			.andExpect(status().isNoContent());
+		mockMvc.perform(delete(base + "/tuition-fee-types/" + type).with(admin("can_tuition_fee_type_delete")))
+			.andExpect(status().isConflict());
+	}
+
+	@Test
+	void reservedCodesAndNamesCannotBeClaimedByUsersBeforeYearCreation() throws Exception {
+		String base = newSchoolBase();
+		for (String body : java.util.List.of("{\"code\":\"scolarite\",\"name\":\"Custom\"}",
+			"{\"code\":\"CUSTOM\",\"name\":\"scolarité\"}")) {
+			mockMvc.perform(post(base + "/tuition-fee-types").with(admin("can_tuition_fee_type_create"))
+				.contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isConflict());
+		}
+		String id = createFeeType(base);
+		mockMvc.perform(patch(base + "/tuition-fee-types/" + id).with(admin("can_tuition_fee_type_update"))
+			.contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Inscription\"}"))
+			.andExpect(status().isConflict());
+		createAcademicYear(base);
+		mockMvc.perform(get(base + "/tuition-fee-types").with(admin("can_tuition_fee_type_read")))
+			.andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(7)));
+	}
+
+	@Test
+	void failedProvisioningRollsBackYearAndNewTypesWithoutChangingLegacyCustomTypes() throws Exception {
+		String base = newSchoolBase();
+		UUID school = UUID.fromString(base.substring(base.lastIndexOf('/') + 1));
+		var legacy = tuitionRepository.saveFeeType(new TuitionFeeTypeDraft(school, "SCOLARITE", "Legacy tuition"));
+		mockMvc.perform(post(base + "/school-years").with(admin("can_academic_year_create"))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"name\":\"2025-2026\",\"startsOn\":\"2025-09-01\",\"endsOn\":\"2026-06-30\"}"))
+			.andExpect(status().isConflict());
+		mockMvc.perform(get(base + "/school-years").with(admin("can_academic_year_read")))
+			.andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(0)));
+		var remaining = tuitionRepository.findFeeTypes(school);
+		assertEquals(1, remaining.size());
+		assertEquals(legacy.id(), remaining.getFirst().id());
+		assertEquals("Legacy tuition", remaining.getFirst().name());
+		assertEquals(false, remaining.getFirst().system());
+	}
+
+	@Test
+	void typesCannotBeModifiedFromAnotherEstablishmentOrWithoutPermission() throws Exception {
+		String base = newSchoolBase();
+		String other = newSchoolBase();
+		String id = createFeeType(base);
+		mockMvc.perform(patch(other + "/tuition-fee-types/" + id).with(admin("can_tuition_fee_type_update"))
+			.contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Changed\"}"))
+			.andExpect(status().isNotFound());
+		mockMvc.perform(delete(other + "/tuition-fee-types/" + id).with(admin("can_tuition_fee_type_delete")))
+			.andExpect(status().isNotFound());
+		mockMvc.perform(delete(base + "/tuition-fee-types/" + id).with(admin("can_tuition_fee_type_read")))
+			.andExpect(status().isForbidden());
+	}
+
+	private String newSchoolBase() {
+		var school = LicensedEstablishmentFixture.create(establishmentRepository, licenseApplicationService,
+			"FTP-" + UUID.randomUUID().toString().substring(0, 8), "Fee Types School");
+		return "/api/v1/establishments/" + school.id();
 	}
 
 	@Test
@@ -270,7 +427,7 @@ class TuitionControllerTests {
 		createEnrollment(base, yearId, studentId, validClassId);
 		String archivedClassId = createClass(base, yearId, "ARCHIVED");
 		mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete(
-			base + "/school-years/" + yearId + "/classes/" + archivedClassId)
+			base + "/classes/" + archivedClassId)
 			.with(admin("can_school_class_delete"))).andExpect(status().isNoContent());
 		String otherYearResponse = mockMvc.perform(post(base + "/school-years")
 			.with(admin("can_academic_year_create")).contentType(MediaType.APPLICATION_JSON)
@@ -282,7 +439,7 @@ class TuitionControllerTests {
 		String foreignClassId = createClass(otherBase, createAcademicYear(otherBase), "FOREIGN");
 		String feeTypeId = createFeeType(base);
 		String feesUrl = base + "/school-years/" + yearId + "/tuition-fees";
-		for (String invalidClassId : java.util.List.of(archivedClassId, otherYearClassId, foreignClassId, UUID.randomUUID().toString())) {
+		for (String invalidClassId : java.util.List.of(archivedClassId, foreignClassId, UUID.randomUUID().toString())) {
 			mockMvc.perform(post(feesUrl).with(admin("can_tuition_create"))
 				.contentType(MediaType.APPLICATION_JSON).content(feeRequest(feeTypeId,
 					"\"schoolClassIds\":[\"" + validClassId + "\",\"" + invalidClassId + "\"]")))
@@ -325,6 +482,89 @@ class TuitionControllerTests {
 			.andExpect(jsonPath("$", hasSize(0)));
 	}
 
+
+    @Test
+    void createsFeeAndSplitScheduleAtomicallyForCurrentEnrollments() throws Exception {
+        var school = LicensedEstablishmentFixture.create(establishmentRepository, licenseApplicationService,
+            "FEE-" + UUID.randomUUID().toString().substring(0, 8), "Integrated fee");
+        String base = "/api/v1/establishments/" + school.id();
+        String year = createAcademicYear(base);
+        String student = createStudent(base);
+        String schoolClass = createClass(base, year, "INTEGRATED");
+        createEnrollment(base, year, student, schoolClass);
+        String type = createFeeType(base);
+        String body = """
+            {"name":"Integrated tuition","feeTypeId":"%s","amount":100,"currency":"XOF","dueDate":"2026-06-30",
+             "paymentTerms":{"mode":"INSTALLMENTS","chargeMode":"ANNUAL","deposit":{"amount":25},"depositRequired":true,
+              "installments":[{"label":"First","value":{"amount":25},"due":{"anchor":"FIXED","date":"2026-01-15"}},
+                              {"label":"Second","value":{"amount":50},"due":{"anchor":"FIXED","date":"2026-06-30"}}]}}
+            """.formatted(type);
+        mockMvc.perform(post(base + "/school-years/" + year + "/tuition-fees")
+            .with(feeScheduleAdmin()).contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.chargesCreated").value(1));
+        mockMvc.perform(get(base + "/school-years/" + year + "/students/" + student + "/financial-summary")
+            .with(admin("can_payment_schedule_read")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.schedules[0].schedule.legacy").value(false))
+            .andExpect(jsonPath("$.schedules[0].schedule.terms.mode").value("INSTALLMENTS"))
+            .andExpect(jsonPath("$.schedules[0].schedule.minimumAtEnrollment").value(25))
+            .andExpect(jsonPath("$.schedules[0].installments", hasSize(3)))
+            .andExpect(jsonPath("$.schedules[0].installments[2].installment.amount").value(50));
+    }
+
+    @Test
+    void rollsBackFeeAndPlanWhenIntegratedScheduleIsInvalid() throws Exception {
+        var school = LicensedEstablishmentFixture.create(establishmentRepository, licenseApplicationService,
+            "BAD-" + UUID.randomUUID().toString().substring(0, 8), "Invalid fee schedule");
+        String base = "/api/v1/establishments/" + school.id();
+        String year = createAcademicYear(base);
+        String type = createFeeType(base);
+        String body = """
+            {"name":"Invalid split","feeTypeId":"%s","amount":100,"currency":"XOF","dueDate":"2026-06-30",
+             "paymentTerms":{"mode":"INSTALLMENTS","chargeMode":"ANNUAL",
+              "installments":[{"label":"Incomplete","value":{"amount":60},"due":{"anchor":"FIXED","date":"2026-06-30"}}]}}
+            """.formatted(type);
+        mockMvc.perform(post(base + "/school-years/" + year + "/tuition-fees")
+            .with(feeScheduleAdmin()).contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isBadRequest());
+        mockMvc.perform(get(base + "/school-years/" + year + "/tuition-fees").with(admin("can_tuition_read")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(0)));
+        mockMvc.perform(get(base + "/payment-plans").with(admin("can_payment_plan_read")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(0)));
+    }
+
+    @Test
+    void requiresPlanCreationPermissionForIntegratedRules() throws Exception {
+        var school = LicensedEstablishmentFixture.create(establishmentRepository, licenseApplicationService,
+            "AUTH-" + UUID.randomUUID().toString().substring(0, 8), "Fee rules permissions");
+        String base = "/api/v1/establishments/" + school.id();
+        String year = createAcademicYear(base);
+        String type = createFeeType(base);
+        String body = """
+            {"name":"Deferred fee","feeTypeId":"%s","amount":100,"currency":"XOF","dueDate":"2026-06-30",
+             "paymentTerms":{"mode":"DEFERRED","chargeMode":"ANNUAL"}}
+            """.formatted(type);
+        mockMvc.perform(post(base + "/school-years/" + year + "/tuition-fees")
+            .with(admin("can_tuition_create")).contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isForbidden());
+        mockMvc.perform(get(base + "/school-years/" + year + "/tuition-fees").with(admin("can_tuition_read")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(0)));
+        mockMvc.perform(post(base + "/school-years/" + year + "/tuition-fees")
+            .with(feeScheduleAdmin()).contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isCreated());
+        String student = createStudent(base);
+        String schoolClass = createClass(base, year, "DEFERRED");
+        createEnrollment(base, year, student, schoolClass);
+        mockMvc.perform(get(base + "/school-years/" + year + "/students/" + student + "/financial-summary")
+            .with(admin("can_payment_schedule_read")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.schedules[0].schedule.terms.mode").value("DEFERRED"))
+            .andExpect(jsonPath("$.schedules[0].schedule.minimumAtEnrollment").value(0));
+    }
+
+    private static org.springframework.test.web.servlet.request.RequestPostProcessor feeScheduleAdmin() {
+        return user("admin-tech").authorities(new SimpleGrantedAuthority("ADMIN_ACCESS"),
+            new SimpleGrantedAuthority("can_tuition_create"), new SimpleGrantedAuthority("can_payment_plan_create"));
+    }
+
 	private String createFeeType(String establishmentUrl) throws Exception {
 		MvcResult response = mockMvc.perform(post(establishmentUrl + "/tuition-fee-types")
 			.with(admin("can_tuition_fee_type_create"))
@@ -345,7 +585,7 @@ class TuitionControllerTests {
 	}
 
 	private String createClass(String establishmentUrl, String yearId, String code) throws Exception {
-		MvcResult result = mockMvc.perform(post(establishmentUrl + "/school-years/" + yearId + "/classes")
+		MvcResult result = mockMvc.perform(post(establishmentUrl + "/classes")
 			.with(admin("can_school_class_create"))
 			.contentType(MediaType.APPLICATION_JSON)
 			.content("{\"code\":\"" + code + "\",\"name\":\"Class " + code + "\"}"))

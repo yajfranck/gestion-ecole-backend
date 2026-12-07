@@ -6,5 +6,5 @@ import java.util.UUID;
 
 public record TuitionPayment(UUID id, UUID chargeId, UUID establishmentId, UUID studentId,
 	String receiptNumber, BigDecimal amount, String currency, String paymentMethodCode, String paymentMethodName,
-	String reference, Instant receivedAt, String recordedBy) {
+	String reference, Instant receivedAt, String recordedBy, BigDecimal chargeAmountAtPayment, BigDecimal balanceAfterPayment) {
 }

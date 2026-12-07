@@ -204,7 +204,7 @@ public class GuardianChildPortalApplicationService {
 
 	private SchoolClass findClass(UUID establishmentId, UUID academicYearId, UUID schoolClassId) {
 		try {
-			return schoolCatalogApplicationService.findClassForGuardian(establishmentId, academicYearId, schoolClassId);
+			return schoolCatalogApplicationService.findClassForGuardian(establishmentId, schoolClassId);
 		} catch (SchoolCatalogNotFoundException exception) {
 			throw new GuardianNotFoundException();
 		}

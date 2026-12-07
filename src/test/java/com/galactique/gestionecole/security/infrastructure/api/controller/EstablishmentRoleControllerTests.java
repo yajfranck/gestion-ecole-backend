@@ -26,6 +26,7 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import com.galactique.gestionecole.employees.domain.EmployeeRepository;
 import com.galactique.gestionecole.establishments.domain.Establishment;
 import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
+import com.galactique.gestionecole.establishments.domain.EstablishmentType;
 import com.galactique.gestionecole.positions.domain.PositionRepository;
 import com.galactique.gestionecole.security.domain.SecurityAccountProvisioner;
 
@@ -119,7 +120,7 @@ class EstablishmentRoleControllerTests {
 
 	private SchoolAdmin createSchoolAdmin() {
 		String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 10).toUpperCase();
-		Establishment establishment = establishmentRepository.save("ROLE-" + suffix, "Role Management School");
+		Establishment establishment = establishmentRepository.save("ROLE-" + suffix, "Role Management School", Set.of(EstablishmentType.PRIMAIRE));
 		var position = positionRepository.save(establishment.id(), "School Administrator",
 			Set.of("ESTABLISHMENT_ADMIN"));
 		String email = "school-admin-" + suffix.toLowerCase() + "@example.org";

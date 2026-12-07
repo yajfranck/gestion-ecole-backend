@@ -10,7 +10,7 @@ INSERT INTO security_user_accounts (
 VALUES (
     'e86412cd-2f24-47e1-9738-ea6d1f73aa34',
     'admin-tech',
-    '$2a$10$sFs3n2kOsIS8syUAE/gUn.yAYq5w8jQHZqhgvvkUzxI10YMIfkF9a',
+    '$2a$10$0ovC90Jk7TmRy7pgnvUjl.eiuA8aQCEKTpz5u4QArrE0gAftU23qK',
     TRUE,
     FALSE,
     CURRENT_TIMESTAMP,

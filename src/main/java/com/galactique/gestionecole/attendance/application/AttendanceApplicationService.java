@@ -317,7 +317,7 @@ public class AttendanceApplicationService {
 	private SchoolClass findActiveClass(UUID establishmentId, UUID academicYearId,
 		UUID schoolClassId, EmployeeActor actor) {
 		try {
-			return schoolCatalogApplicationService.findClass(establishmentId, academicYearId, schoolClassId, actor);
+			return schoolCatalogApplicationService.findClassInYear(establishmentId, academicYearId, schoolClassId, actor);
 		} catch (SchoolCatalogNotFoundException exception) {
 			throw new AttendanceNotFoundException();
 		} catch (SchoolCatalogAccessDeniedException exception) {

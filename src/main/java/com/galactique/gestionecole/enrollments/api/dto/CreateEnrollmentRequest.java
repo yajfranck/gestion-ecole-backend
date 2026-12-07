@@ -8,5 +8,9 @@ import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.NotNull;
 
 public record CreateEnrollmentRequest(@NotNull UUID studentId, @NotNull UUID schoolClassId, UUID classroomId,
-	Boolean acceptAdvance, @Size(max = 100) List<@NotNull @Valid EnrollmentPaymentRequest> payments) {
+	Boolean acceptAdvance, @Size(max = 100) List<@NotNull @Valid EnrollmentPaymentRequest> payments,
+	@Size(max = 100) List<@NotNull @Valid EnrollmentFinancialSelectionRequest> financialSelections) {
+	public boolean requiresFinancialOverride() {
+		return financialSelections != null && financialSelections.stream().anyMatch(EnrollmentFinancialSelectionRequest::requiresOverride);
+	}
 }

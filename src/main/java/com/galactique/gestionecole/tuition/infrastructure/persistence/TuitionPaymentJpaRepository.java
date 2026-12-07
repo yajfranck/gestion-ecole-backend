@@ -14,7 +14,7 @@ public interface TuitionPaymentJpaRepository extends JpaRepository<TuitionPaymen
 	@Query(value = "select nextval('tuition_receipt_sequence')", nativeQuery = true)
 	long nextReceiptNumber();
 
-	@Query("select coalesce(sum(payment.amount), 0) from TuitionPaymentEntity payment where payment.chargeId = :chargeId")
+	@Query(value = "select coalesce(sum(net_amount), 0) from tuition_net_payments where charge_id = :chargeId", nativeQuery = true)
 	BigDecimal sumAmountByChargeId(@Param("chargeId") UUID chargeId);
 	List<TuitionPaymentEntity> findAllByChargeIdOrderByReceivedAtAsc(UUID chargeId);
 	List<TuitionPaymentEntity> findAllByChargeIdInOrderByReceivedAtAsc(List<UUID> chargeIds);

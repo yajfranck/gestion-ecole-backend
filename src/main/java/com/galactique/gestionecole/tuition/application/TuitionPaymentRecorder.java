@@ -16,21 +16,40 @@ import com.galactique.gestionecole.tuition.domain.TuitionRepository;
 @Service
 public class TuitionPaymentRecorder {
 	private final TuitionRepository repository;
-	public TuitionPaymentRecorder(TuitionRepository repository) { this.repository = repository; }
+	private final PaymentScheduleManager schedules;
+	public TuitionPaymentRecorder(TuitionRepository repository, PaymentScheduleManager schedules) { this.repository = repository; this.schedules = schedules; }
 
 	@Transactional
 	public RecordedPayment record(UUID establishmentId, UUID studentId, UUID chargeId, BigDecimal amount,
 		String paymentMethodCode, String reference, String recordedBy) {
+		return record(establishmentId, studentId, chargeId, amount, paymentMethodCode, reference, recordedBy, java.util.List.of());
+	}
+
+	@Transactional
+	public RecordedPayment record(UUID establishmentId, UUID studentId, UUID chargeId, BigDecimal amount,
+		String paymentMethodCode, String reference, String recordedBy, java.util.List<PaymentScheduleManager.AllocationInput> allocations) {
+		return recordInternal(establishmentId, studentId, chargeId, amount, paymentMethodCode, reference, recordedBy, allocations, false);
+	}
+
+	@Transactional
+	public RecordedPayment recordCredit(UUID establishmentId, UUID studentId, UUID chargeId, BigDecimal amount,
+		String reference, String recordedBy, java.util.List<PaymentScheduleManager.AllocationInput> allocations) {
+		return recordInternal(establishmentId, studentId, chargeId, amount, "CREDIT_BALANCE", reference, recordedBy, allocations, true);
+	}
+
+	private RecordedPayment recordInternal(UUID establishmentId, UUID studentId, UUID chargeId, BigDecimal amount,
+		String paymentMethodCode, String reference, String recordedBy, java.util.List<PaymentScheduleManager.AllocationInput> allocations, boolean fromCredit) {
 		if (amount == null || amount.signum() <= 0 || amount.scale() > 2) {
 			throw new TuitionValidationException("Amount must be positive and have at most two decimal places");
 		}
 		BigDecimal normalizedAmount = amount.setScale(2, RoundingMode.UNNECESSARY);
 		String normalizedMethod = required(paymentMethodCode, "paymentMethodCode", 40).toUpperCase(Locale.ROOT);
-		var selectedMethod = repository.findPaymentMethods(establishmentId).stream()
+		var selectedMethod = (fromCredit ? java.util.List.of(new com.galactique.gestionecole.tuition.domain.TuitionPaymentMethod(null, establishmentId, "CREDIT_BALANCE", "Crédit disponible", true)) : repository.findPaymentMethods(establishmentId)).stream()
 			.filter(method -> method.code().equals(normalizedMethod)).findFirst()
 			.orElseThrow(() -> new TuitionValidationException("The payment method is not enabled for this establishment"));
 		StudentFeeCharge charge = repository.findChargeForUpdate(chargeId, establishmentId, studentId)
 			.orElseThrow(TuitionNotFoundException::new);
+		schedules.ensureLegacy(charge, recordedBy);
 		BigDecimal paid = repository.sumPayments(chargeId);
 		if (normalizedAmount.compareTo(charge.amount().subtract(paid)) > 0) {
 			throw new TuitionConflictException();
@@ -44,6 +63,7 @@ public class TuitionPaymentRecorder {
 		} catch (DataIntegrityViolationException exception) {
 			throw new TuitionConflictException();
 		}
+		schedules.allocate(payment, allocations);
 		BigDecimal updatedPaid = paid.add(normalizedAmount);
 		return new RecordedPayment(payment, charge, updatedPaid, charge.amount().subtract(updatedPaid));
 	}

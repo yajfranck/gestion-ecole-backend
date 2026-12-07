@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -27,6 +28,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import com.galactique.gestionecole.employees.application.EmployeeActor;
 import com.galactique.gestionecole.establishments.domain.Establishment;
 import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
+import com.galactique.gestionecole.establishments.domain.EstablishmentType;
 import com.galactique.gestionecole.learning.application.LearningContentApplicationService;
 import com.galactique.gestionecole.learning.application.LearningContentCommand;
 import com.galactique.gestionecole.learning.application.LearningContentValidationException;
@@ -55,7 +57,7 @@ class LearningContentControllerTests {
 	@Test
 	void contentMustBePublishedBeforeItCanBeReturnedByPublishedRoute() throws Exception {
 		Establishment establishment = establishmentRepository.save(
-			"LRN-" + UUID.randomUUID().toString().substring(0, 8), "Learning Test School");
+			"LRN-" + UUID.randomUUID().toString().substring(0, 8), "Learning Test School", Set.of(EstablishmentType.PRIMAIRE));
 		licenseApplicationService.assign(establishment.id(),
 			UUID.fromString("c51d6db7-309f-4e85-b884-000000000001"), null, null, "TEST_FIXTURE");
 		String base = "/api/v1/establishments/" + establishment.id();
@@ -89,7 +91,7 @@ class LearningContentControllerTests {
 	@Test
 	void staffCanCreateClassLevelLearningContentWithoutAClassroom() throws Exception {
 		Establishment establishment = establishmentRepository.save(
-			"LRN-" + UUID.randomUUID().toString().substring(0, 8), "Learning Test School");
+			"LRN-" + UUID.randomUUID().toString().substring(0, 8), "Learning Test School", Set.of(EstablishmentType.PRIMAIRE));
 		licenseApplicationService.assign(establishment.id(),
 			UUID.fromString("c51d6db7-309f-4e85-b884-000000000001"), null, null, "TEST_FIXTURE");
 		String base = "/api/v1/establishments/" + establishment.id();
@@ -174,7 +176,7 @@ class LearningContentControllerTests {
 
 	private LearningContext createContext() throws Exception {
 		Establishment establishment = establishmentRepository.save(
-			"LRN-" + UUID.randomUUID().toString().substring(0, 8), "Learning Test School");
+			"LRN-" + UUID.randomUUID().toString().substring(0, 8), "Learning Test School", Set.of(EstablishmentType.PRIMAIRE));
 		licenseApplicationService.assign(establishment.id(),
 			UUID.fromString("c51d6db7-309f-4e85-b884-000000000001"), null, null, "TEST_FIXTURE");
 		String base = "/api/v1/establishments/" + establishment.id();
@@ -222,7 +224,7 @@ class LearningContentControllerTests {
 	}
 
 	private String createClass(String base, String academicYearId) throws Exception {
-		MvcResult result = mockMvc.perform(post(base + "/school-years/" + academicYearId + "/classes")
+		MvcResult result = mockMvc.perform(post(base + "/classes")
 			.with(admin("can_school_class_create"))
 			.contentType(MediaType.APPLICATION_JSON)
 			.content("{\"code\":\"LEARNING\",\"name\":\"Learning Class\"}"))
@@ -237,7 +239,7 @@ class LearningContentControllerTests {
 	}
 
 	private String createClassWithoutClassroom(String base, String academicYearId) throws Exception {
-		MvcResult result = mockMvc.perform(post(base + "/school-years/" + academicYearId + "/classes")
+		MvcResult result = mockMvc.perform(post(base + "/classes")
 			.with(admin("can_school_class_create"))
 			.contentType(MediaType.APPLICATION_JSON)
 			.content("{\"code\":\"EMPTY\",\"name\":\"Class without room\"}"))

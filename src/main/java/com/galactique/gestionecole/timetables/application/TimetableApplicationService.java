@@ -100,7 +100,7 @@ public class TimetableApplicationService {
 		}
 		var target = classrooms.findInYear(school, year, command.targetClassroomId()).orElseThrow(TimetableNotFoundException::new);
 		java.util.stream.Stream.of(schoolClass, target.schoolClassId()).distinct().sorted().forEach(id ->
-			classes.findForUpdate(id, school, year).orElseThrow(TimetableNotFoundException::new));
+			classes.findForUpdate(id, school).orElseThrow(TimetableNotFoundException::new));
 		context(school, year, schoolClass, sourceRoom, false);
 		AcademicYear academicYear = context(school, year, target.schoolClassId(), target.id(), false);
 		var all = repository.findActiveByEstablishment(school);
@@ -221,8 +221,8 @@ public class TimetableApplicationService {
 		} catch (com.galactique.gestionecole.schoolclasses.application.SchoolCatalogNotFoundException exception) {
 			throw new TimetableNotFoundException();
 		}
-		(lock ? classes.findForUpdate(schoolClass, school, year)
-			: classes.findByIdAndEstablishmentIdAndAcademicYearId(schoolClass, school, year))
+		(lock ? classes.findForUpdate(schoolClass, school)
+			: classes.findByIdAndEstablishmentId(schoolClass, school))
 			.orElseThrow(TimetableNotFoundException::new);
 		classrooms.findById(school, year, schoolClass, classroom).orElseThrow(TimetableNotFoundException::new);
 		return academicYear;

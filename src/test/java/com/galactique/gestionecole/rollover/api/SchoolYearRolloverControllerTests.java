@@ -76,13 +76,12 @@ class SchoolYearRolloverControllerTests {
 		var individual = fee(f, "Individual", List.of(), formerStudent.id(), LocalDate.of(2026, 1, 15));
 		var charge = tuition.saveCharge(classFee, formerStudent);
 		finance.recordPayment(f.school(), f.sourceYear(), formerStudent.id(), charge.id(), new BigDecimal("25"), "CASH", "advance", GLOBAL);
-		var existingClass = classes.save(f.school(), f.targetYear(), source.code(), source.name(), source.series());
+		var existingClass = classes.findByIdAndEstablishmentId(f.classId(), f.school()).orElseThrow();
 		var existingRoom = rooms.save(f.school(), f.targetYear(), existingClass.id(), "A", "Sixième A", 40);
 		var existingStudent = students.save(f.school(), "Already", "Enrolled");
 		enroll(f, existingStudent.id(), existingClass.id(), existingRoom.id(), "").andExpect(status().isCreated());
 		var before = ledger(f.school());
 		jdbc.update("UPDATE academic_years SET enabled=FALSE WHERE id=?", f.sourceYear());
-		jdbc.update("UPDATE school_classes SET enabled=FALSE WHERE id=?", source.id());
 		jdbc.update("UPDATE classrooms SET enabled=FALSE WHERE academic_year_id=?", f.sourceYear());
 		mvc.perform(get(f.url()).with(f.as())).andExpect(status().isOk())
 			.andExpect(jsonPath("$.sourceYear.id").value(f.sourceYear().toString()))
@@ -91,12 +90,10 @@ class SchoolYearRolloverControllerTests {
 			.andExpect(jsonPath("$.feeTypes[0].id").value(f.type().id().toString()))
 			.andExpect(jsonPath("$.paymentMethods[0].code").value("CASH"));
 		String result = copy(f, List.of(f.roomId(), roomB.id()), "");
-		assertEquals(existingClass.id().toString(), JsonPath.read(result, "$.classes[0].targetId"));
-		assertEquals(false, JsonPath.read(result, "$.classes[0].created"));
-		assertEquals(1, (Integer) JsonPath.read(result, "$.subjectAssignmentsCreated"));
-		assertEquals(skipped.id().toString(), JsonPath.read(result, "$.skippedSubjectIds[0]"));
+		assertEquals(0, ((java.util.List<?>) JsonPath.read(result, "$.classes")).size());
+		assertEquals(0, (Integer) JsonPath.read(result, "$.subjectAssignmentsCreated"));
 		assertEquals(2, count("classrooms", f.targetYear()));
-		assertEquals(1, count("school_classes", f.targetYear()));
+		assertEquals(1, classCount(f.school()));
 		assertEquals(2, count("tuition_fee_definitions", f.targetYear()));
 		assertEquals(before, ledger(f.school()));
 		var copied = tuition.findFees(f.school(), f.targetYear());
@@ -126,7 +123,7 @@ class SchoolYearRolloverControllerTests {
 	@Test
 	void progressiveBatchesExtendOneSharedFeeAndDoNotCreateUnselectedRoomsOrDefaultRooms() throws Exception {
 		var f = fixture();
-		var other = classes.save(f.school(), f.sourceYear(), "5", "Cinquième", null);
+		var other = classes.save(f.school(), "5", "Cinquième", null);
 		var otherRoom = rooms.save(f.school(), f.sourceYear(), other.id(), "A", "Cinquième A", 40);
 		var shared = fee(f, "Shared", List.of(f.classId(), other.id()), null, LocalDate.of(2026, 2, 1));
 		fee(f, "Annual", List.of(), null, LocalDate.of(2025, 9, 15));
@@ -154,14 +151,9 @@ class SchoolYearRolloverControllerTests {
 		tuition.saveFee(new TuitionFeeDraft(f.school(), f.targetYear(), f.type().id(), f.type().code(), f.type().name(), source.name(),
 			new BigDecimal("999"), "USD", LocalDate.of(2027, 1, 1), List.of(), null));
 		request(f, List.of(f.roomId()), "").andExpect(status().isConflict());
-		assertEquals(0, count("school_classes", f.targetYear()));
+		assertEquals(1, classCount(f.school()));
 		assertEquals(0, count("classrooms", f.targetYear()));
-		assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM school_year_rollover_classes WHERE target_academic_year_id=?", Integer.class, f.targetYear()));
 		assertEquals(1, count("tuition_fee_definitions", f.targetYear()));
-		var conflict = classes.save(f.school(), f.targetYear(), "6", "Different", null);
-		request(f, List.of(f.roomId()), "").andExpect(status().isConflict());
-		classes.archive(conflict.id(), f.school(), f.targetYear());
-		request(f, List.of(f.roomId()), "").andExpect(status().isConflict());
 	}
 
 	@Test
@@ -176,20 +168,22 @@ class SchoolYearRolloverControllerTests {
 		years.update(g.targetYear(), g.school(), "Short year", LocalDate.of(2026, 10, 1), LocalDate.of(2027, 6, 30));
 		var invalidDate = fee(g, "Early", List.of(g.classId()), null, LocalDate.of(2025, 9, 15));
 		request(g, List.of(g.roomId()), "").andExpect(status().isBadRequest());
-		assertEquals(0, count("school_classes", g.targetYear()));
+		assertEquals(1, classCount(g.school()));
 		jdbc.update("UPDATE tuition_fee_types SET enabled=FALSE WHERE id=?", g.type().id());
 		request(g, List.of(g.roomId()), override(invalidDate.id(), "2026-10-15", null)).andExpect(status().isBadRequest());
 		var replacement = tuition.saveFeeType(new TuitionFeeTypeDraft(g.school(), "NEW", "Replacement"));
-		var existing = classes.save(g.school(), g.targetYear(), "6", "Sixième", "Scientifique");
 		var subject = subjects.save(g.school(), "SCI", "Science");
-		assignments.save(g.school(), g.classId(), subject.id());
-		var inactive = assignments.save(g.school(), existing.id(), subject.id());
-		assignments.disable(inactive.id(), g.school());
+		var assignment = assignments.save(g.school(), g.classId(), subject.id());
 		copy(g, List.of(g.roomId()), override(invalidDate.id(), "2026-10-15", replacement.id()));
 		var fee = tuition.findFees(g.school(), g.targetYear()).getFirst();
 		assertEquals(replacement.id(), fee.feeTypeId());
 		assertEquals(LocalDate.of(2026, 10, 15), fee.dueDate());
-		assertTrue(assignments.findByEstablishmentIdAndClassIdAndSubjectId(g.school(), existing.id(), subject.id()).orElseThrow().enabled());
+		// La classe étant permanente, ses matières la suivent sans être recopiées.
+		assertEquals(1, classCount(g.school()));
+		assertTrue(assignments.findByEstablishmentIdAndClassIdAndSubjectId(
+			g.school(), g.classId(), subject.id()).orElseThrow().enabled());
+		assertEquals(assignment.id(), assignments.findByEstablishmentIdAndClassIdAndSubjectId(
+			g.school(), g.classId(), subject.id()).orElseThrow().id());
 	}
 
 	@Test
@@ -232,7 +226,7 @@ class SchoolYearRolloverControllerTests {
 		mvc.perform(get(f.url()).with(f.as())).andExpect(status().isOk()).andExpect(jsonPath("$.financeAvailable").value(false))
 			.andExpect(jsonPath("$.fees", hasSize(0)));
 		request(f, List.of(f.roomId()), "").andExpect(status().isForbidden());
-		assertEquals(0, count("school_classes", f.targetYear()));
+		assertEquals(1, classCount(f.school()));
 		accounts.updateEmployeeRoles(f.account(), Set.of("STAFF"));
 		mvc.perform(get(f.url()).with(currentToken(f.email()))).andExpect(status().isForbidden());
 		var g = fixture();
@@ -258,7 +252,7 @@ class SchoolYearRolloverControllerTests {
 			assertEquals(200, first.get(10, TimeUnit.SECONDS));
 			assertEquals(200, second.get(10, TimeUnit.SECONDS));
 		}
-		assertEquals(1, count("school_classes", f.targetYear()));
+		assertEquals(1, classCount(f.school()));
 		assertEquals(1, count("classrooms", f.targetYear()));
 		assertEquals(1, count("tuition_fee_definitions", f.targetYear()));
 	}
@@ -267,7 +261,7 @@ class SchoolYearRolloverControllerTests {
 		var school = LicensedEstablishmentFixture.create(schools, licenses, "RO-" + UUID.randomUUID().toString().substring(0, 8), "Rollover school");
 		var source = years.save(school.id(), "2025-2026", LocalDate.of(2025, 9, 1), LocalDate.of(2026, 6, 30));
 		var target = years.save(school.id(), "2026-2027", LocalDate.of(2026, 9, 1), LocalDate.of(2027, 6, 30));
-		var schoolClass = classes.save(school.id(), source.id(), "6", "Sixième", "Scientifique");
+		var schoolClass = classes.save(school.id(), "6", "Sixième", "Scientifique");
 		var room = rooms.save(school.id(), source.id(), schoolClass.id(), "A", "Sixième A", 40);
 		var position = positions.save(school.id(), "Administrator", Set.of("ESTABLISHMENT_ADMIN"));
 		String email = "rollover-" + UUID.randomUUID() + "@example.org";
@@ -301,6 +295,9 @@ class SchoolYearRolloverControllerTests {
 				new SimpleGrantedAuthority("can_payment_record")))
 			.contentType(MediaType.APPLICATION_JSON).content("{\"studentId\":\"" + student + "\",\"schoolClassId\":\"" + schoolClass
 				+ "\",\"classroomId\":\"" + room + "\"" + extra + "}"));
+	}
+	private int classCount(UUID school) {
+		return jdbc.queryForObject("SELECT COUNT(*) FROM school_classes WHERE establishment_id=?", Integer.class, school);
 	}
 	private int count(String table, UUID year) { return jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE academic_year_id=?", Integer.class, year); }
 	private List<List<Map<String, Object>>> ledger(UUID school) {

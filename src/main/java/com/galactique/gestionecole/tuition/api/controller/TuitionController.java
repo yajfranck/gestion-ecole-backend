@@ -39,9 +39,11 @@ import jakarta.validation.Valid;
 @RestController
 public class TuitionController {
 	private final TuitionApplicationService tuitionApplicationService;
+    private final com.galactique.gestionecole.tuition.application.PaymentScheduleApplicationService paymentSchedules;
 
-	public TuitionController(TuitionApplicationService tuitionApplicationService) {
+	public TuitionController(TuitionApplicationService tuitionApplicationService, com.galactique.gestionecole.tuition.application.PaymentScheduleApplicationService paymentSchedules) {
 		this.tuitionApplicationService = tuitionApplicationService;
+        this.paymentSchedules = paymentSchedules;
 	}
 
 	@GetMapping("/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees")
@@ -85,13 +87,13 @@ public class TuitionController {
 	}
 
 	@PostMapping("/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees")
-	@PreAuthorize("hasAuthority('can_tuition_create')")
+	@PreAuthorize("hasAuthority('can_tuition_create') and (#request.paymentTerms() == null or hasAuthority('can_payment_plan_create'))")
 	@ResponseStatus(HttpStatus.CREATED)
 	public FeeCreationResponse createFee(@PathVariable UUID establishmentId, @PathVariable UUID academicYearId,
 		@Valid @RequestBody CreateTuitionFeeRequest request, Authentication authentication) {
 		return FeeCreationResponse.from(tuitionApplicationService.createFee(establishmentId, academicYearId,
 			new CreateTuitionFeeCommand(request.name(), request.amount(), request.currency(), request.dueDate(),
-				request.feeTypeId(), request.schoolClassId(), request.studentId(), request.schoolClassIds()), toActor(authentication)));
+				request.feeTypeId(), request.schoolClassId(), request.studentId(), request.schoolClassIds(), request.paymentTerms()), toActor(authentication)));
 	}
 
 	@PostMapping("/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/{feeId}/apply")
@@ -123,7 +125,12 @@ public class TuitionController {
 	@ResponseStatus(HttpStatus.CREATED)
 	public TuitionPaymentResponse recordPayment(@PathVariable UUID establishmentId, @PathVariable UUID academicYearId, @PathVariable UUID studentId,
 		@PathVariable UUID chargeId, @Valid @RequestBody RecordTuitionPaymentRequest request,
+        @org.springframework.web.bind.annotation.RequestHeader(value="Idempotency-Key",required=false) String key,
 		Authentication authentication) {
+        if (key != null) {
+            return TuitionPaymentResponse.from(paymentSchedules.singlePayment(establishmentId,academicYearId,studentId,chargeId,key,
+                request.amount(),request.paymentMethodCode(),request.reference(),toActor(authentication)));
+        }
 		return TuitionPaymentResponse.from(tuitionApplicationService.recordPayment(establishmentId, academicYearId,
 			studentId, chargeId, request.amount(), request.paymentMethodCode(), request.reference(), toActor(authentication)).payment());
 	}

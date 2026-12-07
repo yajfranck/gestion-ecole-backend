@@ -66,6 +66,8 @@ public class StudentFeeChargeEntity {
 	@PrePersist
 	void onCreate() { createdAt = Instant.now(); }
 
+	public void updateAmount(BigDecimal amount) { this.amount = amount; }
+
 	public StudentFeeCharge toDomain() {
 		return new StudentFeeCharge(id, feeId, establishmentId, academicYearId, studentId,
 			studentNumber, studentFirstName, studentLastName, name, amount, currency, dueDate, createdAt);

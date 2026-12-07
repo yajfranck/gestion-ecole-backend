@@ -3,6 +3,7 @@ package com.galactique.gestionecole.establishments.infrastructure.persistence;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.stereotype.Repository;
@@ -10,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.galactique.gestionecole.establishments.domain.Establishment;
 import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
+import com.galactique.gestionecole.establishments.domain.EstablishmentType;
 
 @Repository
 public class JpaEstablishmentRepositoryAdapter implements EstablishmentRepository {
@@ -21,16 +23,16 @@ public class JpaEstablishmentRepositoryAdapter implements EstablishmentRepositor
 
 	@Override
 	@Transactional
-	public Establishment save(String code, String name) {
+	public Establishment save(String code, String name, Set<EstablishmentType> types) {
 		return toDomain(jpaRepository.saveAndFlush(new EstablishmentEntity(
-			code.strip().toUpperCase(Locale.ROOT), name.strip())));
+			code.strip().toUpperCase(Locale.ROOT), name.strip(), types)));
 	}
 
 	@Override
 	@Transactional
-	public Establishment update(UUID establishmentId, String code, String name) {
+	public Establishment update(UUID establishmentId, String code, String name, Set<EstablishmentType> types) {
 		EstablishmentEntity entity = jpaRepository.findById(establishmentId).orElseThrow();
-		entity.update(code, name);
+		entity.update(code, name, types);
 		jpaRepository.flush();
 		return toDomain(entity);
 	}
@@ -62,7 +64,7 @@ public class JpaEstablishmentRepositoryAdapter implements EstablishmentRepositor
 	}
 
 	private Establishment toDomain(EstablishmentEntity entity) {
-		return new Establishment(entity.getId(), entity.getCode(), entity.getName(), entity.isEnabled(),
-			entity.getCreatedAt(), entity.getUpdatedAt());
+		return new Establishment(entity.getId(), entity.getCode(), entity.getName(), entity.getTypes(),
+			entity.isEnabled(), entity.getCreatedAt(), entity.getUpdatedAt());
 	}
 }

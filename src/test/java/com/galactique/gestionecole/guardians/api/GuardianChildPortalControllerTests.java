@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -41,6 +42,7 @@ import com.galactique.gestionecole.employees.application.EmployeeInvitationMaile
 import com.galactique.gestionecole.employees.domain.Employee;
 import com.galactique.gestionecole.establishments.domain.Establishment;
 import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
+import com.galactique.gestionecole.establishments.domain.EstablishmentType;
 import com.galactique.gestionecole.licenses.application.LicenseApplicationService;
 import com.galactique.gestionecole.positions.application.PositionApplicationService;
 import com.galactique.gestionecole.security.application.CreateRoleCommand;
@@ -137,8 +139,11 @@ class GuardianChildPortalControllerTests {
 			.andExpect(jsonPath("$", hasSize(2)))
 			.andExpect(jsonPath("$[*].studentId").doesNotExist());
 
+		// Le paiement ci-dessus est horodaté au jour courant : la fenêtre suit le mois en cours.
+		LocalDate today = LocalDate.now();
 		mockMvc.perform(get(portalBase + "/school-years/" + academicYearId + "/tuition-fees/"
-			+ chargeId + "/payments?from=2026-10-01&to=2026-10-31")
+			+ chargeId + "/payments?from=" + today.withDayOfMonth(1)
+			+ "&to=" + today.withDayOfMonth(today.lengthOfMonth()))
 			.header("Authorization", bearer(parentToken)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$", hasSize(1)))
@@ -338,7 +343,7 @@ class GuardianChildPortalControllerTests {
 	}
 
 	private String createClass(String base, String academicYearId) throws Exception {
-		MvcResult result = mockMvc.perform(post(base + "/school-years/" + academicYearId + "/classes")
+		MvcResult result = mockMvc.perform(post(base + "/classes")
 			.with(admin("can_school_class_create"))
 			.contentType(MediaType.APPLICATION_JSON)
 			.content("{\"code\":\"PORTAL\",\"name\":\"Portal Class\"}"))
@@ -391,7 +396,8 @@ class GuardianChildPortalControllerTests {
 
 	private Establishment createEstablishment() {
 		Establishment establishment = establishmentRepository.save(
-			"GCP-" + UUID.randomUUID().toString().substring(0, 8), "Guardian Portal School");
+			"GCP-" + UUID.randomUUID().toString().substring(0, 8), "Guardian Portal School",
+			Set.of(EstablishmentType.PRIMAIRE));
 		licenseApplicationService.assign(establishment.id(),
 			UUID.fromString("c51d6db7-309f-4e85-b884-000000000001"), null, null, "TEST_FIXTURE");
 		return establishment;

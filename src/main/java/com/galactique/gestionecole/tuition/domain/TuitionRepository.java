@@ -14,6 +14,7 @@ public interface TuitionRepository {
 	TuitionFee extendFeeClasses(UUID feeId, UUID establishmentId, UUID academicYearId, List<UUID> schoolClassIds);
 	boolean existsCharge(UUID feeId, UUID studentId);
 	StudentFeeCharge saveCharge(TuitionFee fee, Student student);
+	StudentFeeCharge updateChargeAmount(UUID chargeId, BigDecimal amount);
 	List<StudentFeeCharge> findChargesForStudent(UUID establishmentId, UUID studentId);
 	List<StudentFeeCharge> findChargesForStudentAndYear(UUID establishmentId, UUID studentId, UUID academicYearId);
 	List<StudentFeeCharge> findChargesForYear(UUID establishmentId, UUID academicYearId);
@@ -31,6 +32,7 @@ public interface TuitionRepository {
 	long nextReceiptNumber();
 	List<TuitionPaymentMethod> findPaymentMethods(UUID establishmentId);
 	List<TuitionPaymentMethod> findAllPaymentMethods(UUID establishmentId);
+	TuitionPaymentMethod addPaymentMethodIfAbsent(UUID establishmentId, String code, String name);
 	boolean hasPaymentMethod(UUID establishmentId, String code);
 	Optional<TuitionPaymentMethod> updatePaymentMethodLabel(UUID establishmentId, String code, String name);
 	boolean disablePaymentMethod(UUID establishmentId, String code);
@@ -38,6 +40,8 @@ public interface TuitionRepository {
 	TuitionFeeType saveFeeType(TuitionFeeTypeDraft draft);
 	List<TuitionFeeType> findFeeTypes(UUID establishmentId);
 	Optional<TuitionFeeType> findFeeType(UUID id, UUID establishmentId);
+	Optional<TuitionFeeType> findFeeTypeForUpdate(UUID id, UUID establishmentId);
+	boolean isFeeTypeUsed(UUID id, UUID establishmentId);
 	boolean feeTypeCodeExists(UUID establishmentId, String code);
 	boolean feeTypeNameExists(UUID establishmentId, String name);
 	boolean feeTypeNameExistsExcept(UUID establishmentId, String name, UUID id);

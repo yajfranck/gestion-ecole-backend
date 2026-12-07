@@ -46,6 +46,17 @@ public class EnrollmentEntity {
 	@Column(nullable = false, updatable = false)
 	private Instant createdAt;
 
+    @Column(nullable=false,length=16)
+    private String status = "ACTIVE";
+    private Instant cancelledAt;
+    @Column(length=100)
+    private String cancelledBy;
+    @Column(length=1000)
+    private String cancellationReason;
+
+    public void cancel(Instant at,String actor,String reason) {
+        status="CANCELLED";cancelledAt=at;cancelledBy=actor;cancellationReason=reason;
+    }
 	protected EnrollmentEntity() {
 	}
 
@@ -67,7 +78,7 @@ public class EnrollmentEntity {
 
 	public Enrollment toDomain() {
 		return new Enrollment(id, establishmentId, studentId, academicYearId, schoolClassId, classroomId,
-			advanceAccepted, paymentDecisionBy, createdAt);
+			advanceAccepted, paymentDecisionBy, createdAt, status, cancelledAt, cancelledBy, cancellationReason);
 	}
 
 	public void changeClassroom(UUID classroomId) { this.classroomId = classroomId; }

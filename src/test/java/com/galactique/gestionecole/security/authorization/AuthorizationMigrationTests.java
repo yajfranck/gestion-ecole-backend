@@ -22,7 +22,7 @@ class AuthorizationMigrationTests {
 		jdbc.update("INSERT INTO security_role_permissions(role_id, permission_id) SELECT ?, id FROM security_permissions WHERE code IN ('ADMIN_ACCESS', 'can_student_read')", roleId);
 		var migration = Flyway.configure().dataSource(source)
 			.locations("classpath:db/migration", "classpath:db/migration-local").load();
-		assertEquals(2, migration.migrate().migrationsExecuted);
+		assertEquals(6, migration.migrate().migrationsExecuted);
 		assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM security_permissions WHERE code IN ('ADMIN_ACCESS','ESTABLISHMENT_STAFF_MANAGEMENT','STAFF_ACCESS')", Integer.class));
 		assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM security_role_permissions rp JOIN security_permissions p ON p.id=rp.permission_id WHERE rp.role_id=? AND p.code='can_student_read'", Integer.class, roleId));
 		assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM security_role_scopes WHERE role_id=? AND scope_code='PLATFORM'", Integer.class, roleId));

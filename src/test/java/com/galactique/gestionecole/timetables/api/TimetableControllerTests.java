@@ -107,13 +107,13 @@ class TimetableControllerTests {
 		create(f, f.roomB(), payload(f.subject(), f.teacherA(), "TUESDAY", "08:00", "09:00",
 			"\"validFrom\":\"2027-01-01\",\"validUntil\":\"2027-06-30\""));
 		var year = years.save(f.school(), "Overlapping year", LocalDate.of(2026, 9, 1), LocalDate.of(2027, 6, 30));
-		var otherClass = catalog.createClass(f.school(), year.id(),
+		var otherClass = catalog.createClass(f.school(),
 			new CreateSchoolClassCommand("Y2", "Other year", null), GLOBAL);
 		catalog.createClassroom(f.school(), year.id(), otherClass.id(), "A", "Other year A", 40, GLOBAL);
 		assignments.save(f.school(), otherClass.id(), f.subject());
 		var room = catalog.findClassrooms(f.school(), year.id(), otherClass.id(), GLOBAL).getFirst();
-		String otherUrl = "/api/v1/establishments/" + f.school() + "/school-years/" + year.id() + "/classes/" + otherClass.id()
-			+ "/classrooms/" + room.id() + "/timetable";
+		String otherUrl = "/api/v1/establishments/" + f.school() + "/school-years/" + year.id()
+			+ "/classes/" + otherClass.id() + "/classrooms/" + room.id() + "/timetable";
 		mvc.perform(post(otherUrl).with(f.as("can_timetable_create")).contentType(MediaType.APPLICATION_JSON)
 			.content(payload(f.subject(), f.teacherA(), "MONDAY", "08:00", "09:00", ""))).andExpect(status().isConflict());
 	}
@@ -161,7 +161,7 @@ class TimetableControllerTests {
 		var extraSubject = subjects.save(f.school(), "EXTRA", "Extra");
 		assignments.save(f.school(), f.schoolClass(), extraSubject.id());
 		create(f, f.roomA(), payload(extraSubject.id(), null, "TUESDAY", "08:00", "09:00", ""));
-		var targetClass = catalog.createClass(f.school(), f.year(),
+		var targetClass = catalog.createClass(f.school(),
 			new CreateSchoolClassCommand("T", "Target", null), GLOBAL);
 		catalog.createClassroom(f.school(), f.year(), targetClass.id(), "A", "Target A", 40, GLOBAL);
 		assignments.save(f.school(), targetClass.id(), f.subject());
@@ -221,7 +221,7 @@ class TimetableControllerTests {
 	void validatesTimesDatesAndAssignmentsAndRejectsCrossTenantOrRevokedAccess() throws Exception {
 		var f = fixture();
 		var foreign = fixture();
-		var emptyClass = catalog.createClass(f.school(), f.year(),
+		var emptyClass = catalog.createClass(f.school(),
 			new CreateSchoolClassCommand("EMPTY", "No classroom", null), GLOBAL);
 		String emptyClassTimetable = f.yearUrl() + "/classes/" + emptyClass.id() + "/classrooms/"
 			+ UUID.randomUUID() + "/timetable";
@@ -289,7 +289,7 @@ class TimetableControllerTests {
 	private Fixture fixture() {
 		var school = LicensedEstablishmentFixture.create(schools, licenses, "TT-" + UUID.randomUUID().toString().substring(0, 8), "Timetable School");
 		var year = years.save(school.id(), "2026-2027", LocalDate.of(2026, 9, 1), LocalDate.of(2027, 6, 30));
-		var schoolClass = catalog.createClass(school.id(), year.id(),
+		var schoolClass = catalog.createClass(school.id(),
 			new CreateSchoolClassCommand("6", "Sixième", null), GLOBAL);
 		catalog.createClassroom(school.id(), year.id(), schoolClass.id(), "A", "Sixième A", 40, GLOBAL);
 		UUID roomA = catalog.findClassrooms(school.id(), year.id(), schoolClass.id(), GLOBAL).getFirst().id();

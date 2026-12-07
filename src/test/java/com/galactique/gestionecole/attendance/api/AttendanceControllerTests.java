@@ -194,7 +194,8 @@ class AttendanceControllerTests {
 
 		Establishment otherEstablishment = createEstablishment();
 		mockMvc.perform(get("/api/v1/establishments/" + otherEstablishment.id()
-			+ "/school-years/" + fixture.academicYearId() + "/classes/" + fixture.schoolClassId()
+			+ "/school-years/" + fixture.academicYearId()
+			+ "/classes/" + fixture.schoolClassId()
 			+ "/attendance?date=2026-02-13")
 			.header("Authorization", bearer(fixture.accessToken())))
 			.andExpect(status().isForbidden());
@@ -266,14 +267,14 @@ class AttendanceControllerTests {
 		var fixture = createFixture();
 		var foreign = createFixture();
 		UUID year = UUID.fromString(fixture.academicYearId());
-		var otherClass = schoolClassRepository.save(fixture.establishmentId(), year, "OTHER", "Other class", null);
+		var otherClass = schoolClassRepository.save(fixture.establishmentId(), "OTHER", "Other class", null);
 		var otherRoom = classroomRepository.save(fixture.establishmentId(), year, otherClass.id(), "A", "Other room", 40);
 		var otherYear = mockMvc.perform(post("/api/v1/establishments/" + fixture.establishmentId() + "/school-years")
 			.with(admin("can_academic_year_create")).contentType(MediaType.APPLICATION_JSON)
 			.content("{\"name\":\"2025\",\"startsOn\":\"2025-01-01\",\"endsOn\":\"2025-12-31\"}"))
 			.andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
 		UUID otherYearId = UUID.fromString(JsonPath.read(otherYear, "$.id"));
-		var oldClass = schoolClassRepository.save(fixture.establishmentId(), otherYearId, "OLD", "Old class", null);
+		var oldClass = schoolClassRepository.save(fixture.establishmentId(), "OLD", "Old class", null);
 		var oldRoom = classroomRepository.save(fixture.establishmentId(), otherYearId, oldClass.id(), "A", "Old room", 40);
 		var archived = classroomRepository.save(fixture.establishmentId(), year, UUID.fromString(fixture.schoolClassId()), "ARC", "Archived", 40);
 		classroomRepository.archive(archived);
@@ -343,7 +344,7 @@ class AttendanceControllerTests {
 	}
 
 	private String createClass(String base, String academicYearId) throws Exception {
-		MvcResult result = mockMvc.perform(post(base + "/school-years/" + academicYearId + "/classes")
+		MvcResult result = mockMvc.perform(post(base + "/classes")
 			.with(admin("can_school_class_create"))
 			.contentType(MediaType.APPLICATION_JSON)
 			.content("{\"code\":\"A\",\"name\":\"Class A\"}"))
@@ -383,8 +384,7 @@ class AttendanceControllerTests {
 	}
 
 	private String classUrl(AttendanceFixture fixture) {
-		return "/api/v1/establishments/" + fixture.establishmentId() + "/school-years/"
-			+ fixture.academicYearId() + "/classes/" + fixture.schoolClassId();
+		return "/api/v1/establishments/" + fixture.establishmentId() + "/classes/" + fixture.schoolClassId();
 	}
 
 	private String studentUrl(AttendanceFixture fixture, String studentId) {

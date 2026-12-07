@@ -1,0 +1,193 @@
+package com.galactique.gestionecole.tuition.infrastructure.persistence;
+
+import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.stereotype.Repository;
+import tools.jackson.databind.ObjectMapper;
+
+import com.galactique.gestionecole.tuition.domain.PaymentPlanTerms;
+import com.galactique.gestionecole.tuition.domain.PaymentScheduleRepository;
+import com.galactique.gestionecole.tuition.application.TuitionNotFoundException;
+
+@Repository
+public class JdbcPaymentScheduleRepository implements PaymentScheduleRepository {
+    private final JdbcTemplate jdbc;
+    private final NamedParameterJdbcTemplate named;
+    private final ObjectMapper json;
+    public JdbcPaymentScheduleRepository(JdbcTemplate jdbc, ObjectMapper json) {
+        this.jdbc = jdbc; this.named = new NamedParameterJdbcTemplate(jdbc); this.json = json;
+    }
+    private void update(String sql, Object... args) {
+        jdbc.update(sql, Arrays.stream(args).map(value -> value instanceof Instant at ? Timestamp.from(at) : value).toArray());
+    }
+    private static UUID uuid(ResultSet rs, String column) throws SQLException { return rs.getObject(column, UUID.class); }
+    private static Instant instant(ResultSet rs, String column) throws SQLException {
+        Timestamp value = rs.getTimestamp(column); return value == null ? null : value.toInstant();
+    }
+    private <T> T read(String value, Class<T> type) { return value == null ? null : json.readValue(value, type); }
+    private String write(Object value) { return value == null ? null : json.writeValueAsString(value); }
+    private static <T> Optional<T> first(List<T> values) { return values.stream().findFirst(); }
+    @Override public void lockStudent(UUID school, UUID student) {
+        if (jdbc.queryForList("SELECT id FROM students WHERE establishment_id=? AND id=? FOR UPDATE", UUID.class, school, student).isEmpty()) {
+            throw new TuitionNotFoundException();
+        }
+    }
+    private final RowMapper<Plan> planMapper = (rs, row) -> new Plan(uuid(rs,"id"), uuid(rs,"establishment_id"),
+        uuid(rs,"fee_type_id"), uuid(rs,"fee_id"), uuid(rs,"academic_year_id"), uuid(rs,"school_class_id"),
+        rs.getString("enrollment_type"), rs.getString("name"), rs.getInt("version"), uuid(rs,"replaces_plan_id"),
+        rs.getBoolean("is_default"), rs.getBoolean("enabled"), read(rs.getString("terms_json"), PaymentPlanTerms.class),
+        instant(rs,"created_at"), rs.getString("created_by"));
+    @Override public List<Plan> plans(UUID school) {
+        return jdbc.query("SELECT * FROM tuition_payment_plans WHERE establishment_id=? ORDER BY created_at DESC, id", planMapper, school);
+    }
+    @Override public Optional<Plan> plan(UUID school, UUID plan) {
+        return first(jdbc.query("SELECT * FROM tuition_payment_plans WHERE establishment_id=? AND id=?", planMapper, school, plan));
+    }
+    @Override public void savePlan(Plan plan) {
+        update("INSERT INTO tuition_payment_plans(id,establishment_id,fee_type_id,fee_id,academic_year_id,school_class_id,enrollment_type,name,version,replaces_plan_id,is_default,enabled,terms_json,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            plan.id(), plan.establishmentId(), plan.feeTypeId(), plan.feeId(), plan.academicYearId(), plan.schoolClassId(),
+            plan.enrollmentType(), plan.name(), plan.version(), plan.replacesPlanId(), plan.defaultPlan(), plan.enabled(),
+            write(plan.terms()), plan.createdAt(), plan.createdBy());
+    }
+    @Override public void disablePlan(UUID school, UUID plan) {
+        update("UPDATE tuition_payment_plans SET enabled=FALSE WHERE establishment_id=? AND id=?", school, plan);
+    }
+    @Override public Optional<Schedule> schedule(UUID school, UUID student, UUID charge) {
+        return first(jdbc.query("SELECT * FROM student_payment_schedules WHERE establishment_id=? AND student_id=? AND charge_id=?",
+            (rs, row) -> new Schedule(uuid(rs,"charge_id"), uuid(rs,"establishment_id"), uuid(rs,"student_id"), uuid(rs,"academic_year_id"),
+                uuid(rs,"enrollment_id"), uuid(rs,"plan_id"), rs.getBoolean("legacy"), rs.getBigDecimal("gross_amount"),
+                rs.getBigDecimal("discount_amount"), rs.getBigDecimal("minimum_at_enrollment"),
+                read(rs.getString("terms_snapshot"), PaymentPlanTerms.class), rs.getString("lifecycle"), instant(rs,"created_at"), rs.getString("created_by")), school, student, charge));
+    }
+    @Override public void saveSchedule(Schedule schedule) {
+        update("INSERT INTO student_payment_schedules(charge_id,establishment_id,student_id,academic_year_id,enrollment_id,plan_id,legacy,gross_amount,discount_amount,minimum_at_enrollment,terms_snapshot,lifecycle,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            schedule.chargeId(), schedule.establishmentId(), schedule.studentId(), schedule.academicYearId(), schedule.enrollmentId(),
+            schedule.planId(), schedule.legacy(), schedule.grossAmount(), schedule.discountAmount(), schedule.minimumAtEnrollment(),
+            write(schedule.terms()), schedule.lifecycle(), schedule.createdAt(), schedule.createdBy());
+    }
+    @Override public void updateSchedule(UUID charge, BigDecimal discount, BigDecimal minimum, String lifecycle) {
+        update("UPDATE student_payment_schedules SET discount_amount=?,minimum_at_enrollment=?,lifecycle=? WHERE charge_id=?", discount, minimum, lifecycle, charge);
+    }
+    private static final String INSTALLMENTS = "SELECT i.*,c.currency,c.name AS fee_name,CONCAT(c.student_first_name,' ',c.student_last_name) AS student_name,COALESCE(a.paid,0) AS paid FROM student_payment_installments i JOIN student_fee_charges c ON c.id=i.charge_id LEFT JOIN (SELECT installment_id,SUM(net_amount) AS paid FROM tuition_net_allocations GROUP BY installment_id) a ON a.installment_id=i.id ";
+    private final RowMapper<Installment> installmentMapper = (rs, row) -> new Installment(uuid(rs,"id"), uuid(rs,"charge_id"),
+        uuid(rs,"establishment_id"), uuid(rs,"student_id"), rs.getInt("installment_order"), rs.getString("label"),
+        rs.getBigDecimal("original_amount"), rs.getBigDecimal("amount"), rs.getBigDecimal("paid"),
+        rs.getObject("due_on", LocalDate.class), rs.getObject("grace_ends_on",LocalDate.class), rs.getBoolean("required_at_enrollment"),
+        rs.getBoolean("is_deposit"), read(rs.getString("date_rule_json"), PaymentPlanTerms.DateRule.class), rs.getString("lifecycle"),
+        rs.getBoolean("deferred"), instant(rs,"settled_at"), instant(rs,"created_at"), rs.getString("currency"), rs.getString("fee_name"), rs.getString("student_name"));
+    @Override public List<Installment> installments(UUID school, UUID student, UUID charge) {
+        return jdbc.query(INSTALLMENTS + "WHERE i.establishment_id=? AND i.student_id=? AND i.charge_id=? ORDER BY i.installment_order,i.created_at,i.id", installmentMapper, school, student, charge);
+    }
+    @Override public List<Installment> installments(UUID school, UUID year, Filter filter) {
+        var parameters = new MapSqlParameterSource().addValue("school", school).addValue("year", year);
+        StringBuilder where = new StringBuilder(" WHERE i.establishment_id=:school AND c.academic_year_id=:year");
+        if (filter.studentId()!=null) { where.append(" AND i.student_id=:student"); parameters.addValue("student",filter.studentId()); }
+        if (filter.schoolClassId()!=null) { where.append(" AND EXISTS(SELECT 1 FROM enrollments e WHERE e.student_id=i.student_id AND e.establishment_id=i.establishment_id AND e.academic_year_id=c.academic_year_id AND e.school_class_id=:class)"); parameters.addValue("class",filter.schoolClassId()); }
+        if (filter.feeTypeId()!=null) { where.append(" AND f.fee_type_id=:type"); parameters.addValue("type",filter.feeTypeId()); }
+        if (filter.from()!=null) { where.append(" AND i.due_on>=:from"); parameters.addValue("from",filter.from()); }
+        if (filter.to()!=null) { where.append(" AND i.due_on<=:to"); parameters.addValue("to",filter.to()); }
+        if (filter.status()!=null && !filter.status().equals("OVERDUE")) {
+            String expression = switch(filter.status()) {
+                case "CANCELLED" -> "i.lifecycle IN ('CANCELLED','RESCHEDULED')";
+                case "WAIVED" -> "i.lifecycle='WAIVED'";
+                case "PAID" -> "i.lifecycle='ACTIVE' AND i.amount=COALESCE(a.paid,0)";
+                case "PARTIALLY_PAID" -> "i.lifecycle='ACTIVE' AND COALESCE(a.paid,0)>0 AND i.amount>COALESCE(a.paid,0)";
+                case "PENDING" -> "i.lifecycle='ACTIVE' AND COALESCE(a.paid,0)=0 AND i.amount>0";
+                default -> throw new IllegalArgumentException("Unsupported installment status");
+            };
+            where.append(" AND (").append(expression).append(")");
+        }
+        if(filter.overdueOnly() || "OVERDUE".equals(filter.status())) {
+            where.append(" AND i.lifecycle='ACTIVE' AND i.amount>COALESCE(a.paid,0) AND i.grace_ends_on<:asOf");
+            parameters.addValue("asOf",filter.asOf());
+        }
+        parameters.addValue("limit", filter.size()).addValue("offset", (long)filter.page()*filter.size());
+        return named.query(INSTALLMENTS + "JOIN tuition_fee_definitions f ON f.id=c.fee_id"
+            + where + " ORDER BY i.due_on NULLS LAST,i.id LIMIT :limit OFFSET :offset", parameters, installmentMapper);
+    }
+    @Override public void saveInstallment(Installment i) {
+        update("INSERT INTO student_payment_installments(id,charge_id,establishment_id,student_id,installment_order,label,original_amount,amount,due_on,grace_ends_on,required_at_enrollment,is_deposit,date_rule_json,lifecycle,deferred,settled_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            i.id(),i.chargeId(),i.establishmentId(),i.studentId(),i.order(),i.label(),i.originalAmount(),i.amount(),i.dueOn(),i.graceEndsOn(),i.requiredAtEnrollment(),i.deposit(),write(i.dateRule()),i.lifecycle(),i.deferred(),i.settledAt(),i.createdAt());
+    }
+    @Override public void updateInstallment(UUID id, BigDecimal amount, LocalDate due, LocalDate grace, String lifecycle, boolean deferred, Instant settledAt) {
+        update("UPDATE student_payment_installments SET amount=?,due_on=?,grace_ends_on=?,lifecycle=?,deferred=?,settled_at=? WHERE id=?",amount,due,grace,lifecycle,deferred,settledAt,id);
+    }
+    @Override public void allocate(Allocation a) {
+        update("INSERT INTO tuition_payment_allocations(id,payment_id,installment_id,charge_id,establishment_id,student_id,amount,created_at) VALUES(?,?,?,?,?,?,?,?)",a.id(),a.paymentId(),a.installmentId(),a.chargeId(),a.establishmentId(),a.studentId(),a.amount(),a.createdAt());
+    }
+    @Override public List<Allocation> allocations(UUID school, UUID payment) {
+        return jdbc.query("SELECT *, amount-net_amount AS reversed FROM tuition_net_allocations WHERE establishment_id=? AND payment_id=? ORDER BY created_at DESC,id DESC",(rs,row)->new Allocation(uuid(rs,"id"),uuid(rs,"payment_id"),uuid(rs,"installment_id"),uuid(rs,"charge_id"),uuid(rs,"establishment_id"),uuid(rs,"student_id"),rs.getBigDecimal("amount"),rs.getBigDecimal("reversed"),instant(rs,"created_at")),school,payment);
+    }
+    @Override public void saveReversal(Reversal r) {
+        update("INSERT INTO tuition_payment_reversals(id,payment_id,charge_id,establishment_id,student_id,amount,kind,reason,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",r.id(),r.paymentId(),r.chargeId(),r.establishmentId(),r.studentId(),r.amount(),r.kind(),r.reason(),r.createdBy(),r.createdAt());
+    }
+    @Override public void reverseAllocation(UUID reversal, UUID allocation, BigDecimal amount) {
+        update("INSERT INTO tuition_allocation_reversals(id,reversal_id,allocation_id,amount) VALUES(?,?,?,?)",UUID.randomUUID(),reversal,allocation,amount);
+    }
+    @Override public List<Reversal> reversals(UUID school, UUID student) {
+        return jdbc.query("SELECT * FROM tuition_payment_reversals WHERE establishment_id=? AND student_id=? ORDER BY created_at,id",(rs,row)->new Reversal(uuid(rs,"id"),uuid(rs,"payment_id"),uuid(rs,"charge_id"),uuid(rs,"establishment_id"),uuid(rs,"student_id"),rs.getBigDecimal("amount"),rs.getString("kind"),rs.getString("reason"),rs.getString("created_by"),instant(rs,"created_at")),school,student);
+    }
+    @Override public void event(UUID school, UUID student, Event e) {
+        update("INSERT INTO tuition_financial_events(id,charge_id,establishment_id,student_id,kind,reason,before_json,after_json,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",e.id(),e.chargeId(),school,student,e.kind(),e.reason(),e.beforeJson(),e.afterJson(),e.createdBy(),e.createdAt());
+    }
+    @Override public List<Event> events(UUID school, UUID student, UUID charge) {
+        return jdbc.query("SELECT * FROM tuition_financial_events WHERE establishment_id=? AND student_id=? AND charge_id=? ORDER BY created_at,id",(rs,row)->new Event(uuid(rs,"id"),uuid(rs,"charge_id"),rs.getString("kind"),rs.getString("reason"),rs.getString("before_json"),rs.getString("after_json"),rs.getString("created_by"),instant(rs,"created_at")),school,student,charge);
+    }
+    @Override public Optional<Operation> operation(UUID school, String key) {
+        return first(jdbc.query("SELECT * FROM tuition_financial_operations WHERE establishment_id=? AND idempotency_key=?",(rs,row)->new Operation(uuid(rs,"student_id"),rs.getString("request_hash"),rs.getString("response_json")),school,key));
+    }
+    @Override public void operation(UUID id, UUID school, UUID student, String key, String hash, String response, String kind, Instant at) {
+        update("INSERT INTO tuition_financial_operations(id,establishment_id,student_id,idempotency_key,request_hash,response_json,kind,created_at) VALUES(?,?,?,?,?,?,?,?)",id,school,student,key,hash,response,kind,at);
+    }
+    @Override public List<Credit> credits(UUID school, UUID student) {
+        return jdbc.query("SELECT * FROM tuition_credit_entries WHERE establishment_id=? AND student_id=? ORDER BY created_at,id",(rs,row)->new Credit(uuid(rs,"id"),uuid(rs,"establishment_id"),uuid(rs,"student_id"),rs.getString("currency"),rs.getBigDecimal("amount"),rs.getString("kind"),rs.getString("receipt_number"),rs.getString("reason"),rs.getString("created_by"),instant(rs,"created_at")),school,student);
+    }
+    @Override public void credit(Credit c) {
+        update("INSERT INTO tuition_credit_entries(id,establishment_id,student_id,currency,amount,kind,receipt_number,reason,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",c.id(),c.establishmentId(),c.studentId(),c.currency(),c.amount(),c.kind(),c.receiptNumber(),c.reason(),c.createdBy(),c.createdAt());
+    }
+    @Override public boolean renewal(UUID school, UUID student, UUID currentEnrollment) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM enrollments WHERE establishment_id=? AND student_id=? AND id<>?",Long.class,school,student,currentEnrollment)>0;
+    }
+    @Override public ReminderSettings reminderSettings(UUID school) {
+        return first(jdbc.query("SELECT * FROM tuition_reminder_settings WHERE establishment_id=?",settingsMapper,school))
+            .orElse(new ReminderSettings(school,false,7,7,"UTC"));
+    }
+    private final RowMapper<ReminderSettings> settingsMapper=(rs,row)->new ReminderSettings(uuid(rs,"establishment_id"),rs.getBoolean("enabled"),rs.getInt("days_before"),rs.getInt("repeat_days"),rs.getString("zone_id"));
+    @Override public List<ReminderSettings> enabledReminders() { return jdbc.query("SELECT * FROM tuition_reminder_settings WHERE enabled=TRUE",settingsMapper); }
+    @Override public void saveReminderSettings(ReminderSettings s,String actor,Instant at) {
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM tuition_reminder_settings WHERE establishment_id=?",Integer.class,s.establishmentId())==0) {
+            update("INSERT INTO tuition_reminder_settings(establishment_id,enabled,days_before,repeat_days,zone_id,updated_by,updated_at) VALUES(?,?,?,?,?,?,?)",s.establishmentId(),s.enabled(),s.daysBefore(),s.repeatDays(),s.zoneId(),actor,at);
+        } else { update("UPDATE tuition_reminder_settings SET enabled=?,days_before=?,repeat_days=?,zone_id=?,updated_by=?,updated_at=? WHERE establishment_id=?",s.enabled(),s.daysBefore(),s.repeatDays(),s.zoneId(),actor,at,s.establishmentId()); }
+    }
+    @Override public void notification(Notification n) {
+        update("INSERT INTO tuition_payment_notifications(id,installment_id,establishment_id,student_id,kind,notification_date,message,created_at) SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM tuition_payment_notifications WHERE installment_id=? AND kind=? AND notification_date=?)",n.id(),n.installmentId(),n.establishmentId(),n.studentId(),n.kind(),n.notificationDate(),n.message(),n.createdAt(),n.installmentId(),n.kind(),n.notificationDate());
+    }
+    private final RowMapper<Notification> notificationMapper=(rs,row)->new Notification(uuid(rs,"id"),uuid(rs,"installment_id"),uuid(rs,"establishment_id"),uuid(rs,"student_id"),rs.getString("kind"),rs.getObject("notification_date",LocalDate.class),rs.getString("message"),instant(rs,"created_at"));
+    @Override public List<Notification> notifications(UUID school,int page,int size) {
+        return jdbc.query("SELECT * FROM tuition_payment_notifications WHERE establishment_id=? ORDER BY created_at DESC,id LIMIT ? OFFSET ?",notificationMapper,school,size,(long)page*size);
+    }
+    @Override public List<Notification> guardianNotifications(String username,int page,int size) {
+        return jdbc.query("""
+            SELECT n.* FROM tuition_payment_notifications n
+            WHERE EXISTS(SELECT 1 FROM guardian_student_links l JOIN guardians g ON g.id=l.guardian_id
+                JOIN security_user_accounts u ON u.id=g.user_account_id JOIN students s ON s.id=l.student_id
+                JOIN establishments e ON e.id=s.establishment_id
+                WHERE l.student_id=n.student_id AND s.establishment_id=n.establishment_id
+                AND u.username=? AND g.enabled=TRUE AND s.enabled=TRUE AND e.enabled=TRUE)
+            ORDER BY n.created_at DESC,n.id LIMIT ? OFFSET ?
+            """,notificationMapper,username,size,(long)page*size);
+    }
+}

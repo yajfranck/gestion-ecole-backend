@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.Set;
 import java.util.UUID;
 
 import com.jayway.jsonpath.JsonPath;
@@ -22,6 +23,7 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import com.galactique.gestionecole.establishments.domain.Establishment;
 import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
+import com.galactique.gestionecole.establishments.domain.EstablishmentType;
 
 @SpringBootTest(properties = "management.health.mail.enabled=false")
 @AutoConfigureMockMvc
@@ -39,7 +41,7 @@ class LicenseControllerTests {
 	@Test
 	void adminCanAssignSuspendAndAuditAPlatformLicense() throws Exception {
 		Establishment establishment = establishmentRepository.save(
-			"LIC-" + UUID.randomUUID().toString().substring(0, 8), "License Test School");
+			"LIC-" + UUID.randomUUID().toString().substring(0, 8), "License Test School", Set.of(EstablishmentType.PRIMAIRE));
 		MvcResult offerResult = mockMvc.perform(post("/api/v1/admin/license-offers")
 			.with(admin())
 			.contentType(MediaType.APPLICATION_JSON)

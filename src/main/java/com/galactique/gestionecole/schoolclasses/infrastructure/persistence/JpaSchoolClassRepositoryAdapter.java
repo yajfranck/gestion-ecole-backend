@@ -20,29 +20,29 @@ public class JpaSchoolClassRepositoryAdapter implements SchoolClassRepository {
 
 	@Override
 	@Transactional
-	public SchoolClass save(UUID establishmentId, UUID academicYearId, String code, String name, String series) {
-		return jpaRepository.saveAndFlush(new SchoolClassEntity(establishmentId, academicYearId, code, name,
+	public SchoolClass save(UUID establishmentId, String code, String name, String series) {
+		return jpaRepository.saveAndFlush(new SchoolClassEntity(establishmentId, code, name,
 			SchoolClass.normalizeSeries(series)))
 			.toDomain();
 	}
 
 	@Override
 	@Transactional(readOnly = true)
-	public boolean existsByAcademicYearIdAndCode(UUID academicYearId, String code) {
-		return jpaRepository.existsByAcademicYearIdAndCodeIgnoreCase(academicYearId, code);
+	public boolean existsByEstablishmentIdAndCode(UUID establishmentId, String code) {
+		return jpaRepository.existsByEstablishmentIdAndCodeIgnoreCase(establishmentId, code);
 	}
 
 	@Override
 	@Transactional(readOnly = true)
-	public boolean existsByAcademicYearIdAndCodeAndIdNot(UUID academicYearId, String code, UUID schoolClassId) {
-		return jpaRepository.existsByAcademicYearIdAndCodeIgnoreCaseAndIdNot(academicYearId, code, schoolClassId);
+	public boolean existsByEstablishmentIdAndCodeAndIdNot(UUID establishmentId, String code, UUID schoolClassId) {
+		return jpaRepository.existsByEstablishmentIdAndCodeIgnoreCaseAndIdNot(establishmentId, code, schoolClassId);
 	}
 
 	@Override
 	@Transactional(readOnly = true)
-	public List<SchoolClass> findAllByEstablishmentIdAndAcademicYearId(UUID establishmentId, UUID academicYearId) {
-		return jpaRepository.findAllByEstablishmentIdAndAcademicYearIdAndEnabledTrueOrderByNameAsc(
-			establishmentId, academicYearId).stream().map(SchoolClassEntity::toDomain).toList();
+	public List<SchoolClass> findAllByEstablishmentId(UUID establishmentId) {
+		return jpaRepository.findAllByEstablishmentIdAndEnabledTrueOrderByNameAsc(establishmentId)
+			.stream().map(SchoolClassEntity::toDomain).toList();
 	}
 
 	@Override
@@ -54,42 +54,32 @@ public class JpaSchoolClassRepositoryAdapter implements SchoolClassRepository {
 
 	@Override
 	@Transactional(readOnly = true)
-	public Optional<SchoolClass> findByIdAndEstablishmentIdAndAcademicYearId(
-		UUID schoolClassId, UUID establishmentId, UUID academicYearId) {
-		return jpaRepository.findByIdAndEstablishmentIdAndAcademicYearIdAndEnabledTrue(
-			schoolClassId, establishmentId, academicYearId).map(SchoolClassEntity::toDomain);
-	}
-
-	@Override
-	@Transactional(readOnly = true)
-	public Optional<SchoolClass> findIncludingArchivedByIdAndEstablishmentIdAndAcademicYearId(
-		UUID schoolClassId, UUID establishmentId, UUID academicYearId) {
-		return jpaRepository.findByIdAndEstablishmentIdAndAcademicYearId(
-			schoolClassId, establishmentId, academicYearId).map(SchoolClassEntity::toDomain);
+	public Optional<SchoolClass> findIncludingArchivedByIdAndEstablishmentId(UUID schoolClassId, UUID establishmentId) {
+		return jpaRepository.findByIdAndEstablishmentId(schoolClassId, establishmentId)
+			.map(SchoolClassEntity::toDomain);
 	}
 
 	@Override
 	@Transactional
-	public SchoolClass update(UUID schoolClassId, UUID establishmentId, UUID academicYearId, String code, String name,
-		String series) {
-		SchoolClassEntity entity = jpaRepository.findByIdAndEstablishmentIdAndAcademicYearIdAndEnabledTrue(
-			schoolClassId, establishmentId, academicYearId).orElseThrow();
+	public SchoolClass update(UUID schoolClassId, UUID establishmentId, String code, String name, String series) {
+		SchoolClassEntity entity = jpaRepository.findByIdAndEstablishmentIdAndEnabledTrue(
+			schoolClassId, establishmentId).orElseThrow();
 		entity.update(code, name, SchoolClass.normalizeSeries(series));
 		return entity.toDomain();
 	}
 
 	@Override
 	@Transactional
-	public SchoolClass archive(UUID schoolClassId, UUID establishmentId, UUID academicYearId) {
-		SchoolClassEntity entity = jpaRepository.findByIdAndEstablishmentIdAndAcademicYearIdAndEnabledTrue(
-			schoolClassId, establishmentId, academicYearId).orElseThrow();
+	public SchoolClass archive(UUID schoolClassId, UUID establishmentId) {
+		SchoolClassEntity entity = jpaRepository.findByIdAndEstablishmentIdAndEnabledTrue(
+			schoolClassId, establishmentId).orElseThrow();
 		entity.archive();
 		return entity.toDomain();
 	}
 
 	@Override
 	@Transactional
-	public Optional<SchoolClass> findForUpdate(UUID schoolClassId, UUID establishmentId, UUID academicYearId) {
-		return jpaRepository.findForUpdate(schoolClassId, establishmentId, academicYearId).map(SchoolClassEntity::toDomain);
+	public Optional<SchoolClass> findForUpdate(UUID schoolClassId, UUID establishmentId) {
+		return jpaRepository.findForUpdate(schoolClassId, establishmentId).map(SchoolClassEntity::toDomain);
 	}
 }

@@ -65,7 +65,7 @@ class EnrollmentControllerTests {
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.studentId").value(studentId))
 			.andExpect(jsonPath("$.schoolClassId").value(firstClassId));
-		mockMvc.perform(get(establishmentUrl + "/school-years/" + firstYearId + "/classes")
+		mockMvc.perform(get(establishmentUrl + "/classes").param("academicYearId", firstYearId)
 			.with(administrator("can_school_class_read")))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$[0].classroomCount").value(1))
@@ -95,7 +95,7 @@ class EnrollmentControllerTests {
 			.with(administrator("can_enrollment_create"))
 			.contentType(MediaType.APPLICATION_JSON)
 			.content(enrollmentRequest(studentId, firstClassId)))
-			.andExpect(status().isNotFound());
+			.andExpect(status().isBadRequest());
 
 		mockMvc.perform(post(enrollmentUrl(establishmentUrl, secondYearId))
 			.with(administrator("can_enrollment_create"))
@@ -128,7 +128,7 @@ class EnrollmentControllerTests {
 			.andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
 		String studentId = JsonPath.read(studentResponse, "$.id");
 		String yearId = createYear(establishmentUrl, "2026-2027");
-		String classResponse = mockMvc.perform(post(establishmentUrl + "/school-years/" + yearId + "/classes")
+		String classResponse = mockMvc.perform(post(establishmentUrl + "/classes")
 			.with(administrator("can_school_class_create"))
 			.contentType(MediaType.APPLICATION_JSON)
 			.content("{\"code\":\"EMPTY\",\"name\":\"No classroom\"}"))
@@ -155,7 +155,7 @@ class EnrollmentControllerTests {
 	}
 
 	private String createClass(String establishmentUrl, String academicYearId, String code) throws Exception {
-		String response = mockMvc.perform(post(establishmentUrl + "/school-years/" + academicYearId + "/classes")
+		String response = mockMvc.perform(post(establishmentUrl + "/classes")
 			.with(administrator("can_school_class_create"))
 			.contentType(MediaType.APPLICATION_JSON)
 			.content("{\"code\":\"" + code + "\",\"name\":\"Class " + code + "\"}"))

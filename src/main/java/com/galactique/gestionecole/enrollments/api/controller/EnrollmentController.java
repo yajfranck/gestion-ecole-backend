@@ -47,7 +47,8 @@ public class EnrollmentController {
 	/** Inscrit un élève dans une classe pour l’année scolaire indiquée. */
 	@PostMapping
 	@PreAuthorize("hasAuthority('can_enrollment_create') and "
-		+ "(#request.payments() == null or #request.payments().isEmpty() or hasAuthority('can_payment_record'))")
+		+ "(#request.payments() == null or #request.payments().isEmpty() or hasAuthority('can_payment_record')) and "
+		+ "(!#request.requiresFinancialOverride() or hasAuthority('can_payment_schedule_override'))")
 	@ResponseStatus(HttpStatus.CREATED)
 	public EnrollmentCreationResponse createEnrollment(@PathVariable UUID establishmentId,
 		@PathVariable UUID academicYearId, @Valid @RequestBody CreateEnrollmentRequest request,
@@ -56,7 +57,8 @@ public class EnrollmentController {
 			.map(payment -> new EnrollmentPaymentInput(payment.feeId(), payment.amount(), payment.paymentMethodCode(), payment.reference())).toList();
 		return EnrollmentCreationResponse.from(enrollmentApplicationService.create(establishmentId, academicYearId,
 			new CreateEnrollmentCommand(request.studentId(), request.schoolClassId(), request.classroomId(),
-				Boolean.TRUE.equals(request.acceptAdvance()), payments), toActor(authentication)));
+				Boolean.TRUE.equals(request.acceptAdvance()), payments, request.financialSelections() == null ? List.of() :
+				request.financialSelections().stream().map(com.galactique.gestionecole.enrollments.api.dto.EnrollmentFinancialSelectionRequest::toCommand).toList()), toActor(authentication)));
 	}
 
 	@PatchMapping("/{enrollmentId}")

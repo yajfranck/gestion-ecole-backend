@@ -83,39 +83,16 @@ public class SchoolYearRolloverService {
 		if (!selectedFees.isEmpty() && !licenses.canAccessFeature(school, LicenseFeature.TUITION, Instant.now())) {
 			throw error(FORBIDDEN, "TUITION entitlement is required to copy financial configuration");
 		}
-		var classLinks = repository.classLinks(school, sourceYear, targetYear);
 		var roomLinks = repository.classroomLinks(school, sourceYear, targetYear);
 		var feeLinks = repository.feeLinks(school, sourceYear, targetYear);
 		var targetRooms = repository.findClassrooms(school, targetYear);
-		Map<UUID, SchoolClass> targetClasses = new LinkedHashMap<>();
-		List<Link> copiedClasses = new ArrayList<>();
-		for (var source : sourceClasses.values()) {
-			UUID linked = classLinks.get(source.id());
-			SchoolClass target = linked == null ? classes.findAllByEstablishmentIdAndAcademicYearId(school, targetYear).stream()
-				.filter(c -> c.code().equals(source.code())).findFirst().orElse(null)
-				: classes.findByIdAndEstablishmentIdAndAcademicYearId(linked, school, targetYear)
-					.orElseThrow(() -> error(CONFLICT, "A previously copied class is archived"));
-			if (linked == null && target != null && (!target.name().equals(source.name()) || !Objects.equals(target.series(), source.series()))) {
-				throw error(CONFLICT, "An incompatible class already uses code " + source.code());
-			}
-			boolean created = target == null;
-			if (created) {
-				if (classes.existsByAcademicYearIdAndCode(targetYear, source.code())) {
-					throw error(CONFLICT, "An archived class already uses code " + source.code());
-				}
-				target = classes.save(school, targetYear, source.code(), source.name(), source.series());
-			}
-			targetClasses.put(source.id(), target);
-			copiedClasses.add(new Link(source.id(), target.id(), created));
-		}
+		// Une classe est permanente : elle n'est plus recopiée d'une année sur l'autre. La classe
+		// source est donc aussi la classe cible, et seules les salles et les frais sont repris.
+		Map<UUID, SchoolClass> targetClasses = new LinkedHashMap<>(sourceClasses);
+		List<Link> copiedClasses = List.of();
 		// All mutations involving existing classes acquire their locks in the same order.
 		targetClasses.values().stream().map(SchoolClass::id).distinct().sorted().forEach(id ->
-			classes.findForUpdate(id, school, targetYear).orElseThrow(() -> error(CONFLICT, "A destination class is archived")));
-		for (var entry : targetClasses.entrySet()) {
-			if (!classLinks.containsKey(entry.getKey())) {
-				repository.linkClass(school, sourceYear, targetYear, entry.getKey(), entry.getValue().id(), actor);
-			}
-		}
+			classes.findForUpdate(id, school).orElseThrow(() -> error(CONFLICT, "A destination class is archived")));
 		List<Link> copiedRooms = new ArrayList<>();
 		for (var configuration : sourceRooms) {
 			var source = configuration.classroom();

@@ -44,10 +44,15 @@ public class TuitionPaymentEntity {
 	@Column(nullable = false, updatable = false, length = 100)
 	private String recordedBy;
 
+    @Column(nullable=false,updatable=false,precision=12,scale=2)
+    private BigDecimal receiptChargeAmount;
+    @Column(nullable=false,updatable=false,precision=12,scale=2)
+    private BigDecimal receiptBalance;
+
 	protected TuitionPaymentEntity() { }
 
 	public TuitionPaymentEntity(StudentFeeCharge charge, String receiptNumber, BigDecimal amount,
-		String paymentMethodCode, String paymentMethodName, String reference, String recordedBy) {
+		String paymentMethodCode, String paymentMethodName, String reference, String recordedBy, BigDecimal balanceAfterPayment) {
 		chargeId = charge.id();
 		establishmentId = charge.establishmentId();
 		studentId = charge.studentId();
@@ -58,6 +63,8 @@ public class TuitionPaymentEntity {
 		this.paymentMethodName = paymentMethodName;
 		this.reference = reference;
 		this.recordedBy = recordedBy;
+        receiptChargeAmount = charge.amount();
+        receiptBalance = balanceAfterPayment;
 	}
 
 	@PrePersist
@@ -65,6 +72,6 @@ public class TuitionPaymentEntity {
 
 	public TuitionPayment toDomain() {
 		return new TuitionPayment(id, chargeId, establishmentId, studentId, receiptNumber,
-			amount, currency, paymentMethodCode, paymentMethodName, reference, receivedAt, recordedBy);
+			amount, currency, paymentMethodCode, paymentMethodName, reference, receivedAt, recordedBy, receiptChargeAmount, receiptBalance);
 	}
 }

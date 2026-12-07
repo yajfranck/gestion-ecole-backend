@@ -122,7 +122,7 @@ class EnrollmentPaymentControllerTests {
 	@Test
 	void allowsEnrollmentWithoutPaymentOnlyWhenNoEnabledFeeApplies() throws Exception {
 		var fixture = fixture();
-		var otherClass = catalog.createClass(fixture.schoolId(), fixture.yearId(),
+		var otherClass = catalog.createClass(fixture.schoolId(),
 			new CreateSchoolClassCommand("OTHER", "Other", null), ACTOR);
 		fee(fixture, "Other class fee", "100", "USD", otherClass.id());
 		UUID disabled = fee(fixture, "Disabled", "100", "USD", null);
@@ -163,7 +163,7 @@ class EnrollmentPaymentControllerTests {
 		UUID validFee = fee(fixture, "Valid", "100", "USD", null);
 		var foreign = fixture();
 		UUID foreignFee = fee(foreign, "Foreign", "100", "USD", null);
-		var otherClass = catalog.createClass(fixture.schoolId(), fixture.yearId(),
+		var otherClass = catalog.createClass(fixture.schoolId(),
 			new CreateSchoolClassCommand("OTHER", "Other", null), ACTOR);
 		UUID otherClassFee = fee(fixture, "Other", "100", "USD", otherClass.id());
 		var oldYear = years.save(fixture.schoolId(), "2025-2026", LocalDate.of(2025, 9, 1), LocalDate.of(2026, 6, 30));
@@ -209,7 +209,7 @@ class EnrollmentPaymentControllerTests {
 		var school = LicensedEstablishmentFixture.create(schools, licenses,
 			"EPM-" + UUID.randomUUID().toString().substring(0, 8), "Enrollment Payment School");
 		var year = years.save(school.id(), "2026-2027", LocalDate.of(2026, 9, 1), LocalDate.of(2027, 6, 30));
-		var schoolClass = catalog.createClass(school.id(), year.id(),
+		var schoolClass = catalog.createClass(school.id(),
 			new CreateSchoolClassCommand("6", "Sixième", null), ACTOR);
 		catalog.createClassroom(school.id(), year.id(), schoolClass.id(), "A", "Sixième A", 40, ACTOR);
 		var student = students.save(school.id(), "New", "Student");

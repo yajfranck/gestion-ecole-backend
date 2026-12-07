@@ -34,6 +34,8 @@ public class TuitionFeeTypeEntity {
 	@Column(nullable = false)
 	private boolean enabled = true;
 	@Column(nullable = false, updatable = false)
+	private boolean system;
+	@Column(nullable = false, updatable = false)
 	private Instant createdAt;
 	@Column(nullable = false)
 	private Instant updatedAt;
@@ -45,6 +47,7 @@ public class TuitionFeeTypeEntity {
 		establishmentId = draft.establishmentId();
 		code = draft.code();
 		name = draft.name();
+		system = draft.system();
 	}
 
 	@PrePersist
@@ -67,6 +70,6 @@ public class TuitionFeeTypeEntity {
 	public void updateName(String name) { this.name = name; }
 	public void disable() { enabled = false; }
 	public TuitionFeeType toDomain() {
-		return new TuitionFeeType(id, establishmentId, code, name, enabled, createdAt, updatedAt);
+		return new TuitionFeeType(id, establishmentId, code, name, enabled, system, createdAt, updatedAt);
 	}
 }

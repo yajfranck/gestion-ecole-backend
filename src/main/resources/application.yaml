@@ -28,9 +28,9 @@ security:
 
 app:
   invitations:
-    scheme: ${INVITATION_SCHEME:http}
-    host: ${INVITATION_HOST:localhost}
-    port: ${INVITATION_PORT:4200}
+    scheme: ${INVITATION_SCHEME}
+    host: ${INVITATION_HOST}
+    port: ${INVITATION_PORT}
   learning:
     storage-root: ${LEARNING_STORAGE_ROOT:${java.io.tmpdir}/gestion-ecole/learning-private}
     max-file-size-bytes: ${LEARNING_MAX_FILE_SIZE_BYTES:10485760}

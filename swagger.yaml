@@ -1040,7 +1040,7 @@ paths:
       summary: Créer un établissement et inviter son administrateur
       description: 'Autorisation fonctionnelle : hasAuthority(''can_establishment_onboard'').
         Requiert la permission spécifique et le périmètre de cette opération. La création,
-        le poste d''administrateur et l''invitation sont transactionnels.'
+        le poste d''administrateur et l''invitation sont transactionnels. Les quatre moyens de paiement actifs CASH (ESPECE), ORANGE_MONEY (ORANGE MONEY), MTN_MOBILE_MONEY (MTN MOBILE MONEY) et BANK_TRANSFER (VIREMENT BANCAIRE) sont générés automatiquement dans cette transaction, sans licence préalable. Ils restent configurables ensuite ; aucun moyen existant n’est renommé ou réactivé par une répétition technique de l’amorçage.'
       operationId: onboardEstablishment
       requestBody:
         required: true
@@ -1704,11 +1704,11 @@ paths:
       x-permission-expression: hasAuthority('can_subject_delete')
       security:
       - bearerAuth: []
-  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes":
+  "/api/v1/establishments/{establishmentId}/classes":
     get:
       tags:
       - Catalogue scolaire
-      summary: Lister les classes d'une année
+      summary: Lister les classes de l'établissement
       description: 'Autorisation fonctionnelle : hasAuthority(''can_school_class_read'').
         Requiert can_school_class_read.'
       operationId: getSchoolClasses
@@ -1720,14 +1720,16 @@ paths:
           type: string
           format: uuid
       - name: academicYearId
-        in: path
-        required: true
+        in: query
+        required: false
+        description: Année scolaire dont les indicateurs de salles sont renseignés.
+          Absente, les compteurs valent 0.
         schema:
           type: string
           format: uuid
       responses:
         '200':
-          description: Classes actives de l'année scolaire.
+          description: Classes actives de l'établissement.
           content:
             application/json:
               schema:
@@ -1762,12 +1764,6 @@ paths:
         schema:
           type: string
           format: uuid
-      - name: academicYearId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
       requestBody:
         required: true
         content:
@@ -1795,24 +1791,18 @@ paths:
       x-permission-expression: "hasAuthority('can_school_class_create') and @callerScopeService.hasEstablishmentAccess(authentication.name, #establishmentId)"
       security:
       - bearerAuth: []
-  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/bulk":
+  "/api/v1/establishments/{establishmentId}/classes/bulk":
     post:
       tags:
       - Catalogue scolaire
       summary: Créer plusieurs classes
       description: 'Requiert can_school_class_create et l''accès actif au périmètre
         de l''établissement via @PreAuthorize. Crée atomiquement de 1 à 100 classes
-        sans salle. Les codes doivent être uniques dans la requête et dans l''année.
+        sans salle. Les codes doivent être uniques dans la requête et dans l''établissement.
         En cas d''erreur, aucune classe n''est créée; le détail identifie classes[index].'
       operationId: createSchoolClasses
       parameters:
       - name: establishmentId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: academicYearId
         in: path
         required: true
         schema:
@@ -1846,7 +1836,7 @@ paths:
       x-permission-expression: hasAuthority('can_school_class_create') and @callerScopeService.hasEstablishmentAccess(authentication.name, #establishmentId)
       security:
       - bearerAuth: []
-  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}":
+  "/api/v1/establishments/{establishmentId}/classes/{schoolClassId}":
     get:
       tags:
       - Catalogue scolaire
@@ -1860,8 +1850,10 @@ paths:
           type: string
           format: uuid
       - name: academicYearId
-        in: path
-        required: true
+        in: query
+        required: false
+        description: Année scolaire dont les indicateurs de salles sont renseignés.
+          Absente, les compteurs valent 0.
         schema:
           type: string
           format: uuid
@@ -1900,12 +1892,6 @@ paths:
       operationId: updateSchoolClass
       parameters:
       - name: establishmentId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: academicYearId
         in: path
         required: true
         schema:
@@ -1954,12 +1940,6 @@ paths:
       operationId: archiveSchoolClass
       parameters:
       - name: establishmentId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: academicYearId
         in: path
         required: true
         schema:
@@ -2177,7 +2157,7 @@ paths:
       - Calendrier scolaire
       summary: Créer une année scolaire
       description: 'Autorisation fonctionnelle : hasAuthority(''can_academic_year_create'').
-        Requiert can_academic_year_create. Les dates sont configurables par établissement.'
+        Requiert can_academic_year_create. Les dates sont configurables par établissement. Garantit les six types système PREINSCRIPTION, INSCRIPTION, SCOLARITE, EXAMEN, DOSSIER et AUTRES dans la même transaction, sans doublons entre années et sans créer de montants ni de créances. Un ancien type personnalisé occupant un code ou libellé réservé entraîne un conflit et annule la création.'
       operationId: createAcademicYear
       parameters:
       - name: establishmentId
@@ -2209,7 +2189,7 @@ paths:
         '404':
           description: Établissement absent, désactivé ou hors périmètre.
         '409':
-          description: Nom déjà utilisé dans l'établissement.
+          description: Nom déjà utilisé ou ancien type personnalisé occupant un code ou libellé système réservé.
       x-permission-expression: hasAuthority('can_academic_year_create')
       security:
       - bearerAuth: []
@@ -2840,12 +2820,16 @@ paths:
       - Inscriptions
       summary: Inscrire un élève dans une classe
       description: 'Autorisation fonctionnelle : hasAuthority(''can_enrollment_create'')
-        and (#request.payments() == null or #request.payments().isEmpty() or hasAuthority(''can_payment_record'')).
+        and (#request.payments() == null or #request.payments().isEmpty() or hasAuthority(''can_payment_record''))
+        and (!#request.requiresFinancialOverride() or hasAuthority(''can_payment_schedule_override'')).
         Requiert can_enrollment_create, STUDENT_RECORDS et SCHOOL_MANAGEMENT actifs
         et l''accès à l''école. La salle sélectionnée ne doit pas avoir atteint maxStudents.
-        Si des frais actifs s''appliquent, TUITION est aussi requis et le règlement
-        intégral est exigé par défaut. acceptAdvance=true autorise un versement positif
-        partiel; aucun paiement reste interdit si des frais s''appliquent. Tout encaissement
+        Si des frais actifs s''appliquent, TUITION est aussi requis. financialSelections
+        sélectionne les modalités ; acompte, minimum et échéances obligatoires conditionnent
+        la confirmation. Sans sélection, le comportement historique reste applicable :
+        règlement intégral par défaut ou versement positif avec acceptAdvance=true.
+        Remise, approbation de report et dérogation au minimum exigent un motif et
+        can_payment_schedule_override. Tout encaissement
         exige can_payment_record. Inscription, créances et paiements sont atomiques.
         Sans frais applicables, paiement facultatif mais aucun frais étranger ne peut
         être payé. classroomId est obligatoire sauf si une seule salle est active.
@@ -2917,7 +2901,8 @@ paths:
             ne satisfaisant pas la décision. Un paiement requis renvoie code=ENROLLMENT_PAYMENT_REQUIRED
             et unpaidFeeIds. Toutes les écritures de la tentative sont annulées.
       x-permission-expression: 'hasAuthority(''can_enrollment_create'') and (#request.payments()
-        == null or #request.payments().isEmpty() or hasAuthority(''can_payment_record''))'
+        == null or #request.payments().isEmpty() or hasAuthority(''can_payment_record''))
+        and (!#request.requiresFinancialOverride() or hasAuthority(''can_payment_schedule_override''))'
       security:
       - bearerAuth: []
   "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/students":
@@ -3333,7 +3318,7 @@ paths:
       - Frais et paiements
       summary: Lister les types de frais actifs
       description: 'Autorisation fonctionnelle : hasAuthority(''can_tuition_fee_type_read'').
-        Requiert can_tuition_fee_type_read.'
+        Requiert can_tuition_fee_type_read. Retourne les types système et personnalisés actifs, triés par libellé. system indique les types immuables.'
       operationId: getTuitionFeeTypes
       parameters:
       - name: establishmentId
@@ -3366,7 +3351,7 @@ paths:
       - Frais et paiements
       summary: Créer un type de frais
       description: 'Autorisation fonctionnelle : hasAuthority(''can_tuition_fee_type_create'').
-        Requiert can_tuition_fee_type_create.'
+        Requiert can_tuition_fee_type_create. Crée un type personnalisé avec system=false. Les codes et libellés des six types système sont réservés même avant la création de la première année.'
       operationId: createTuitionFeeType
       parameters:
       - name: establishmentId
@@ -3398,7 +3383,7 @@ paths:
         '404':
           description: Établissement absent ou hors périmètre.
         '409':
-          description: Code déjà utilisé.
+          description: Code ou libellé déjà utilisé ou réservé aux types système.
       x-permission-expression: hasAuthority('can_tuition_fee_type_create')
       security:
       - bearerAuth: []
@@ -3408,7 +3393,7 @@ paths:
       - Frais et paiements
       summary: Renommer un type de frais
       description: 'Autorisation fonctionnelle : hasAuthority(''can_tuition_fee_type_update'').
-        Requiert can_tuition_fee_type_update; les libellés copiés dans les frais existants
+        Requiert can_tuition_fee_type_update. Seuls les types personnalisés actifs sont renommables, même utilisés; les libellés copiés dans les frais existants
         restent inchangés.'
       operationId: renameTuitionFeeType
       parameters:
@@ -3446,6 +3431,8 @@ paths:
             de licence manquante.
         '404':
           description: Type absent, désactivé ou hors périmètre.
+        '409':
+          description: Type système, libellé déjà utilisé ou réservé.
       x-permission-expression: hasAuthority('can_tuition_fee_type_update')
       security:
       - bearerAuth: []
@@ -3454,8 +3441,7 @@ paths:
       - Frais et paiements
       summary: Désactiver un type de frais
       description: 'Autorisation fonctionnelle : hasAuthority(''can_tuition_fee_type_delete'').
-        Requiert can_tuition_fee_type_delete. Les définitions financières historiques
-        sont conservées.'
+        Requiert can_tuition_fee_type_delete. Désactive seulement un type personnalisé jamais référencé par une définition de frais. Un type système ou utilisé est refusé avec 409, même sans paiement, même si le frais est désactivé ou son année archivée.'
       operationId: deleteTuitionFeeType
       parameters:
       - name: establishmentId
@@ -3480,6 +3466,8 @@ paths:
             de licence manquante.
         '404':
           description: Type absent, déjà désactivé ou hors périmètre.
+        '409':
+          description: Type système immuable ou type personnalisé déjà utilisé.
       x-permission-expression: hasAuthority('can_tuition_fee_type_delete')
       security:
       - bearerAuth: []
@@ -3577,7 +3565,7 @@ paths:
           description: Année, classe ou élève absent ou hors périmètre.
         '409':
           description: Un frais de même nom existe déjà pour l'année.
-      x-permission-expression: hasAuthority('can_tuition_create')
+      x-permission-expression: "hasAuthority('can_tuition_create') and (#request.paymentTerms() == null or hasAuthority('can_payment_plan_create'))"
   "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/{feeId}/apply":
     post:
       tags:
@@ -3748,6 +3736,14 @@ paths:
         schema:
           type: string
           format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description: Rejoue le même paiement sans encaisser deux fois ; une autre requête avec la même clé renvoie 409.
       requestBody:
         required: true
         content:
@@ -3819,6 +3815,57 @@ paths:
         '404':
           description: Paiement absent ou hors périmètre.
       x-permission-expression: hasAuthority('can_payment_receipt_read')
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/payments/{paymentId}/receipt/pdf":
+    get:
+      tags:
+      - Frais et paiements
+      summary: Télécharger un reçu de paiement PDF
+      description: 'Autorisation fonctionnelle : hasAuthority(''can_payment_receipt_read'').
+        Requiert can_payment_receipt_read. Le reçu retourne les données élève figées
+        lors de la créance.'
+      x-permission-expression: hasAuthority('can_payment_receipt_read')
+      operationId: downloadPaymentReceiptPdf
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: academicYearId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: Identifiant explicite du contexte ou de la ressource.
+      - name: establishmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: paymentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Reçu PDF généré depuis le paiement enregistré, sans nouvelle écriture financière.
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+              description: Pièce jointe recu-<numéro>.pdf.
+            Cache-Control:
+              schema: { type: string }
+              description: no-store.
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '400': { description: UUID invalide. }
+        '401': { description: JWT absent ou invalide. }
+        '403': { description: Permission, licence ou périmètre refusés. }
+        '404': { description: Paiement absent ou étranger à l’établissement ou à l’année. }
+        '500': { description: Échec de génération du reçu PDF. }
+
   "/api/v1/establishments/{establishmentId}/students/{studentId}/guardians":
     get:
       tags:
@@ -5783,6 +5830,850 @@ paths:
       x-permission-expression: hasAuthority('can_subject_create')
       security:
       - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/payment-plans":
+    get:
+      tags:
+      - Modalités et échéanciers
+      summary: Lister les versions des modalités
+      description: Lister les versions des modalités. Licence TUITION, périmètre établissement
+        et permissions vérifiés côté serveur. Voir doc-api.md pour les règles et exemples.
+      operationId: getListerLesVersionsDesModalits
+      parameters:
+      - name: establishmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_plan_read')
+      responses:
+        '200':
+          description: Lister les versions des modalités.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  "$ref": "#/components/schemas/PaymentPlanResponse"
+        '400':
+          description: Corps, date, filtre ou en-tête invalide.
+        '401':
+          description: JWT absent ou invalide.
+        '403':
+          description: Permission ou licence manquante.
+        '404':
+          description: Ressource absente, inactive ou étrangère au périmètre.
+        '409':
+          description: État, solde, doublon ou clé d’idempotence incompatible.
+    post:
+      tags:
+      - Modalités et échéanciers
+      summary: Créer une version de modalité
+      description: Créer une version de modalité. Licence TUITION, périmètre établissement
+        et permissions vérifiés côté serveur. Voir doc-api.md pour les règles et exemples.
+      operationId: postCrerUneVersionDeModalit
+      parameters:
+      - name: establishmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_plan_create')
+      responses:
+        '201':
+          description: Créer une version de modalité.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/PaymentPlanResponse"
+        '400':
+          description: Corps, date, filtre ou en-tête invalide.
+        '401':
+          description: JWT absent ou invalide.
+        '403':
+          description: Permission ou licence manquante.
+        '404':
+          description: Ressource absente, inactive ou étrangère au périmètre.
+        '409':
+          description: État, solde, doublon ou clé d’idempotence incompatible.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/CreatePaymentPlanRequest"
+  "/api/v1/establishments/{establishmentId}/payment-plans/{planId}":
+    delete:
+      tags:
+      - Modalités et échéanciers
+      summary: Désactiver une modalité
+      description: Désactiver une modalité. Licence TUITION, périmètre établissement
+        et permissions vérifiés côté serveur. Voir doc-api.md pour les règles et exemples.
+      operationId: deleteDsactiverUneModalit
+      parameters:
+      - name: establishmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: planId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_plan_delete')
+      responses:
+        '204':
+          description: Désactiver une modalité.
+        '400':
+          description: Corps, date, filtre ou en-tête invalide.
+        '401':
+          description: JWT absent ou invalide.
+        '403':
+          description: Permission ou licence manquante.
+        '404':
+          description: Ressource absente, inactive ou étrangère au périmètre.
+        '409':
+          description: État, solde, doublon ou clé d’idempotence incompatible.
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollment-finance/preview":
+    post:
+      tags:
+      - Modalités et échéanciers
+      summary: Prévisualiser les conditions financières de l’inscription
+      description: Prévisualiser les conditions financières de l’inscription. Licence
+        TUITION, périmètre établissement et permissions vérifiés côté serveur. Voir
+        doc-api.md pour les règles et exemples.
+      operationId: postPrvisualiserLesConditionsFinanciresDeLInscription
+      parameters:
+      - name: establishmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: academicYearId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_schedule_read')
+      responses:
+        '200':
+          description: Prévisualiser les conditions financières de l’inscription.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/EnrollmentFinancePreviewResponse"
+        '400':
+          description: Corps, date, filtre ou en-tête invalide.
+        '401':
+          description: JWT absent ou invalide.
+        '403':
+          description: Permission ou licence manquante.
+        '404':
+          description: Ressource absente, inactive ou étrangère au périmètre.
+        '409':
+          description: État, solde, doublon ou clé d’idempotence incompatible.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/EnrollmentFinancePreviewRequest"
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/payment-installments":
+    get:
+      tags:
+      - Modalités et échéanciers
+      summary: Rechercher les échéances individuelles
+      description: Rechercher les échéances individuelles. Licence TUITION, périmètre
+        établissement et permissions vérifiés côté serveur. Voir doc-api.md pour les
+        règles et exemples.
+      operationId: getRechercherLeschancesIndividuelles
+      parameters:
+      - name: establishmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: academicYearId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: page
+        in: query
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      - name: size
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: studentId
+        in: query
+        schema:
+          type: string
+          format: uuid
+      - name: schoolClassId
+        in: query
+        schema:
+          type: string
+          format: uuid
+      - name: feeTypeId
+        in: query
+        schema:
+          type: string
+          format: uuid
+      - name: from
+        in: query
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        schema:
+          type: string
+          format: date
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - PENDING
+          - PARTIALLY_PAID
+          - PAID
+          - CANCELLED
+          - WAIVED
+          - OVERDUE
+      - name: overdueOnly
+        in: query
+        schema:
+          type: boolean
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_schedule_read')
+      responses:
+        '200':
+          description: Rechercher les échéances individuelles.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  "$ref": "#/components/schemas/PaymentInstallmentResponse"
+        '400':
+          description: Corps, date, filtre ou en-tête invalide.
+        '401':
+          description: JWT absent ou invalide.
+        '403':
+          description: Permission ou licence manquante.
+        '404':
+          description: Ressource absente, inactive ou étrangère au périmètre.
+        '409':
+          description: État, solde, doublon ou clé d’idempotence incompatible.
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/financial-summary":
+    get:
+      tags:
+      - Modalités et échéanciers
+      summary: Consulter le dossier financier de l’élève
+      description: Consulter le dossier financier de l’élève. Licence TUITION, périmètre
+        établissement et permissions vérifiés côté serveur. Voir doc-api.md pour les
+        règles et exemples.
+      operationId: getConsulterLeDossierFinancierDeLlve
+      parameters:
+      - name: establishmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: academicYearId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: studentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_schedule_read')
+      responses:
+        '200':
+          description: Consulter le dossier financier de l’élève.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/StudentFinancialSummaryResponse"
+        '400':
+          description: Corps, date, filtre ou en-tête invalide.
+        '401':
+          description: JWT absent ou invalide.
+        '403':
+          description: Permission ou licence manquante.
+        '404':
+          description: Ressource absente, inactive ou étrangère au périmètre.
+        '409':
+          description: État, solde, doublon ou clé d’idempotence incompatible.
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/payment-batches":
+    post:
+      tags:
+      - Modalités et échéanciers
+      summary: Encaisser et affecter un versement groupé
+      description: Encaisser et affecter un versement groupé. Licence TUITION, périmètre
+        établissement et permissions vérifiés côté serveur. Voir doc-api.md pour les
+        règles et exemples.
+      operationId: postEncaisserEtAffecterUnVersementGroup
+      parameters:
+      - name: establishmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: academicYearId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: studentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description: 'Même clé et contenu : réponse initiale rejouée. Clé réutilisée
+          avec un autre contenu : 409.'
+      security:
+      - bearerAuth: []
+      x-permission-expression: 'hasAuthority(''can_payment_record'') and (#r.allocations()==null
+        or #r.allocations().isEmpty() or hasAuthority(''can_payment_allocate''))'
+      responses:
+        '201':
+          description: Encaisser et affecter un versement groupé.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/PaymentBatchResponse"
+        '400':
+          description: Corps, date, filtre ou en-tête invalide.
+        '401':
+          description: JWT absent ou invalide.
+        '403':
+          description: Permission ou licence manquante.
+        '404':
+          description: Ressource absente, inactive ou étrangère au périmètre.
+        '409':
+          description: État, solde, doublon ou clé d’idempotence incompatible.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/PaymentBatchRequest"
+  ? "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/payment-schedules/{chargeId}/adjustments"
+  : post:
+      tags:
+      - Modalités et échéanciers
+      summary: Ajuster exceptionnellement un échéancier
+      description: Ajuster exceptionnellement un échéancier. Licence TUITION, périmètre
+        établissement et permissions vérifiés côté serveur. Voir doc-api.md pour les
+        règles et exemples.
+      operationId: postAjusterExceptionnellementUnchancier
+      parameters:
+      - name: establishmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: academicYearId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: studentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: chargeId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description: 'Même clé et contenu : réponse initiale rejouée. Clé réutilisée
+          avec un autre contenu : 409.'
+      security:
+      - bearerAuth: []
+      x-permission-expression: 'hasAuthority(''can_payment_schedule_update'') and ((#r.kind().name()!=''DISCOUNT''
+        and #r.kind().name()!=''WAIVE'' and #r.kind().name()!=''CANCEL'') or hasAuthority(''can_payment_schedule_override''))'
+      responses:
+        '200':
+          description: Ajuster exceptionnellement un échéancier.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/PaymentScheduleResponse"
+        '400':
+          description: Corps, date, filtre ou en-tête invalide.
+        '401':
+          description: JWT absent ou invalide.
+        '403':
+          description: Permission ou licence manquante.
+        '404':
+          description: Ressource absente, inactive ou étrangère au périmètre.
+        '409':
+          description: État, solde, doublon ou clé d’idempotence incompatible.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/PaymentScheduleAdjustmentRequest"
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/payments/{paymentId}/reversals":
+    post:
+      tags:
+      - Modalités et échéanciers
+      summary: Rembourser ou annuler un paiement par écriture compensatrice
+      description: Rembourser ou annuler un paiement par écriture compensatrice. Licence
+        TUITION, périmètre établissement et permissions vérifiés côté serveur. Voir
+        doc-api.md pour les règles et exemples.
+      operationId: postRembourserOuAnnulerUnPaiementParcritureCompensatrice
+      parameters:
+      - name: establishmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: academicYearId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: paymentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description: 'Même clé et contenu : réponse initiale rejouée. Clé réutilisée
+          avec un autre contenu : 409.'
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_refund')
+      responses:
+        '201':
+          description: Rembourser ou annuler un paiement par écriture compensatrice.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/PaymentReversalResponse"
+        '400':
+          description: Corps, date, filtre ou en-tête invalide.
+        '401':
+          description: JWT absent ou invalide.
+        '403':
+          description: Permission ou licence manquante.
+        '404':
+          description: Ressource absente, inactive ou étrangère au périmètre.
+        '409':
+          description: État, solde, doublon ou clé d’idempotence incompatible.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/ReversePaymentRequest"
+  "/api/v1/establishments/{establishmentId}/students/{studentId}/credit-refunds":
+    post:
+      tags:
+      - Modalités et échéanciers
+      summary: Rembourser un crédit disponible
+      description: Rembourser un crédit disponible. Licence TUITION, périmètre établissement
+        et permissions vérifiés côté serveur. Voir doc-api.md pour les règles et exemples.
+      operationId: postRembourserUnCrditDisponible
+      parameters:
+      - name: establishmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: studentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description: 'Même clé et contenu : réponse initiale rejouée. Clé réutilisée
+          avec un autre contenu : 409.'
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_refund')
+      responses:
+        '201':
+          description: Rembourser un crédit disponible.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/CreditRefundResponse"
+        '400':
+          description: Corps, date, filtre ou en-tête invalide.
+        '401':
+          description: JWT absent ou invalide.
+        '403':
+          description: Permission ou licence manquante.
+        '404':
+          description: Ressource absente, inactive ou étrangère au périmètre.
+        '409':
+          description: État, solde, doublon ou clé d’idempotence incompatible.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/CreditRefundRequest"
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollments/{enrollmentId}/cancellation":
+    post:
+      tags:
+      - Modalités et échéanciers
+      summary: Annuler une inscription en conservant ses paiements
+      description: Annuler une inscription en conservant ses paiements. Licence TUITION,
+        périmètre établissement et permissions vérifiés côté serveur. Voir doc-api.md
+        pour les règles et exemples.
+      operationId: postAnnulerUneInscriptionEnConservantSesPaiements
+      parameters:
+      - name: establishmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: academicYearId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: enrollmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description: 'Même clé et contenu : réponse initiale rejouée. Clé réutilisée
+          avec un autre contenu : 409.'
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_enrollment_cancel') and hasAuthority('can_payment_schedule_override')
+      responses:
+        '200':
+          description: Annuler une inscription en conservant ses paiements.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/EnrollmentCancellationResponse"
+        '400':
+          description: Corps, date, filtre ou en-tête invalide.
+        '401':
+          description: JWT absent ou invalide.
+        '403':
+          description: Permission ou licence manquante.
+        '404':
+          description: Ressource absente, inactive ou étrangère au périmètre.
+        '409':
+          description: État, solde, doublon ou clé d’idempotence incompatible.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/EnrollmentCancellationRequest"
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/payment-schedules/{chargeId}/events":
+    get:
+      tags:
+      - Modalités et échéanciers
+      summary: Consulter l’historique financier
+      description: Consulter l’historique financier. Licence TUITION, périmètre établissement
+        et permissions vérifiés côté serveur. Voir doc-api.md pour les règles et exemples.
+      operationId: getConsulterLHistoriqueFinancier
+      parameters:
+      - name: establishmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: academicYearId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: studentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: chargeId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_schedule_read')
+      responses:
+        '200':
+          description: Consulter l’historique financier.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/FinancialHistoryResponse"
+        '400':
+          description: Corps, date, filtre ou en-tête invalide.
+        '401':
+          description: JWT absent ou invalide.
+        '403':
+          description: Permission ou licence manquante.
+        '404':
+          description: Ressource absente, inactive ou étrangère au périmètre.
+        '409':
+          description: État, solde, doublon ou clé d’idempotence incompatible.
+  "/api/v1/establishments/{establishmentId}/payment-reminder-settings":
+    get:
+      tags:
+      - Modalités et échéanciers
+      summary: Consulter les réglages des rappels
+      description: Consulter les réglages des rappels. Licence TUITION, périmètre établissement
+        et permissions vérifiés côté serveur. Voir doc-api.md pour les règles et exemples.
+      operationId: getConsulterLesRglagesDesRappels
+      parameters:
+      - name: establishmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_schedule_read')
+      responses:
+        '200':
+          description: Consulter les réglages des rappels.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/PaymentReminderSettingsResponse"
+        '400':
+          description: Corps, date, filtre ou en-tête invalide.
+        '401':
+          description: JWT absent ou invalide.
+        '403':
+          description: Permission ou licence manquante.
+        '404':
+          description: Ressource absente, inactive ou étrangère au périmètre.
+        '409':
+          description: État, solde, doublon ou clé d’idempotence incompatible.
+    put:
+      tags:
+      - Modalités et échéanciers
+      summary: Configurer les rappels internes
+      description: Configurer les rappels internes. Licence TUITION, périmètre établissement
+        et permissions vérifiés côté serveur. Voir doc-api.md pour les règles et exemples.
+      operationId: putConfigurerLesRappelsInternes
+      parameters:
+      - name: establishmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_reminder_update')
+      responses:
+        '200':
+          description: Configurer les rappels internes.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/PaymentReminderSettingsResponse"
+        '400':
+          description: Corps, date, filtre ou en-tête invalide.
+        '401':
+          description: JWT absent ou invalide.
+        '403':
+          description: Permission ou licence manquante.
+        '404':
+          description: Ressource absente, inactive ou étrangère au périmètre.
+        '409':
+          description: État, solde, doublon ou clé d’idempotence incompatible.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/PaymentReminderSettingsRequest"
+  "/api/v1/establishments/{establishmentId}/payment-notifications":
+    get:
+      tags:
+      - Modalités et échéanciers
+      summary: Consulter les alertes financières de l’établissement
+      description: Consulter les alertes financières de l’établissement. Licence TUITION,
+        périmètre établissement et permissions vérifiés côté serveur. Voir doc-api.md
+        pour les règles et exemples.
+      operationId: getConsulterLesAlertesFinanciresDeLtablissement
+      parameters:
+      - name: establishmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: page
+        in: query
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      - name: size
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_schedule_read')
+      responses:
+        '200':
+          description: Consulter les alertes financières de l’établissement.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/PaymentNotificationsResponse"
+        '400':
+          description: Corps, date, filtre ou en-tête invalide.
+        '401':
+          description: JWT absent ou invalide.
+        '403':
+          description: Permission ou licence manquante.
+        '404':
+          description: Ressource absente, inactive ou étrangère au périmètre.
+        '409':
+          description: État, solde, doublon ou clé d’idempotence incompatible.
+  "/api/v1/guardian/payment-notifications":
+    get:
+      tags:
+      - Modalités et échéanciers
+      summary: Consulter les alertes des enfants actuellement liés
+      description: Consulter les alertes des enfants actuellement liés. Licence TUITION,
+        périmètre établissement et permissions vérifiés côté serveur. Voir doc-api.md
+        pour les règles et exemples.
+      operationId: getConsulterLesAlertesDesEnfantsActuellementLis
+      parameters:
+      - name: page
+        in: query
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      - name: size
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_guardian_read_children')
+      responses:
+        '200':
+          description: Consulter les alertes des enfants actuellement liés.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/PaymentNotificationsResponse"
+        '400':
+          description: Corps, date, filtre ou en-tête invalide.
+        '401':
+          description: JWT absent ou invalide.
+        '403':
+          description: Permission ou licence manquante.
+        '404':
+          description: Ressource absente, inactive ou étrangère au périmètre.
+        '409':
+          description: État, solde, doublon ou clé d’idempotence incompatible.
+
 components:
   securitySchemes:
     bearerAuth:
@@ -6969,6 +7860,7 @@ components:
       required:
       - code
       - name
+      - types
       - administrator
       properties:
         code:
@@ -6979,8 +7871,34 @@ components:
           type: string
           minLength: 1
           maxLength: 200
+        types:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: Cycles scolaires couverts. Un établissement peut en cumuler
+            plusieurs; les doublons sont ignorés et l'ordre reçu est sans effet.
+          items:
+            "$ref": "#/components/schemas/EstablishmentType"
         administrator:
           "$ref": "#/components/schemas/EstablishmentAdministratorRequest"
+    EstablishmentType:
+      type: string
+      description: Cycle scolaire du Cameroun. Les quatre premières valeurs relèvent
+        du sous-système francophone, les quatre suivantes du sous-système anglophone.
+      enum:
+      - MATERNELLE
+      - PRIMAIRE
+      - COLLEGE
+      - LYCEE
+      - NURSERY
+      - PRIMARY
+      - SECONDARY
+      - HIGH_SCHOOL
+    EducationSubsystem:
+      type: string
+      enum:
+      - FRANCOPHONE
+      - ANGLOPHONE
     EstablishmentOnboardingResponse:
       type: object
       required:
@@ -7008,6 +7926,8 @@ components:
       - id
       - code
       - name
+      - types
+      - subsystems
       - enabled
       - createdAt
       - updatedAt
@@ -7019,6 +7939,21 @@ components:
           type: string
         name:
           type: string
+        types:
+          type: array
+          uniqueItems: true
+          description: Cycles couverts, toujours triés dans l'ordre de l'énumération.
+            Vide pour un établissement antérieur à l'introduction des cycles.
+          items:
+            "$ref": "#/components/schemas/EstablishmentType"
+        subsystems:
+          type: array
+          uniqueItems: true
+          readOnly: true
+          description: Déduit de types; jamais fourni en entrée. Les deux valeurs
+            apparaissent pour un établissement bilingue.
+          items:
+            "$ref": "#/components/schemas/EducationSubsystem"
         enabled:
           type: boolean
         createdAt:
@@ -7046,6 +7981,14 @@ components:
           pattern: ".*\\S.*"
           description: Nettoyé par trim. Absent signifie inchangé; null, vide ou blanc
             sont refusés.
+        types:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: Remplace l'ensemble des cycles au lieu de s'y ajouter. Absent
+            signifie inchangé; null, tableau vide ou valeur inconnue sont refusés.
+          items:
+            "$ref": "#/components/schemas/EstablishmentType"
     CreateEnrollmentRequest:
       type: object
       additionalProperties: false
@@ -7085,6 +8028,12 @@ components:
             Un échec annule toutes les nouvelles écritures.
           items:
             "$ref": "#/components/schemas/EnrollmentPaymentRequest"
+        financialSelections:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/EnrollmentFinancialSelectionRequest'
+          description: Modalités individuelles ; toute remise, approbation ou dérogation au minimum exige can_payment_schedule_override et un motif.
     EnrollmentPaymentRequest:
       type: object
       additionalProperties: false
@@ -7201,6 +8150,7 @@ components:
       - advanceAccepted
       - paymentDecisionBy
       - createdAt
+      - status
       properties:
         id:
           type: string
@@ -7234,6 +8184,16 @@ components:
         createdAt:
           type: string
           format: date-time
+        status:
+          type: string
+          enum: [ACTIVE, CANCELLED]
+        cancelledAt:
+          type: [string, 'null']
+          format: date-time
+        cancelledBy:
+          type: [string, 'null']
+        cancellationReason:
+          type: [string, 'null']
     CreateStudentRequest:
       type: object
       additionalProperties: false
@@ -7306,6 +8266,11 @@ components:
       - currency
       - dueDate
       properties:
+        paymentTerms:
+          anyOf:
+          - "$ref": "#/components/schemas/PaymentPlanTerms"
+          - type: 'null'
+          description: Règles propres au frais, enregistrées atomiquement avant la création des créances. Exige can_payment_plan_create.
         name:
           type: string
           minLength: 1
@@ -7448,6 +8413,7 @@ components:
       - code
       - name
       - enabled
+      - system
       - createdAt
       - updatedAt
       properties:
@@ -7463,6 +8429,10 @@ components:
           type: string
         enabled:
           type: boolean
+        system:
+          type: boolean
+          readOnly: true
+          description: Vrai pour les six types système immuables; faux pour les types personnalisés.
         createdAt:
           type: string
           format: date-time
@@ -8258,7 +9228,6 @@ components:
       required:
       - id
       - establishmentId
-      - academicYearId
       - code
       - name
       - series
@@ -8270,9 +9239,6 @@ components:
           type: string
           format: uuid
         establishmentId:
-          type: string
-          format: uuid
-        academicYearId:
           type: string
           format: uuid
         code:
@@ -8715,5 +9681,1264 @@ components:
           minLength: 12
           maxLength: 72
           description: 72 octets maximum une fois encodé en UTF-8.
+    PaymentPlanValue:
+      type: object
+      properties:
+        amount:
+          anyOf:
+          - type: number
+            minimum: 0
+            maximum: 9999999999.99
+            multipleOf: 0.01
+          - type: 'null'
+        percentage:
+          anyOf:
+          - type: number
+            minimum: 0
+            maximum: 100
+            multipleOf: 0.0001
+          - type: 'null'
+        basis:
+          anyOf:
+          - type: string
+            enum:
+            - TOTAL
+            - BALANCE_AFTER_DEPOSIT
+          - type: 'null'
+      required: []
+      oneOf:
+      - required:
+        - amount
+        properties:
+          amount:
+            type: number
+            minimum: 0
+            maximum: 9999999999.99
+            multipleOf: 0.01
+          percentage:
+            type: 'null'
+      - required:
+        - percentage
+        properties:
+          percentage:
+            type: number
+            minimum: 0
+            maximum: 100
+          amount:
+            type: 'null'
+    PaymentPlanDate:
+      type: object
+      properties:
+        anchor:
+          type: string
+          enum:
+          - FIXED
+          - ENROLLMENT
+          - SCHOOL_START
+          - CONFIRMATION
+          - FIRST_INSTALLMENT
+          - PREVIOUS_INSTALLMENT
+          - DEPOSIT_PAYMENT
+        date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+        offsetDays:
+          anyOf:
+          - type: integer
+            minimum: -3660
+            maximum: 3660
+          - type: 'null'
+      required:
+      - anchor
+    PaymentPlanItem:
+      type: object
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 120
+        value:
+          anyOf:
+          - "$ref": "#/components/schemas/PaymentPlanValue"
+          - type: 'null'
+        due:
+          "$ref": "#/components/schemas/PaymentPlanDate"
+        requiredAtEnrollment:
+          type: boolean
+          default: false
+        graceDays:
+          type: integer
+          minimum: 0
+          maximum: 365
+          default: 0
+      required:
+      - label
+      - due
+    PaymentPlanTerms:
+      type: object
+      properties:
+        mode:
+          type: string
+          enum:
+          - FULL
+          - INSTALLMENTS
+          - DEFERRED
+          - PERIODIC
+        chargeMode:
+          type: string
+          enum:
+          - ANNUAL
+          - RECURRING
+        deposit:
+          anyOf:
+          - "$ref": "#/components/schemas/PaymentPlanValue"
+          - type: 'null'
+        depositDate:
+          anyOf:
+          - "$ref": "#/components/schemas/PaymentPlanDate"
+          - type: 'null'
+        depositRequired:
+          type: boolean
+          default: false
+        minimumAtEnrollment:
+          anyOf:
+          - "$ref": "#/components/schemas/PaymentPlanValue"
+          - type: 'null'
+        maximumDeferred:
+          anyOf:
+          - type: number
+            minimum: 0
+            maximum: 9999999999.99
+            multipleOf: 0.01
+          - type: 'null'
+        deferralApprovalRequired:
+          type: boolean
+          default: false
+        fullPaymentBeforeConfirmation:
+          type: boolean
+        installments:
+          type: array
+          items:
+            "$ref": "#/components/schemas/PaymentPlanItem"
+          maxItems: 500
+        periodicity:
+          anyOf:
+          - type: string
+            enum:
+            - WEEKLY
+            - MONTHLY
+            - QUARTERLY
+            - SEMIANNUAL
+            - CUSTOM
+          - type: 'null'
+        startsOn:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+        endsOn:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+        installmentCount:
+          anyOf:
+          - type: integer
+            minimum: 1
+            maximum: 500
+          - type: 'null'
+        paymentDay:
+          anyOf:
+          - type: integer
+            minimum: 1
+            maximum: 31
+          - type: 'null'
+        graceDays:
+          type: integer
+          minimum: 0
+          maximum: 365
+          default: 0
+      required:
+      - mode
+      - chargeMode
+    CreatePaymentPlanRequest:
+      type: object
+      properties:
+        feeTypeId:
+          type: string
+          format: uuid
+        feeId:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        academicYearId:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        schoolClassId:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        enrollmentType:
+          anyOf:
+          - type: string
+            enum:
+            - NEW
+            - RENEWAL
+          - type: 'null'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        defaultPlan:
+          type: boolean
+          default: false
+        replacesPlanId:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        terms:
+          "$ref": "#/components/schemas/PaymentPlanTerms"
+      required:
+      - feeTypeId
+      - name
+      - terms
+    PaymentPlanResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        establishmentId:
+          type: string
+          format: uuid
+        feeTypeId:
+          type: string
+          format: uuid
+        feeId:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        academicYearId:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        schoolClassId:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        enrollmentType:
+          anyOf:
+          - type: string
+            enum:
+            - NEW
+            - RENEWAL
+          - type: 'null'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        defaultPlan:
+          type: boolean
+          default: false
+        replacesPlanId:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        terms:
+          "$ref": "#/components/schemas/PaymentPlanTerms"
+        version:
+          type: integer
+          minimum: 1
+        enabled:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        createdBy:
+          type: string
+      required:
+      - id
+      - establishmentId
+      - feeTypeId
+      - feeId
+      - academicYearId
+      - schoolClassId
+      - enrollmentType
+      - name
+      - defaultPlan
+      - replacesPlanId
+      - terms
+      - version
+      - enabled
+      - createdAt
+      - createdBy
+    EnrollmentFinancialSelectionRequest:
+      type: object
+      properties:
+        feeId:
+          type: string
+          format: uuid
+        paymentPlanId:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        discountAmount:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        approveDeferral:
+          type: boolean
+          default: false
+        overrideMinimum:
+          type: boolean
+          default: false
+        reason:
+          type: string
+          maxLength: 1000
+      required:
+      - feeId
+    EnrollmentFinancePreviewRequest:
+      type: object
+      properties:
+        studentId:
+          type: string
+          format: uuid
+        schoolClassId:
+          type: string
+          format: uuid
+        financialSelections:
+          type: array
+          items:
+            "$ref": "#/components/schemas/EnrollmentFinancialSelectionRequest"
+          maxItems: 100
+      required:
+      - studentId
+      - schoolClassId
+    CalculatedPaymentInstallment:
+      type: object
+      properties:
+        order:
+          type: integer
+        label:
+          type: string
+        amount:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        dueOn:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+        graceEndsOn:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+        requiredAtEnrollment:
+          type: boolean
+        dateRule:
+          "$ref": "#/components/schemas/PaymentPlanDate"
+        deposit:
+          type: boolean
+      required:
+      - order
+      - label
+      - amount
+      - dueOn
+      - graceEndsOn
+      - requiredAtEnrollment
+      - dateRule
+      - deposit
+    PaymentScheduleCalculation:
+      type: object
+      properties:
+        gross:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        discount:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        net:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        requiredAtEnrollment:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        installments:
+          type: array
+          items:
+            "$ref": "#/components/schemas/CalculatedPaymentInstallment"
+      required:
+      - gross
+      - discount
+      - net
+      - requiredAtEnrollment
+      - installments
+    EnrollmentFeeFinancePreview:
+      type: object
+      properties:
+        fee:
+          "$ref": "#/components/schemas/TuitionFeeResponse"
+        allowedPlans:
+          type: array
+          items:
+            "$ref": "#/components/schemas/PaymentPlanResponse"
+        selectedPlanId:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        calculation:
+          anyOf:
+          - "$ref": "#/components/schemas/PaymentScheduleCalculation"
+          - type: 'null'
+        approvalRequired:
+          type: boolean
+        selectionRequired:
+          type: boolean
+        locked:
+          type: boolean
+          description: Configuration déjà figée pour cette créance ; les choix existants sont conservés.
+      required:
+      - fee
+      - allowedPlans
+      - selectedPlanId
+      - calculation
+      - approvalRequired
+      - selectionRequired
+      - locked
+    EnrollmentFinancePreviewResponse:
+      type: object
+      properties:
+        studentId:
+          type: string
+          format: uuid
+        academicYearId:
+          type: string
+          format: uuid
+        fees:
+          type: array
+          items:
+            "$ref": "#/components/schemas/EnrollmentFeeFinancePreview"
+      required:
+      - studentId
+      - academicYearId
+      - fees
+    IndividualPaymentSchedule:
+      type: object
+      properties:
+        chargeId:
+          type: string
+          format: uuid
+        establishmentId:
+          type: string
+          format: uuid
+        studentId:
+          type: string
+          format: uuid
+        academicYearId:
+          type: string
+          format: uuid
+        enrollmentId:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        planId:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        legacy:
+          type: boolean
+        grossAmount:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        discountAmount:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        minimumAtEnrollment:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        terms:
+          anyOf:
+          - "$ref": "#/components/schemas/PaymentPlanTerms"
+          - type: 'null'
+        lifecycle:
+          type: string
+          enum:
+          - ACTIVE
+          - CANCELLED
+          - WAIVED
+        createdAt:
+          type: string
+          format: date-time
+        createdBy:
+          type: string
+      required:
+      - chargeId
+      - establishmentId
+      - studentId
+      - academicYearId
+      - enrollmentId
+      - planId
+      - legacy
+      - grossAmount
+      - discountAmount
+      - minimumAtEnrollment
+      - terms
+      - lifecycle
+      - createdAt
+      - createdBy
+    IndividualPaymentInstallment:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        chargeId:
+          type: string
+          format: uuid
+        establishmentId:
+          type: string
+          format: uuid
+        studentId:
+          type: string
+          format: uuid
+        order:
+          type: integer
+        label:
+          type: string
+        originalAmount:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        amount:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        paid:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        dueOn:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+        graceEndsOn:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+        requiredAtEnrollment:
+          type: boolean
+        deposit:
+          type: boolean
+        dateRule:
+          anyOf:
+          - "$ref": "#/components/schemas/PaymentPlanDate"
+          - type: 'null'
+        lifecycle:
+          type: string
+          enum:
+          - ACTIVE
+          - CANCELLED
+          - WAIVED
+          - RESCHEDULED
+        deferred:
+          type: boolean
+        settledAt:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        createdAt:
+          type: string
+          format: date-time
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+        feeName:
+          type: string
+        studentName:
+          type: string
+      required:
+      - id
+      - chargeId
+      - establishmentId
+      - studentId
+      - order
+      - label
+      - originalAmount
+      - amount
+      - paid
+      - dueOn
+      - graceEndsOn
+      - requiredAtEnrollment
+      - deposit
+      - dateRule
+      - lifecycle
+      - deferred
+      - settledAt
+      - createdAt
+    PaymentInstallmentResponse:
+      type: object
+      properties:
+        installment:
+          "$ref": "#/components/schemas/IndividualPaymentInstallment"
+        remaining:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        status:
+          type: string
+          enum:
+          - PENDING
+          - PARTIALLY_PAID
+          - PAID
+          - CANCELLED
+          - WAIVED
+        overdue:
+          type: boolean
+      required:
+      - installment
+      - remaining
+      - status
+      - overdue
+    PaymentScheduleResponse:
+      type: object
+      properties:
+        schedule:
+          "$ref": "#/components/schemas/IndividualPaymentSchedule"
+        name:
+          type: string
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        netAmount:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        paid:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        remaining:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        currentlyDue:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        futureAmount:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        installments:
+          type: array
+          items:
+            "$ref": "#/components/schemas/PaymentInstallmentResponse"
+      required:
+      - schedule
+      - name
+      - currency
+      - netAmount
+      - paid
+      - remaining
+      - currentlyDue
+      - futureAmount
+      - installments
+    CurrencyFinanceTotals:
+      type: object
+      properties:
+        currency:
+          type: string
+        gross:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        discount:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        net:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        paid:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        remaining:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        currentlyDue:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        futureAmount:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        credit:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+      required:
+      - currency
+      - gross
+      - discount
+      - net
+      - paid
+      - remaining
+      - currentlyDue
+      - futureAmount
+      - credit
+    PaymentReversal:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        paymentId:
+          type: string
+          format: uuid
+        chargeId:
+          type: string
+          format: uuid
+        establishmentId:
+          type: string
+          format: uuid
+        studentId:
+          type: string
+          format: uuid
+        amount:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+          exclusiveMinimum: 0
+        kind:
+          type: string
+          enum:
+          - REFUND
+          - VOID
+        reason:
+          type: string
+        createdBy:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+      required:
+      - id
+      - paymentId
+      - chargeId
+      - establishmentId
+      - studentId
+      - amount
+      - kind
+      - reason
+      - createdBy
+      - createdAt
+    FinancialCredit:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        establishmentId:
+          type: string
+          format: uuid
+        studentId:
+          type: string
+          format: uuid
+        currency:
+          type: string
+        amount:
+          type: number
+          multipleOf: 0.01
+        kind:
+          type: string
+          enum:
+          - DEPOSIT
+          - APPLY
+          - REFUND
+        receiptNumber:
+          type: string
+        reason:
+          type: string
+        createdBy:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+      required:
+      - id
+      - establishmentId
+      - studentId
+      - currency
+      - amount
+      - kind
+      - receiptNumber
+      - reason
+      - createdBy
+      - createdAt
+    StudentFinancialSummaryResponse:
+      type: object
+      properties:
+        studentId:
+          type: string
+          format: uuid
+        academicYearId:
+          type: string
+          format: uuid
+        schedules:
+          type: array
+          items:
+            "$ref": "#/components/schemas/PaymentScheduleResponse"
+        totals:
+          type: array
+          items:
+            "$ref": "#/components/schemas/CurrencyFinanceTotals"
+        payments:
+          type: array
+          items:
+            "$ref": "#/components/schemas/TuitionPaymentResponse"
+        reversals:
+          type: array
+          items:
+            "$ref": "#/components/schemas/PaymentReversal"
+        credits:
+          type: array
+          items:
+            "$ref": "#/components/schemas/FinancialCredit"
+      required:
+      - studentId
+      - academicYearId
+      - schedules
+      - totals
+      - payments
+      - reversals
+      - credits
+    PaymentAllocationRequest:
+      type: object
+      properties:
+        installmentId:
+          type: string
+          format: uuid
+        amount:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+          exclusiveMinimum: 0
+      required:
+      - installmentId
+      - amount
+    PaymentBatchRequest:
+      type: object
+      properties:
+        amount:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+          exclusiveMinimum: 0
+        currency:
+          type: string
+          pattern: "^[A-Za-z]{3}$"
+        paymentMethodCode:
+          type: string
+          maxLength: 40
+        reference:
+          type: string
+          maxLength: 120
+        acceptOverpayment:
+          type: boolean
+          default: false
+        useCredit:
+          type: boolean
+          default: false
+        allocations:
+          type: array
+          items:
+            "$ref": "#/components/schemas/PaymentAllocationRequest"
+          maxItems: 500
+      required:
+      - amount
+      - currency
+    PaymentBatchResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        receiptNumber:
+          type: string
+        receivedAmount:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+          exclusiveMinimum: 0
+        appliedAmount:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        creditedAmount:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        currency:
+          type: string
+        fromCredit:
+          type: boolean
+        payments:
+          type: array
+          items:
+            "$ref": "#/components/schemas/TuitionPaymentResponse"
+      required:
+      - id
+      - receiptNumber
+      - receivedAmount
+      - appliedAmount
+      - creditedAmount
+      - currency
+      - fromCredit
+      - payments
+    ReplacementInstallmentRequest:
+      type: object
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 120
+        amount:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+          exclusiveMinimum: 0
+        dueOn:
+          type: string
+          format: date
+        graceDays:
+          type: integer
+          minimum: 0
+          maximum: 365
+          default: 0
+      required:
+      - label
+      - amount
+      - dueOn
+    PaymentScheduleAdjustmentRequest:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum:
+          - DEFER
+          - RESCHEDULE
+          - DISCOUNT
+          - WAIVE
+          - CANCEL
+        installmentId:
+          type: string
+          format: uuid
+        dueOn:
+          type: string
+          format: date
+        graceDays:
+          type: integer
+          minimum: 0
+          maximum: 365
+        discountAmount:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+        installments:
+          type: array
+          items:
+            "$ref": "#/components/schemas/ReplacementInstallmentRequest"
+          maxItems: 500
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+      required:
+      - kind
+      - reason
+    ReversePaymentRequest:
+      type: object
+      properties:
+        amount:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+          exclusiveMinimum: 0
+        kind:
+          type: string
+          enum:
+          - REFUND
+          - VOID
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+      required:
+      - amount
+      - kind
+      - reason
+    PaymentReversalResponse:
+      type: object
+      properties:
+        reversal:
+          "$ref": "#/components/schemas/PaymentReversal"
+      required:
+      - reversal
+    CreditRefundRequest:
+      type: object
+      properties:
+        amount:
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          multipleOf: 0.01
+          exclusiveMinimum: 0
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+      required:
+      - amount
+      - currency
+      - reason
+    CreditRefundResponse:
+      type: object
+      properties:
+        credit:
+          "$ref": "#/components/schemas/FinancialCredit"
+      required:
+      - credit
+    FinancialEvent:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        chargeId:
+          type: string
+          format: uuid
+        kind:
+          type: string
+        reason:
+          type: string
+        beforeJson:
+          type: string
+        afterJson:
+          type: string
+        createdBy:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+      required:
+      - id
+      - chargeId
+      - kind
+      - reason
+      - beforeJson
+      - afterJson
+      - createdBy
+      - createdAt
+    FinancialHistoryResponse:
+      type: object
+      properties:
+        events:
+          type: array
+          items:
+            "$ref": "#/components/schemas/FinancialEvent"
+      required:
+      - events
+    PaymentReminderSettingsRequest:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        daysBefore:
+          type: integer
+          minimum: 0
+          maximum: 90
+        repeatDays:
+          type: integer
+          minimum: 1
+          maximum: 365
+        zoneId:
+          type: string
+          minLength: 1
+          maxLength: 60
+      required:
+      - enabled
+      - daysBefore
+      - repeatDays
+      - zoneId
+    PaymentReminderSettings:
+      type: object
+      properties:
+        establishmentId:
+          type: string
+          format: uuid
+        enabled:
+          type: boolean
+        daysBefore:
+          type: integer
+          minimum: 0
+          maximum: 90
+        repeatDays:
+          type: integer
+          minimum: 1
+          maximum: 365
+        zoneId:
+          type: string
+          minLength: 1
+          maxLength: 60
+      required:
+      - establishmentId
+      - enabled
+      - daysBefore
+      - repeatDays
+      - zoneId
+    PaymentReminderSettingsResponse:
+      type: object
+      properties:
+        settings:
+          "$ref": "#/components/schemas/PaymentReminderSettings"
+      required:
+      - settings
+    PaymentNotification:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        installmentId:
+          type: string
+          format: uuid
+        establishmentId:
+          type: string
+          format: uuid
+        studentId:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum:
+          - DUE_SOON
+          - OVERDUE
+        notificationDate:
+          type: string
+          format: date
+        message:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+      required:
+      - id
+      - installmentId
+      - establishmentId
+      - studentId
+      - kind
+      - notificationDate
+      - message
+      - createdAt
+    PaymentNotificationsResponse:
+      type: object
+      properties:
+        notifications:
+          type: array
+          items:
+            "$ref": "#/components/schemas/PaymentNotification"
+      required:
+      - notifications
+    EnrollmentCancellationRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+      required:
+      - reason
+    EnrollmentCancellationResponse:
+      type: object
+      properties:
+        enrollment:
+          "$ref": "#/components/schemas/EnrollmentResponse"
+        schedules:
+          type: array
+          items:
+            "$ref": "#/components/schemas/PaymentScheduleResponse"
+      required:
+      - enrollment
+      - schedules
+
 security:
 - bearerAuth: []

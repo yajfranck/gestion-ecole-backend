@@ -64,7 +64,7 @@ class SchoolCatalogControllerTests {
 	void createsAClassWithoutAnyClassroomAtTheApplicationBoundary() {
 		Establishment school = createEstablishment();
 		var year = years.save(school.id(), "2026-2027", LocalDate.of(2026, 9, 1), LocalDate.of(2027, 6, 30));
-		var schoolClass = catalog.createClass(school.id(), year.id(),
+		var schoolClass = catalog.createClass(school.id(),
 			new CreateSchoolClassCommand("EMPTY", "No classroom", null), new EmployeeActor("admin-tech"));
 		assertEquals("EMPTY", schoolClass.code());
 		assertTrue(catalog.findClassrooms(school.id(), year.id(), schoolClass.id(), new EmployeeActor("admin-tech")).isEmpty());
@@ -97,7 +97,8 @@ class SchoolCatalogControllerTests {
 			.getResponse()
 			.getContentAsString();
 		String yearId = JsonPath.read(yearResponse, "$.id");
-		String classesUrl = establishmentUrl + "/school-years/" + yearId + "/classes";
+		String classesUrl = establishmentUrl + "/classes";
+		String yearClassesUrl = establishmentUrl + "/school-years/" + yearId + "/classes";
 
 		String schoolClassResponse = mockMvc.perform(post(classesUrl)
 			.with(administrator("can_school_class_create"))
@@ -105,22 +106,22 @@ class SchoolCatalogControllerTests {
 			.content("{\"code\":\"P1-A\",\"name\":\"Primary 1 A\"}"))
 			.andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
 		String schoolClassId = JsonPath.read(schoolClassResponse, "$.id");
-		mockMvc.perform(get(classesUrl + "/" + schoolClassId + "/classrooms")
+		mockMvc.perform(get(yearClassesUrl + "/" + schoolClassId + "/classrooms")
 			.with(administrator("can_school_class_read")))
 			.andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(0)));
-		mockMvc.perform(put(classesUrl + "/" + schoolClassId + "/subjects/" + subjectId)
+		mockMvc.perform(put(yearClassesUrl + "/" + schoolClassId + "/subjects/" + subjectId)
 			.with(administrator("can_class_subject_assign"))
 			.contentType(MediaType.APPLICATION_JSON)
 			.content("{\"classroomTeachers\":[{\"classroomId\":\"" + UUID.randomUUID()
 				+ "\",\"employeeId\":\"" + UUID.randomUUID() + "\"}]}"))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.detail").value("Cette opération est impossible : aucune salle de classe n'est associée à cette classe. Veuillez d'abord lui affecter au moins une salle."));
-		mockMvc.perform(post(classesUrl + "/" + schoolClassId + "/classrooms")
+		mockMvc.perform(post(yearClassesUrl + "/" + schoolClassId + "/classrooms")
 			.with(administrator("can_school_class_create"))
 			.contentType(MediaType.APPLICATION_JSON)
 			.content("{\"code\":\"A\",\"name\":\"Primary 1 A\",\"maxStudents\":40}"))
 			.andExpect(status().isCreated());
-		mockMvc.perform(get(classesUrl + "/" + schoolClassId + "/classrooms")
+		mockMvc.perform(get(yearClassesUrl + "/" + schoolClassId + "/classrooms")
 			.with(administrator("can_school_class_read")))
 			.andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1)))
 			.andExpect(jsonPath("$[0].code").value("A"))
@@ -131,7 +132,7 @@ class SchoolCatalogControllerTests {
 			.andExpect(jsonPath("$.code").value("P1-A"))
 			.andExpect(jsonPath("$.gradeLevelId").doesNotExist());
 
-		mockMvc.perform(put(classesUrl + "/" + schoolClassId + "/subjects/" + subjectId)
+		mockMvc.perform(put(yearClassesUrl + "/" + schoolClassId + "/subjects/" + subjectId)
 			.with(administrator("can_class_subject_assign")))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.enabled").value(true));
@@ -141,7 +142,7 @@ class SchoolCatalogControllerTests {
 			.with(administrator("can_subject_delete")))
 			.andExpect(status().isConflict());
 
-		mockMvc.perform(get(classesUrl + "/" + schoolClassId + "/subjects")
+		mockMvc.perform(get(yearClassesUrl + "/" + schoolClassId + "/subjects")
 			.with(administrator("can_class_subject_read")))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$", hasSize(1)))
@@ -212,7 +213,10 @@ class SchoolCatalogControllerTests {
 
 	@Test
 	void createsClassesInBulkAtomicallyAndReportsInvalidClassIndex() throws Exception {
-		String classesUrl = classesUrl(createEstablishment());
+		var school = createEstablishment();
+		var year = years.save(school.id(), "2026-2027", LocalDate.of(2026, 9, 1), LocalDate.of(2027, 6, 30));
+		String classesUrl = "/api/v1/establishments/" + school.id() + "/classes";
+		String yearClassesUrl = "/api/v1/establishments/" + school.id() + "/school-years/" + year.id() + "/classes";
 		String response = mockMvc.perform(post(classesUrl + "/bulk").with(administrator("can_school_class_create"))
 			.contentType(MediaType.APPLICATION_JSON)
 			.content("{\"classes\":[{\"code\":\"BULK-A\",\"name\":\"Sixième A\"},"
@@ -220,7 +224,7 @@ class SchoolCatalogControllerTests {
 			.andExpect(status().isCreated()).andExpect(jsonPath("$", hasSize(2)))
 			.andReturn().getResponse().getContentAsString();
 		String classId = JsonPath.read(response, "$[0].id");
-		mockMvc.perform(get(classesUrl + "/" + classId + "/classrooms").with(administrator("can_school_class_read")))
+		mockMvc.perform(get(yearClassesUrl + "/" + classId + "/classrooms").with(administrator("can_school_class_read")))
 			.andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(0)));
 
 		mockMvc.perform(post(classesUrl + "/bulk").with(administrator("can_school_class_create"))
@@ -277,8 +281,8 @@ class SchoolCatalogControllerTests {
 	}
 
 	private String classesUrl(Establishment school) {
-		var year = years.save(school.id(), "2026-2027", LocalDate.of(2026, 9, 1), LocalDate.of(2027, 6, 30));
-		return "/api/v1/establishments/" + school.id() + "/school-years/" + year.id() + "/classes";
+		years.save(school.id(), "2026-2027", LocalDate.of(2026, 9, 1), LocalDate.of(2027, 6, 30));
+		return "/api/v1/establishments/" + school.id() + "/classes";
 	}
 
 	private String createClass(String classesUrl, String code, String series) throws Exception {

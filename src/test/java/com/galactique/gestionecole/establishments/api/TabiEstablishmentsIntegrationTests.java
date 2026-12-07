@@ -45,10 +45,10 @@ import com.jayway.jsonpath.JsonPath;
 class TabiEstablishmentsIntegrationTests {
 	private static final String EMAIL = "franckyaj@gmail.com";
 	private static final String FIRST_ESTABLISHMENT = """
-		{"code":"TABI","name":"COLLEGE JEAN TABI","administrator":{"employeeNumber":"2222","firstName":"Franck Arnold","lastName":"YAJE WANDJA","email":"franckyaj@gmail.com"}}
+		{"code":"TABI","name":"COLLEGE JEAN TABI","types":["COLLEGE"],"administrator":{"employeeNumber":"2222","firstName":"Franck Arnold","lastName":"YAJE WANDJA","email":"franckyaj@gmail.com"}}
 		""";
 	private static final String SECOND_ESTABLISHMENT = """
-		{"code":"TABI2","name":"COLLEGE JEAN2 TABI","administrator":{"employeeNumber":"2222","firstName":"Franck Arnold","lastName":"YAJE WANDJA","email":"franckyaj@gmail.com"}}
+		{"code":"TABI2","name":"COLLEGE JEAN2 TABI","types":["COLLEGE"],"administrator":{"employeeNumber":"2222","firstName":"Franck Arnold","lastName":"YAJE WANDJA","email":"franckyaj@gmail.com"}}
 		""";
 
 	@Autowired private MockMvc mockMvc;
@@ -59,7 +59,7 @@ class TabiEstablishmentsIntegrationTests {
 
 	@Test
 	void createsBothEstablishmentsWithTheSameAdministratorOnceTheFirstInvitationIsAccepted() throws Exception {
-		String platformToken = login("admin-tech", "admin");
+		String platformToken = login("admin-tech", "admin-tech26");
 
 		String firstResponse = mockMvc.perform(post("/api/v1/establishments")
 			.header(HttpHeaders.AUTHORIZATION, "Bearer " + platformToken)

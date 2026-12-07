@@ -13,12 +13,12 @@ public interface ClassroomJpaRepository extends JpaRepository<ClassroomEntity, U
 		UUID establishmentId, UUID academicYearId, UUID schoolClassId);
 	Optional<ClassroomEntity> findByIdAndEstablishmentIdAndAcademicYearIdAndSchoolClassIdAndEnabledTrue(
 		UUID id, UUID establishmentId, UUID academicYearId, UUID schoolClassId);
-	@Query(value = "SELECT COUNT(*) FROM enrollments WHERE classroom_id = :classroomId", nativeQuery = true)
+	@Query(value = "SELECT COUNT(*) FROM enrollments WHERE classroom_id = :classroomId AND status = 'ACTIVE'", nativeQuery = true)
 	long countEnrollments(UUID classroomId);
 	@Query(value = "SELECT c.school_class_id AS schoolClassId, COUNT(c.id) AS classroomCount, "
 		+ "COALESCE(SUM(c.max_students), 0) AS totalCapacity, "
 		+ "(SELECT COUNT(e.id) FROM enrollments e WHERE e.establishment_id = c.establishment_id "
-		+ "AND e.academic_year_id = c.academic_year_id AND e.school_class_id = c.school_class_id) "
+		+ "AND e.academic_year_id = c.academic_year_id AND e.school_class_id = c.school_class_id AND e.status = 'ACTIVE') "
 		+ "AS enrolledStudentCount FROM classrooms c WHERE c.establishment_id = :establishmentId "
 		+ "AND c.academic_year_id = :academicYearId AND c.enabled = TRUE "
 		+ "GROUP BY c.establishment_id, c.academic_year_id, c.school_class_id", nativeQuery = true)

@@ -27,6 +27,7 @@ public class JpaTuitionRepositoryAdapter implements TuitionRepository {
 	private final TuitionPaymentJpaRepository paymentRepository;
 	private final TuitionPaymentMethodJpaRepository paymentMethodRepository;
 	private final TuitionFeeTypeJpaRepository feeTypeRepository;
+    @jakarta.persistence.PersistenceContext private jakarta.persistence.EntityManager entityManager;
 
 	public JpaTuitionRepositoryAdapter(TuitionFeeJpaRepository feeRepository,
 		StudentFeeChargeJpaRepository chargeRepository, TuitionPaymentJpaRepository paymentRepository,
@@ -42,6 +43,9 @@ public class JpaTuitionRepositoryAdapter implements TuitionRepository {
 	@Override
 	@Transactional
 	public TuitionFee saveFee(TuitionFeeDraft draft) {
+		feeTypeRepository.findForUpdate(draft.feeTypeId(), draft.establishmentId())
+			.filter(TuitionFeeTypeEntity::isEnabled)
+			.orElseThrow(() -> new org.springframework.dao.DataIntegrityViolationException("Fee type is unavailable"));
 		return feeRepository.saveAndFlush(new TuitionFeeEntity(draft)).toDomain();
 	}
 
@@ -80,6 +84,14 @@ public class JpaTuitionRepositoryAdapter implements TuitionRepository {
 	}
 
 	@Override
+	@Transactional
+	public StudentFeeCharge updateChargeAmount(UUID chargeId, BigDecimal amount) {
+		var entity = chargeRepository.findById(chargeId).orElseThrow();
+		entity.updateAmount(amount);
+		return chargeRepository.saveAndFlush(entity).toDomain();
+	}
+
+	@Override
 	@Transactional(readOnly = true)
 	public List<StudentFeeCharge> findChargesForStudent(UUID establishmentId, UUID studentId) {
 		return chargeRepository.findAllByEstablishmentIdAndStudentIdOrderByDueDateAsc(establishmentId, studentId)
@@ -113,7 +125,10 @@ public class JpaTuitionRepositoryAdapter implements TuitionRepository {
 	@Transactional
 	public Optional<StudentFeeCharge> findChargeForUpdate(UUID chargeId, UUID establishmentId, UUID studentId) {
 		return chargeRepository.findByIdForUpdate(chargeId, establishmentId, studentId)
-			.map(entity -> entity.toDomain());
+            .map(entity -> {
+                entityManager.refresh(entity);
+                return entity.toDomain();
+            });
 	}
 
 	@Override
@@ -166,7 +181,8 @@ public class JpaTuitionRepositoryAdapter implements TuitionRepository {
 	public TuitionPayment savePayment(StudentFeeCharge charge, String receiptNumber, BigDecimal amount,
 		String paymentMethodCode, String paymentMethodName, String reference, String recordedBy) {
 		return paymentRepository.saveAndFlush(new TuitionPaymentEntity(charge, receiptNumber, amount,
-			paymentMethodCode, paymentMethodName, reference, recordedBy)).toDomain();
+			paymentMethodCode, paymentMethodName, reference, recordedBy,
+                charge.amount().subtract(sumPayments(charge.id())).subtract(amount))).toDomain();
 	}
 
 	@Override
@@ -185,6 +201,15 @@ public class JpaTuitionRepositoryAdapter implements TuitionRepository {
 	public List<TuitionPaymentMethod> findAllPaymentMethods(UUID establishmentId) {
 		return paymentMethodRepository.findAllByEstablishmentIdOrderByNameAsc(establishmentId)
 			.stream().map(entity -> entity.toDomain()).toList();
+	}
+
+	@Override
+	@Transactional
+	public TuitionPaymentMethod addPaymentMethodIfAbsent(UUID establishmentId, String code, String name) {
+		return paymentMethodRepository.findByEstablishmentIdAndCode(establishmentId, code)
+			.map(TuitionPaymentMethodEntity::toDomain)
+			.orElseGet(() -> paymentMethodRepository.saveAndFlush(new TuitionPaymentMethodEntity(
+				new TuitionPaymentMethod(UUID.randomUUID(), establishmentId, code, name, true))).toDomain());
 	}
 
 	@Override
@@ -251,6 +276,19 @@ public class JpaTuitionRepositoryAdapter implements TuitionRepository {
 	public Optional<TuitionFeeType> findFeeType(UUID id, UUID establishmentId) {
 		return feeTypeRepository.findByIdAndEstablishmentId(id, establishmentId)
 			.filter(entity -> entity.isEnabled()).map(entity -> entity.toDomain());
+	}
+
+	@Override
+	@Transactional
+	public Optional<TuitionFeeType> findFeeTypeForUpdate(UUID id, UUID establishmentId) {
+		return feeTypeRepository.findForUpdate(id, establishmentId)
+			.filter(TuitionFeeTypeEntity::isEnabled).map(TuitionFeeTypeEntity::toDomain);
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public boolean isFeeTypeUsed(UUID id, UUID establishmentId) {
+		return feeRepository.existsByEstablishmentIdAndFeeTypeId(establishmentId, id);
 	}
 
 	@Override

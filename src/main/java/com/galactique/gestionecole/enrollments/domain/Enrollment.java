@@ -5,7 +5,13 @@ import java.util.Objects;
 import java.util.UUID;
 
 public record Enrollment(UUID id, UUID establishmentId, UUID studentId, UUID academicYearId,
-	UUID schoolClassId, UUID classroomId, boolean advanceAccepted, String paymentDecisionBy, Instant createdAt) {
+	UUID schoolClassId, UUID classroomId, boolean advanceAccepted, String paymentDecisionBy, Instant createdAt,
+    String status, Instant cancelledAt, String cancelledBy, String cancellationReason) {
+    public boolean active() { return "ACTIVE".equals(status); }
+    public Enrollment(UUID id,UUID establishmentId,UUID studentId,UUID academicYearId,UUID schoolClassId,UUID classroomId,
+        boolean advanceAccepted,String paymentDecisionBy,Instant createdAt) {
+        this(id,establishmentId,studentId,academicYearId,schoolClassId,classroomId,advanceAccepted,paymentDecisionBy,createdAt,"ACTIVE",null,null,null);
+    }
 	public Enrollment {
 		Objects.requireNonNull(id, "id must not be null");
 		Objects.requireNonNull(establishmentId, "establishmentId must not be null");
