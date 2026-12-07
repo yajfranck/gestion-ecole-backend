@@ -18,13 +18,13 @@ pipeline {
 
     parameters {
         string(name: 'CHECKOUT_AGENT', defaultValue: 'built-in', description: 'Nœud disposant de Git pour le checkout ; contrôleur par défaut.')
-        string(name: 'DEPLOY_HOST', defaultValue: '', description: 'Nom DNS ou IPv4 du serveur Linux.')
-        string(name: 'DEPLOY_PATH', defaultValue: '/opt/gestion-ecole/images', description: 'Répertoire serveur dans lequel déposer l’image Docker compressée.')
     }
 
     environment {
         CI = 'true'
         IMAGE_NAME = 'gestion-ecole-api'
+        DEPLOY_HOST = 'A_RENSEIGNER' // Remplacer une fois par l’adresse IP du serveur.
+        DEPLOY_PATH = '/opt/projects/school/images'
     }
 
     stages {
@@ -127,10 +127,10 @@ pipeline {
                 deleteDir()
                 unstash 'backend'
                 script {
-                    if (!(params.DEPLOY_HOST ==~ /[a-zA-Z0-9][a-zA-Z0-9.-]*/)
-                        || !(params.DEPLOY_PATH ==~ /\/[a-zA-Z0-9_\/.\-]+/)
-                        || params.DEPLOY_PATH.contains('..')) {
-                        error('Renseigner DEPLOY_HOST et un DEPLOY_PATH absolu sans espace ni ..')
+                    if (!(env.DEPLOY_HOST ==~ /[a-zA-Z0-9][a-zA-Z0-9.-]*/)
+                        || !(env.DEPLOY_PATH ==~ /\/[a-zA-Z0-9_\/.\-]+/)
+                        || env.DEPLOY_PATH.contains('..')) {
+                        error('Renseigner les constantes DEPLOY_HOST et DEPLOY_PATH dans le bloc environment du Jenkinsfile.')
                     }
                 }
                 // Le contexte contient uniquement le Dockerfile et le JAR construit.
@@ -139,26 +139,24 @@ pipeline {
                     sshUserPrivateKey(credentialsId: 'backend-deploy-ssh', keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER'),
                     file(credentialsId: 'backend-known-hosts', variable: 'SSH_KNOWN_HOSTS')
                 ]) {
-                    withEnv(["DEPLOY_HOST=${params.DEPLOY_HOST}", "DEPLOY_PATH=${params.DEPLOY_PATH}"]) {
-                        sh '''
-                            set +x
-                            set -eu
-                            docker save --output "$IMAGE_ARCHIVE" "$RELEASE_IMAGE"
-                            gzip -f "$IMAGE_ARCHIVE"
-                            ssh_run() {
-                                ssh -i "$SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes \
-                                    -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$SSH_KNOWN_HOSTS" \
-                                    -o ConnectTimeout=15 "$SSH_USER@$DEPLOY_HOST" "$@"
-                            }
-                            ssh_run "mkdir -p '$DEPLOY_PATH'"
-                            scp -i "$SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes \
+                    sh '''
+                        set +x
+                        set -eu
+                        docker save --output "$IMAGE_ARCHIVE" "$RELEASE_IMAGE"
+                        gzip -f "$IMAGE_ARCHIVE"
+                        ssh_run() {
+                            ssh -i "$SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes \
                                 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$SSH_KNOWN_HOSTS" \
-                                -o ConnectTimeout=15 "${IMAGE_ARCHIVE}.gz" \
-                                "$SSH_USER@$DEPLOY_HOST:$DEPLOY_PATH/${IMAGE_ARCHIVE}.gz.part"
-                            # Rendre l'archive disponible uniquement après le transfert complet.
-                            ssh_run "mv '$DEPLOY_PATH/${IMAGE_ARCHIVE}.gz.part' '$DEPLOY_PATH/${IMAGE_ARCHIVE}.gz'"
-                        '''
-                    }
+                                -o ConnectTimeout=15 "$SSH_USER@$DEPLOY_HOST" "$@"
+                        }
+                        ssh_run "mkdir -p '$DEPLOY_PATH'"
+                        scp -i "$SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes \
+                            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$SSH_KNOWN_HOSTS" \
+                            -o ConnectTimeout=15 "${IMAGE_ARCHIVE}.gz" \
+                            "$SSH_USER@$DEPLOY_HOST:$DEPLOY_PATH/${IMAGE_ARCHIVE}.gz.part"
+                        # Rendre l'archive disponible uniquement après le transfert complet.
+                        ssh_run "mv '$DEPLOY_PATH/${IMAGE_ARCHIVE}.gz.part' '$DEPLOY_PATH/${IMAGE_ARCHIVE}.gz'"
+                    '''
                 }
             }
             post {
