@@ -1,6 +1,6 @@
 // Même structure que le front : checkout unique, puis stash/unstash entre agents.
 // Agent de checkout : built-in par défaut, avec Git et accès au dépôt.
-// Agent java21 : JDK Jenkins « jdk-21 », curl/wget pour le wrapper Maven ; Git inutile.
+// Agent java21 : JDK 21 installé (JAVA_HOME ou PATH), curl/wget pour Maven ; Git inutile.
 // Agent docker : Docker, tar, gzip et client SSH/SCP ; Git et Java inutiles.
 // Job Multibranch Pipeline ; adapter 'main' si la branche de livraison diffère.
 // Credentials : backend-deploy-ssh (clé SSH), backend-known-hosts (known_hosts vérifié).
@@ -56,11 +56,19 @@ pipeline {
 
         stage('build') {
             agent { label 'java21' }
-            tools { jdk 'jdk-21' }
             steps {
                 deleteDir()
                 unstash 'sources-backend'
-                sh 'java -version'
+                sh '''
+                    java_command=java
+                    if [ -n "${JAVA_HOME:-}" ]; then java_command="$JAVA_HOME/bin/java"; fi
+                    java_version=$("$java_command" -XshowSettings:properties -version 2>&1 | sed -n 's/^[[:space:]]*java.specification.version = //p')
+                    if [ "$java_version" != 21 ]; then
+                        echo "Java 21 requis sur l’agent java21 ; version détectée : $java_version. Vérifier JAVA_HOME et PATH." >&2
+                        exit 1
+                    fi
+                    "$java_command" -version
+                '''
                 // Les tests sont exécutés séparément dans l’étape test.
                 sh 'sh mvnw --batch-mode --no-transfer-progress clean package -DskipTests'
                 sh 'test -f target/gestion-ecole-*.jar'
@@ -75,7 +83,6 @@ pipeline {
 
         stage('test') {
             agent { label 'java21' }
-            tools { jdk 'jdk-21' }
             environment {
                 SPRING_MAIL_PASSWORD = 'ci-only'
                 INVITATION_SCHEME = 'http'
@@ -85,6 +92,16 @@ pipeline {
             steps {
                 deleteDir()
                 unstash 'sources-backend'
+                sh '''
+                    java_command=java
+                    if [ -n "${JAVA_HOME:-}" ]; then java_command="$JAVA_HOME/bin/java"; fi
+                    java_version=$("$java_command" -XshowSettings:properties -version 2>&1 | sed -n 's/^[[:space:]]*java.specification.version = //p')
+                    if [ "$java_version" != 21 ]; then
+                        echo "Java 21 requis sur l’agent java21 ; version détectée : $java_version. Vérifier JAVA_HOME et PATH." >&2
+                        exit 1
+                    fi
+                    "$java_command" -version
+                '''
                 // Une nouvelle allocation peut viser un autre workspace ou un autre agent.
                 // Le profil Maven local fournit H2 aux tests de ce workspace.
                 sh 'sh mvnw --batch-mode --no-transfer-progress -Plocal test'
