@@ -24,7 +24,7 @@ pipeline {
         CI = 'true'
         IMAGE_NAME = 'gestion-ecole-api'
         DEPLOY_HOST = '77.216.209.118'
-        DEPLOY_PATH = '/opt/projects/school_management/backend_images'
+        DEPLOY_PATH = '/opt/gestion-ecole/images/backend'
     }
 
     stages {
