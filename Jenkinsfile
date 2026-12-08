@@ -2,7 +2,7 @@
 // Agent de checkout : built-in par défaut, avec Git et accès au dépôt.
 // Agent java21 : JDK 21 installé (JAVA_HOME ou PATH), curl/wget pour Maven ; Git inutile.
 // Agent docker : Docker, tar, gzip et client SSH/SCP ; Git et Java inutiles.
-// Job Multibranch Pipeline ; adapter 'main' si la branche de livraison diffère.
+// Job Multibranch Pipeline ; déploiement de toutes les branches, hors pull requests.
 // Credentials : backend-deploy-ssh (clé SSH), backend-known-hosts (known_hosts vérifié).
 // Le serveur reçoit une archive .tar.gz ; aucun conteneur n'est démarré.
 pipeline {
@@ -23,7 +23,7 @@ pipeline {
     environment {
         CI = 'true'
         IMAGE_NAME = 'gestion-ecole-api'
-        DEPLOY_HOST = 'A_RENSEIGNER' // Remplacer une fois par l’adresse IP du serveur.
+        DEPLOY_HOST = '77.216.209.118'
         DEPLOY_PATH = '/opt/projects/school/images'
     }
 
@@ -118,10 +118,7 @@ pipeline {
             agent { label 'docker' }
             when {
                 beforeAgent true
-                allOf {
-                    branch 'main'
-                    not { changeRequest() }
-                }
+                not { changeRequest() }
             }
             steps {
                 deleteDir()
