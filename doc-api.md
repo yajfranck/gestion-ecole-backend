@@ -303,7 +303,7 @@ Requiert `can_establishment_update` et un rattachement actif au même établisse
 {"name":"École Exemple","types":["COLLEGE","LYCEE"]}
 ```
 
-`code`, `name` et `types` sont optionnels individuellement : un champ absent reste inchangé. `null`, vide ou blanc est refusé. Le code est nettoyé, converti en majuscules et limité à 40 caractères; le nom est nettoyé et limité à 200 caractères. `types` remplace l’ensemble des cycles au lieu de s’y ajouter : il doit être un tableau non vide de cycles connus (voir le tableau des sous-systèmes ci-dessus). `subsystems` suit automatiquement; un tableau vide, `null`, une chaîne simple ou une valeur inconnue renvoie `400` sans rien modifier. C’est aussi la route qui permet de typer un établissement créé avant l’introduction des cycles. La réponse `200 OK` est un `EstablishmentResponse`; `id`, `enabled` et `createdAt` ne changent pas, `updatedAt` est actualisé. Référence absente ou désactivée : `404`; identité locale hors établissement ou rôle effectif incorrect : `403`; entrée invalide : `400`; code déjà utilisé (y compris collision concurrente) : `409`.
+`code`, `name` et `types` sont optionnels individuellement : un champ absent reste inchangé. `null`, vide ou blanc est refusé. Le code est nettoyé, converti en majuscules et limité à 40 caractères; le nom est nettoyé et limité à 200 caractères. `types` remplace l’ensemble des cycles au lieu de s’y ajouter : il doit être un tableau non vide de cycles connus (voir le tableau des sous-systèmes ci-dessus). `subsystems` suit automatiquement; un tableau vide, `null`, une chaîne simple ou une valeur inconnue renvoie `400` sans rien modifier. C’est aussi la route qui permet de typer un établissement créé avant l’introduction des cycles. La réponse `200 OK` est un `EstablishmentResponse`; `id`, `enabled` et `createdAt` ne changent pas, `updatedAt` est actualisé. Les dates de création et de modification sont générées en UTC à la microseconde, précision conservée lors de la relecture en base. Référence absente ou désactivée : `404`; identité locale hors établissement ou rôle effectif incorrect : `403`; entrée invalide : `400`; code déjà utilisé (y compris collision concurrente) : `409`.
 
 ### `DELETE /api/v1/establishments/{establishmentId}`
 
@@ -773,6 +773,8 @@ Les clés étrangères vérifient aussi en base le périmètre de la salle, de l
 
 ## Inscriptions
 
+Les nouvelles inscriptions exposent un `createdAt` en UTC à la microseconde. La date retournée à la création est identique à celle relue en base et reste inchangée lors d’un changement de salle.
+
 Une inscription rattache un élève actif à une classe et à une seule salle pour une année scolaire active. Lorsqu’un frais actif s’applique à l’élève, son inscription doit inclure le règlement intégral des frais applicables, ou un versement positif avec acceptation explicite d’une avance. Sans frais applicables, aucun paiement n’est requis. L’élève, l’année, la classe et la salle doivent appartenir au même établissement ; la salle doit appartenir à cette classe et à cette année. Un élève ne peut avoir qu’une inscription par année (`409` en cas de doublon), même si une autre salle est choisie. Seule la salle peut être modifiée dans la même classe via le `PATCH` ci-dessous ; l’inscription n’est pas supprimable. Les années suivantes créent de nouveaux enregistrements et préservent l’historique.
 
 ### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollments`
@@ -878,6 +880,8 @@ Requiert `can_attendance_write`. `classroomId` est obligatoire dans le corps, m�
 	]
 }
 ```
+
+Les horodatages `createdAt` et `updatedAt` des présences sont générés en UTC à la microseconde, afin que les valeurs retournées après écriture restent identiques après relecture en base. Le client transmet le `updatedAt` reçu sans le modifier dans `expectedUpdatedAt`.
 
 Pour corriger ultérieurement cette absence, transmettre la version `updatedAt` retournée par la feuille : `{"classroomId":"<uuid-salle>","entries":[{"studentId":"<uuid-eleve-2>","status":"PRESENT","expectedUpdatedAt":"2026-02-12T08:06:00Z"}]}`. Une répétition sans changement peut réutiliser l’entrée sans version; toute correction différente exige la version courante.
 

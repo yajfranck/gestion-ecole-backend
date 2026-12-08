@@ -1,6 +1,7 @@
 package com.galactique.gestionecole.establishments.infrastructure.persistence;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.EnumSet;
 import java.util.Set;
 import java.util.UUID;
@@ -63,14 +64,14 @@ public class EstablishmentEntity {
 
 	@PrePersist
 	void onCreate() {
-		Instant now = Instant.now();
+		Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
 		createdAt = now;
 		updatedAt = now;
 	}
 
 	@PreUpdate
 	void onUpdate() {
-		updatedAt = Instant.now();
+		updatedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
 	}
 
 	public UUID getId() {

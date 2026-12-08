@@ -134,6 +134,16 @@ class AttendanceControllerTests {
 			.andExpect(jsonPath("$.absentCount").value(2))
 			.andExpect(jsonPath("$.unreportedCount").value(0))
 			.andReturn();
+		Map<String, Object> correctedRecord = entryFor(
+			correction.getResponse().getContentAsString(), fixture.firstStudentId());
+		MvcResult persisted = mockMvc.perform(get(url).header("Authorization", bearer(fixture.accessToken())))
+			.andExpect(status().isOk())
+			.andReturn();
+		Map<String, Object> persistedRecord = entryFor(
+			persisted.getResponse().getContentAsString(), fixture.firstStudentId());
+		assertEquals(originalRecord.get("createdAt"), correctedRecord.get("createdAt"));
+		assertEquals(correctedRecord.get("createdAt"), persistedRecord.get("createdAt"));
+		assertEquals(correctedRecord.get("updatedAt"), persistedRecord.get("updatedAt"));
 		Map<String, Object> unchangedOmittedEntry = entryFor(
 			correction.getResponse().getContentAsString(), fixture.secondStudentId());
 		assertEquals("Fièvre", unchangedOmittedEntry.get("comment"));

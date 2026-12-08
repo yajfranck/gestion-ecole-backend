@@ -1,6 +1,7 @@
 package com.galactique.gestionecole.enrollments.infrastructure.persistence;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 import jakarta.persistence.Column;
@@ -73,7 +74,7 @@ public class EnrollmentEntity {
 
 	@PrePersist
 	void onCreate() {
-		createdAt = Instant.now();
+		createdAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
 	}
 
 	public Enrollment toDomain() {

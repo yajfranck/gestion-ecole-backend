@@ -2,6 +2,7 @@ package com.galactique.gestionecole.attendance.infrastructure.persistence;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 import com.galactique.gestionecole.attendance.domain.AttendanceRecord;
@@ -73,14 +74,14 @@ public class AttendanceRecordEntity {
 
 	@PrePersist
 	void onCreate() {
-		Instant now = Instant.now();
+		Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
 		createdAt = now;
 		updatedAt = now;
 	}
 
 	@PreUpdate
 	void onUpdate() {
-		updatedAt = Instant.now();
+		updatedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
 	}
 
 	public UUID getId() { return id; }
