@@ -1,0 +1,13 @@
+# Filet de securite : rattrape une archive arrivee pendant que systemd etait
+# arrete, ou un declenchement perdu. Sans nouvelle archive, le script sort
+# immediatement en annoncant qu'il n'y a rien a faire.
+[Unit]
+Description=Verification periodique des archives du backend gestion-ecole
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+Unit=gestion-ecole-deploy.service
+
+[Install]
+WantedBy=timers.target

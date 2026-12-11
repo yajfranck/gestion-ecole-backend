@@ -63,17 +63,24 @@ Les permissions sont attribuées par rôle et limitées au périmètre de l’é
 
 Les autorisations fonctionnelles REST sont déclarées sur les méthodes des contrôleurs avec `@PreAuthorize` et des permissions `can_<entity>_<action>`. Le rôle plateforme `ADMIN` reçoit explicitement `can_establishment_onboard` pour créer des établissements et inviter leur premier administrateur ; ce droit n’est pas déduit de son nom. Les autres rôles administrateurs n’accordent aucun accès automatique, y compris aux licences. Les autorités JWT sont relues en base et limitées au contexte d’établissement ; une révocation s’applique dès la requête suivante. Le périmètre plateforme est attribué explicitement via `security_role_scopes` et reste indépendant des permissions. Tous les comptes restent soumis aux licences, aux liens de propriété, à l’isolation des établissements et aux règles métier. Les catalogues de permissions restent complets ; seules les permissions autorisées sont délégables dans un rôle local.
 
-## Configuration SMTP Yahoo
+## Configuration SMTP Gmail
 
-Les invitations du personnel utilisent Yahoo SMTP (`smtp.mail.yahoo.com`, port `587`, STARTTLS). L’identifiant par défaut est `franckyaj@yahoo.com`. Le mot de passe n’est pas stocké dans le dépôt : fournir un mot de passe d’application Yahoo dans `SMTP_PASSWORD`.
+Les invitations du personnel et des tuteurs utilisent le fournisseur SMTP configuré par l’environnement. Pour Gmail, renseigner `smtp.gmail.com`, le port `587`, STARTTLS et l’adresse Gmail complète dans `SMTP_USERNAME`. Le fichier Compose transmet ces variables au backend ; son hôte SMTP par défaut est Gmail. Pour un lancement hors Compose, fournir également ces variables afin de remplacer les valeurs historiques Yahoo de `application.yaml`.
 
-Avant de lancer l’application, définir le secret dans le shell :
+Activer la validation en deux étapes du compte Google puis générer un [mot de passe d’application](https://support.google.com/accounts/answer/185833?hl=fr). Fournir ce secret dans `SMTP_PASSWORD`. Aucun mot de passe ne doit être stocké dans le dépôt.
+
+Avant de lancer l’application, définir la configuration dans le shell, ou renseigner les mêmes variables dans le `.env` du serveur pour Docker Compose :
 
 ```sh
-export SMTP_PASSWORD='<mot-de-passe-application-yahoo>'
+export SMTP_HOST='smtp.gmail.com'
+export SMTP_PORT='587'
+export SMTP_USERNAME='<adresse-gmail-complete>'
+export SMTP_PASSWORD='<mot-de-passe-application-google>'
+export SMTP_AUTH='true'
+export SMTP_STARTTLS='true'
 ```
 
-Les paramètres `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_AUTH`, `SMTP_STARTTLS` et `EMPLOYEE_INVITATION_FROM` peuvent être surchargés par l’environnement. Ne pas inscrire de mot de passe dans les fichiers versionnés.
+Les paramètres `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_AUTH`, `SMTP_STARTTLS`, `EMPLOYEE_INVITATION_FROM` et `GUARDIAN_INVITATION_FROM` peuvent être surchargés par l’environnement de l’application. Les expéditeurs du personnel et des tuteurs utilisent `SMTP_USERNAME` par défaut. Ne pas inscrire de mot de passe dans les fichiers versionnés.
 
 L’hôte et le port des liens d’invitation du personnel (y compris le premier administrateur d’école) et des tuteurs sont configurables dans `src/main/resources/application.yaml` :
 
@@ -127,6 +134,92 @@ Règles appliquées par ce profil :
 - `spring.jpa.hibernate.ddl-auto` vaut `validate` : les entités sont comparées au schéma migré au démarrage, sans jamais modifier la base.
 - `baseline-on-migrate` reste désactivé. Conformément à la baseline décrite plus bas, une base ayant exécuté les anciennes migrations n'est pas reprise : utiliser une base neuve, sans contourner les contrôles Flyway.
 - La console H2 est explicitement désactivée. Le starter `spring-boot-h2console` étant en portée `compile`, `h2-2.5.250.jar` est présent dans le JAR livré même sans le profil Maven `local`.
+- L'indicateur de santé `mail` est désactivé (`management.health.mail.enabled: false`). Le `HEALTHCHECK` de l'image interroge `/actuator/health`, seule route actuator publique ; `MailHealthIndicator` y ouvrirait une connexion SMTP, si bien qu'une panne du fournisseur ou un identifiant invalide rendrait le conteneur `unhealthy` et ferait annuler par `deploy-backend.sh` un déploiement par ailleurs sain. La vivacité du conteneur ne dépend donc que de la base, du disque et du processus ; les échecs d'envoi restent visibles dans les journaux.
+
+### Service `backend` du `docker-compose.yml`
+
+Le `docker-compose.yml` à la racine reprend les services `jenkins`, `jenkins-agent`, `nginx` et `postgres` du serveur, et ajoute le service `backend`. Points à connaître :
+
+- Le pipeline Jenkins ne démarre aucun conteneur : il dépose une archive d'image dans `/opt/gestion-ecole/images/backend`. Il faut charger l'image et fixer son tag avant de démarrer le service.
+- `depends_on: postgres: condition: service_healthy` : Flyway migre le schéma au démarrage, la base doit répondre avant.
+- `LEARNING_STORAGE_ROOT` est fixé à `/var/lib/gestion-ecole/learning-private`, le répertoire préparé par le Dockerfile pour l'uid `10001`, avec un volume nommé `backend_learning_data`. Sans cette variable, le défaut applicatif place les pièces jointes pédagogiques dans le `/tmp` du conteneur, où elles sont perdues à chaque remplacement.
+- L'API n'est publiée que sur `127.0.0.1:8080` par défaut. Pour l'exposer, ajouter une règle vers `backend:8080` dans `nginx.conf` plutôt que d'ouvrir ce port.
+
+Mise en service ou mise à jour :
+
+```sh
+gunzip -c /opt/gestion-ecole/images/backend/gestion-ecole-api-<sha>-<build>.tar.gz | docker load
+# renseigner BACKEND_IMAGE_TAG=<sha>-<build> dans .env
+docker compose up -d backend
+```
+
+### Déploiement automatique sur le serveur
+
+`scripts/deploy-backend.sh` ferme la boucle laissée ouverte par le pipeline : il choisit l'archive la plus récente, charge l'image, bascule `BACKEND_IMAGE_TAG` dans le `.env`, redémarre le service et attend l'état sain. En cas d'échec, il revient au tag précédent et sort en code non nul.
+
+```sh
+install -D -m 750 scripts/deploy-backend.sh /opt/gestion-ecole/bin/deploy-backend.sh
+install -D -m 644 scripts/systemd/gestion-ecole-deploy.service /etc/systemd/system/
+install -D -m 644 scripts/systemd/gestion-ecole-deploy.path    /etc/systemd/system/
+install -D -m 644 scripts/systemd/gestion-ecole-deploy.timer   /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now gestion-ecole-deploy.path gestion-ecole-deploy.timer
+```
+
+L'unité `.path` déclenche le déploiement dès qu'une archive apparaît ; le `.timer` rattrape toutes les 15 minutes un événement perdu. Journal : `journalctl -u gestion-ecole-deploy -f`.
+
+Vérifier avant d'activer : `deploy-backend.sh --dry-run`. Autres options : `--force` (redéployer le même tag), `--archive CHEMIN` (revenir à une version précise), `--help`.
+
+Réglages par variables d'environnement : `COMPOSE_PROJECT_DIR` (défaut `/opt/projects/school_maangeemnt`), `ARCHIVE_DIR`, `IMAGE_NAME`, `SERVICE_NAME`, `KEEP_IMAGES` (défaut `10`), `HEALTH_TIMEOUT` (défaut `240` s), `LOCK_FILE`.
+
+Le script exige `flock` (paquet `util-linux`) et refuse de démarrer sans, plutôt que de laisser croire qu'un déploiement concurrent est en cours. Il purge les images chargées au-delà des `KEEP_IMAGES` plus récentes, sans jamais toucher à celle en service ni à la précédente ; les archives, elles, restent purgées par le pipeline.
+
+**Limite du retour arrière** : si le démarrage échoue *après* que Flyway a appliqué de nouvelles migrations, l'image précédente échouera sur `ddl-auto: validate`, le schéma ayant déjà avancé. Le script tente le retour, l'annonce explicitement comme non garanti et sort en erreur. Un échec de déploiement demande donc de vérifier l'état du schéma, pas seulement de relancer.
+
+### Déploiement du frontend
+
+`scripts/deploy-frontend.sh` réutilise le moteur `deploy-backend.sh` : les deux fichiers doivent être installés côte à côte dans `/opt/gestion-ecole/bin`. Il choisit l'archive `gestion-ecole-front-*.tar.gz` la plus récente dans `/opt/gestion-ecole/images/frontend`, met à jour `FRONTEND_IMAGE_TAG` et démarre uniquement le service Compose `gestion-ecole-front`. Les options `--dry-run`, `--force` et `--archive CHEMIN` sont disponibles. Le verrou est partagé avec le backend pour sérialiser les modifications du `.env`.
+
+Le Compose du serveur doit déclarer `gestion-ecole-front` avec l'image `gestion-ecole-front:${FRONTEND_IMAGE_TAG}`. Toutes les variables exigées par ce Compose doivent être renseignées dans le `.env`, y compris celles du backend. Le fichier `backend.json` monté dans le front doit contenir l'origine du backend accessible sur le réseau Compose, par exemple `{"apiUpstream":"http://backend:8080"}`.
+
+Depuis la racine du dépôt sur le serveur :
+
+```sh
+install -D -m 750 scripts/deploy-backend.sh /opt/gestion-ecole/bin/deploy-backend.sh
+install -D -m 750 scripts/deploy-frontend.sh /opt/gestion-ecole/bin/deploy-frontend.sh
+/opt/gestion-ecole/bin/deploy-frontend.sh --dry-run
+# Après vérification :
+/opt/gestion-ecole/bin/deploy-frontend.sh
+```
+
+Pour automatiser les arrivées d'archives :
+
+```sh
+install -D -m 644 scripts/systemd/gestion-ecole-frontend-deploy.service /etc/systemd/system/
+install -D -m 644 scripts/systemd/gestion-ecole-frontend-deploy.path /etc/systemd/system/
+install -D -m 644 scripts/systemd/gestion-ecole-frontend-deploy.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now gestion-ecole-frontend-deploy.path gestion-ecole-frontend-deploy.timer
+```
+
+Journal : `journalctl -u gestion-ecole-frontend-deploy.service -f`. L'état sain du front vérifie son serveur web ; il ne garantit pas que l'API backend répond.
+
+Entrées `.env` attendues, en plus de celles du service `postgres` (`POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`) et de Jenkins (`JENKINS_AGENT_SECRET`, `DOCKER_GID`) :
+
+| Variable | Obligatoire | Défaut | Usage |
+|---|---|---|---|
+| `BACKEND_IMAGE_TAG` | oui | — | Tag de l'image chargée, au format `<sha12>-<build>` |
+| `JWT_SECRET` | oui | — | Signature des jetons |
+| `SMTP_USERNAME` | oui | — | Adresse du compte SMTP (adresse Gmail complète) |
+| `SMTP_PASSWORD` | oui | — | Mot de passe d'application du compte SMTP |
+| `INVITATION_SCHEME` | oui | — | Schéma des liens d'invitation |
+| `INVITATION_HOST` | oui | — | Hôte des liens d'invitation |
+| `INVITATION_PORT` | oui | — | Port des liens d'invitation |
+| `CORS_ALLOWED_ORIGINS` | oui | — | Origines autorisées à appeler l'API |
+| `BACKEND_BIND_IP` | non | `127.0.0.1` | Interface de publication de l'API |
+| `BACKEND_PORT` | non | `8080` | Port hôte de l'API |
+
+Les variables obligatoires du service `backend` utilisent la syntaxe `${VAR:?message}` : Compose refuse de démarrer avec un message explicite si l'une manque. C'est volontaire, puisque Spring Boot, lui, laisserait passer un placeholder non résolu.
 
 À savoir sur les variables manquantes : la liaison relâchée de Spring Boot n'échoue pas sur un placeholder non résolu, elle le laisse littéral. Si `POSTGRES_DB` manque, le démarrage échoue bien, mais sur une erreur de connexion citant une base nommée `${POSTGRES_DB}`. Vérifier le `.env` en premier.
 

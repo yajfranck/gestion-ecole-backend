@@ -34,6 +34,17 @@ class ProductionFlywayTests {
 	}
 
 	@Autowired
+	private org.springframework.context.ApplicationContext applicationContext;
+
+	@Test
+	void containerHealthDoesNotDependOnMailProvider() {
+		assertEquals(0, applicationContext
+			.getBeanNamesForType(org.springframework.boot.mail.health.MailHealthIndicator.class).length,
+			"Le HEALTHCHECK de l'image interroge /actuator/health : la sante mail doit rester desactivee "
+				+ "en production, sinon une panne SMTP rend le conteneur unhealthy.");
+	}
+
+	@Autowired
 	private UserAccountRepository userAccountRepository;
 
 	@Autowired

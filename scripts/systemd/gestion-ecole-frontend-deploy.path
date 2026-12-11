@@ -1,0 +1,9 @@
+[Unit]
+Description=Surveille les archives du frontend gestion-ecole
+
+[Path]
+PathChanged=/opt/gestion-ecole/images/frontend
+Unit=gestion-ecole-frontend-deploy.service
+
+[Install]
+WantedBy=multi-user.target

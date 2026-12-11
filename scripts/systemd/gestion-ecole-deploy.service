@@ -1,0 +1,20 @@
+# Deploiement du backend gestion-ecole : charge la derniere archive d'image
+# publiee par Jenkins, bascule le tag et redemarre le conteneur.
+#
+# Declenche par gestion-ecole-deploy.path (nouvelle archive) et par
+# gestion-ecole-deploy.timer (filet de securite). Le script pose un verrou
+# flock, donc deux declenchements simultanes ne se chevauchent pas.
+[Unit]
+Description=Deploie le backend gestion-ecole depuis la derniere archive d'image
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/gestion-ecole/bin/deploy-backend.sh
+# Migrations Flyway puis demarrage applicatif : le healthcheck de l'image
+# accorde deja 60 s avant son premier essai.
+TimeoutStartSec=600
+# Le script journalise sur stdout/stderr : « journalctl -u gestion-ecole-deploy ».
+StandardOutput=journal
+StandardError=journal

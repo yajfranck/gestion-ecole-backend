@@ -1,0 +1,11 @@
+[Unit]
+Description=Deploie le frontend gestion-ecole depuis la derniere archive Jenkins
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/gestion-ecole/bin/deploy-frontend.sh
+TimeoutStartSec=600
+StandardOutput=journal
+StandardError=journal

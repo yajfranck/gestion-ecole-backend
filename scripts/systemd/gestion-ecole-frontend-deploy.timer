@@ -1,0 +1,10 @@
+[Unit]
+Description=Verification periodique des archives du frontend gestion-ecole
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+Unit=gestion-ecole-frontend-deploy.service
+
+[Install]
+WantedBy=timers.target

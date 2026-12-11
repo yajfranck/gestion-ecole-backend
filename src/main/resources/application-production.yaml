@@ -41,3 +41,15 @@ spring:
   h2:
     console:
       enabled: false
+
+# Le HEALTHCHECK de l'image interroge /actuator/health, seule route actuator
+# publique (SecurityConfiguration : requestMatchers("/actuator/health")).
+# Le starter mail enregistre MailHealthIndicator, qui ouvre une connexion SMTP :
+# une panne du fournisseur ou un identifiant invalide rendrait donc le conteneur
+# « unhealthy », et deploy-backend.sh annulerait un déploiement par ailleurs sain.
+# La vivacité du conteneur ne doit dépendre que de la base, du disque et du
+# processus. Les échecs d'envoi restent visibles dans les journaux applicatifs.
+management:
+  health:
+    mail:
+      enabled: false

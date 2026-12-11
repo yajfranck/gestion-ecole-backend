@@ -1,0 +1,12 @@
+# Declenche le deploiement des qu'une archive apparait dans le repertoire.
+# Jenkins publie en deux temps (.part puis mv) : cela provoque deux
+# declenchements, le premier sans effet puisque le script est idempotent.
+[Unit]
+Description=Surveille les archives d'image du backend gestion-ecole
+
+[Path]
+PathChanged=/opt/gestion-ecole/images/backend
+Unit=gestion-ecole-deploy.service
+
+[Install]
+WantedBy=multi-user.target
