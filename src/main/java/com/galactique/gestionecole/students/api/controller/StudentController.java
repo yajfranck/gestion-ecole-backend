@@ -57,7 +57,7 @@ public class StudentController {
 	public StudentResponse createStudent(@PathVariable UUID establishmentId,
 		@Valid @RequestBody CreateStudentRequest request, Authentication authentication) {
 		Student student = studentApplicationService.create(establishmentId,
-			new CreateStudentCommand(request.firstName(), request.lastName(), request.dateOfBirth()),
+			new CreateStudentCommand(request.firstName(), request.lastName(), request.dateOfBirth(), request.healthNotes()),
 			toActor(authentication));
 		return StudentResponse.from(student);
 	}
@@ -80,7 +80,7 @@ public class StudentController {
 			throw new IllegalArgumentException("At least one student field must be provided");
 		}
 		Student student = studentApplicationService.update(establishmentId, studentId,
-			new UpdateStudentCommand(request.firstName(), request.lastName(), request.dateOfBirth()),
+			new UpdateStudentCommand(request.firstName(), request.lastName(), request.dateOfBirth(), request.healthNotes()),
 			toActor(authentication));
 		return StudentResponse.from(student);
 	}

@@ -1,0 +1,43 @@
+# Profil production : PostgreSQL fourni par le service « postgres » du docker-compose.
+#
+# Ce service n'expose aucun port sur l'hôte : il n'est joignable que depuis le
+# réseau Compose, sous le nom d'hôte « postgres » et le port 5432. Un backend
+# lancé hors de ce docker-compose doit donc rejoindre le même réseau.
+#
+# POSTGRES_DB, POSTGRES_USER et POSTGRES_PASSWORD portent volontairement les
+# mêmes noms que dans le service postgres : un seul fichier .env alimente la
+# base et le backend. Ils sont obligatoires et sans valeur par défaut, pour ne
+# jamais viser silencieusement une base inattendue.
+#
+# Attention : la liaison relâchée de Spring Boot n'échoue pas sur un placeholder
+# non résolu, elle le laisse littéral. Si POSTGRES_DB manque, le démarrage
+# échoue bien, mais sur une erreur de connexion citant la base « ${POSTGRES_DB} »
+# plutôt que sur un message de variable absente. Vérifier le .env en premier.
+spring:
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:postgres}:${POSTGRES_PORT:5432}/${POSTGRES_DB}
+    username: ${POSTGRES_USER}
+    password: ${POSTGRES_PASSWORD}
+    hikari:
+      pool-name: gestion-ecole-pool
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:10}
+      minimum-idle: ${DB_POOL_MIN_IDLE:2}
+      connection-timeout: ${DB_CONNECTION_TIMEOUT_MS:30000}
+  jpa:
+    hibernate:
+      # Flyway est seul responsable du schéma. « validate » compare les entités
+      # au schéma migré au démarrage et ne modifie jamais la base.
+      ddl-auto: validate
+  flyway:
+    enabled: true
+    # Uniquement db/migration. db/migration-local amorce le compte de
+    # développement admin-tech et ne doit jamais s'exécuter ici.
+    locations: classpath:db/migration
+    # baseline-on-migrate reste désactivé : le README impose une base neuve pour
+    # cette baseline, sans contourner les contrôles Flyway.
+  # Le starter spring-boot-h2console est en portée compile : h2-2.5.250.jar est
+  # présent dans le JAR livré. La console est désactivée par défaut, mais on le
+  # rend explicite pour qu'aucune surcharge d'environnement ne l'ouvre ici.
+  h2:
+    console:
+      enabled: false

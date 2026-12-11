@@ -43,22 +43,25 @@ public class JpaEnrollmentFeeChargeGateway implements EnrollmentFeeChargeGateway
 	private final LicenseApplicationService licenseApplicationService;
 	private final PaymentScheduleManager schedules;
 	private final PaymentScheduleRepository scheduleRepository;
+	private final com.galactique.gestionecole.tuition.application.PaymentOrderService paymentOrder;
 
 	public JpaEnrollmentFeeChargeGateway(TuitionRepository tuitionRepository,
 		StudentRepository studentRepository, TuitionPaymentRecorder paymentRecorder,
-		LicenseApplicationService licenseApplicationService, PaymentScheduleManager schedules, PaymentScheduleRepository scheduleRepository) {
+		LicenseApplicationService licenseApplicationService, PaymentScheduleManager schedules, PaymentScheduleRepository scheduleRepository, com.galactique.gestionecole.tuition.application.PaymentOrderService paymentOrder) {
 		this.tuitionRepository = tuitionRepository;
 		this.studentRepository = studentRepository;
 		this.paymentRecorder = paymentRecorder;
 		this.licenseApplicationService = licenseApplicationService;
 		this.schedules = schedules;
 		this.scheduleRepository = scheduleRepository;
+		this.paymentOrder = paymentOrder;
 	}
 
 	@Override
 	@Transactional
 	public List<EnrollmentPaymentReceipt> applyFeesAndRecordPayments(Enrollment enrollment,
 		List<EnrollmentPaymentInput> payments, List<EnrollmentFinancialSelection> financialSelections, EmployeeActor actor) {
+		scheduleRepository.lockStudent(enrollment.establishmentId(), enrollment.studentId());
 		var selections = PaymentScheduleApplicationService.selectionMap(financialSelections);
 		List<TuitionFee> fees = tuitionRepository.findFees(enrollment.establishmentId(), enrollment.academicYearId())
 			.stream().filter(TuitionFee::enabled)
@@ -102,15 +105,22 @@ public class JpaEnrollmentFeeChargeGateway implements EnrollmentFeeChargeGateway
                 enrollment.studentId(), enrollment.academicYearId()).stream()
                 .filter(charge -> applicableIds.contains(charge.feeId()))
                 .collect(Collectors.toMap(StudentFeeCharge::feeId, Function.identity()));
-			for (EnrollmentPaymentInput input : payments) {
+            List<EnrollmentPaymentInput> orderedPayments = payments;
+            if (paymentOrder.configuration(enrollment.establishmentId()).enabled()) {
+                var orderedCharges = paymentOrder.ordered(new ArrayList<>(chargesByFee.values()));
+                var paymentRanks = new java.util.HashMap<UUID,Integer>();
+                for(int i=0;i<orderedCharges.size();i++) { paymentRanks.put(orderedCharges.get(i).feeId(),i); }
+                orderedPayments = payments.stream().sorted(java.util.Comparator.comparingInt(p -> paymentRanks.get(p.feeId()))).toList();
+            }
+			for (EnrollmentPaymentInput input : orderedPayments) {
 				var charge = chargesByFee.get(input.feeId());
 				var result = paymentRecorder.record(enrollment.establishmentId(), enrollment.studentId(), charge.id(),
 					input.amount(), input.paymentMethodCode(), input.reference(), actor.username(),
-                        schedules.enrollmentAllocations(enrollment.establishmentId(),enrollment.studentId(),charge.id(),input.amount()));
+                        schedules.enrollmentAllocations(enrollment.establishmentId(),enrollment.studentId(),charge.id(),input.amount()), input.description());
 				var payment = result.payment();
 				receipts.add(new EnrollmentPaymentReceipt(payment.id(), input.feeId(), charge.id(), payment.receiptNumber(),
 					payment.amount(), payment.currency(), payment.paymentMethodCode(), payment.paymentMethodName(),
-					payment.reference(), payment.receivedAt(), payment.recordedBy(), result.totalPaid(), result.balance()));
+					payment.reference(), payment.receivedAt(), payment.recordedBy(), result.totalPaid(), result.balance(), payment.description()));
 			}
 		} catch (TuitionValidationException exception) {
 			throw new EnrollmentPaymentValidationException(exception.getMessage());

@@ -9,5 +9,5 @@ import jakarta.validation.constraints.Size;
 public record CreateStudentRequest(
 	@NotBlank @Size(max = 100) String firstName,
 	@NotBlank @Size(max = 100) String lastName,
-	@PastOrPresent LocalDate dateOfBirth) {
+	@PastOrPresent LocalDate dateOfBirth, @Size(max=4000) String healthNotes) {
 }

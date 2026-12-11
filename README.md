@@ -100,6 +100,36 @@ app:
 
 Le modèle doit permettre de préciser les droits fins sans multiplier inutilement les rôles prédéfinis. Les actions sensibles (remboursement, changement de droits, clôture d’année, modification d’un paiement) doivent être journalisées.
 
+## Configuration PostgreSQL (profil `production`)
+
+Le profil `production` (`src/main/resources/application-production.yaml`) cible le service `postgres` du `docker-compose.yml` de déploiement (image `postgres:17-alpine`). Ce service n'expose aucun port sur l'hôte : il n'est joignable que depuis le réseau Compose, sous le nom d'hôte `postgres` et le port `5432`. Un backend lancé hors de ce `docker-compose` doit donc rejoindre le même réseau.
+
+Les variables reprennent volontairement les noms du service `postgres`, pour qu'un seul fichier `.env` alimente la base et le backend :
+
+| Variable | Obligatoire | Défaut | Usage |
+|---|---|---|---|
+| `POSTGRES_DB` | oui | — | Nom de la base |
+| `POSTGRES_USER` | oui | — | Utilisateur applicatif |
+| `POSTGRES_PASSWORD` | oui | — | Mot de passe ; jamais dans un fichier versionné |
+| `POSTGRES_HOST` | non | `postgres` | Nom du service Compose |
+| `POSTGRES_PORT` | non | `5432` | Port PostgreSQL |
+| `DB_POOL_MAX_SIZE` | non | `10` | Taille maximale du pool HikariCP |
+| `DB_POOL_MIN_IDLE` | non | `2` | Connexions inactives conservées |
+| `DB_CONNECTION_TIMEOUT_MS` | non | `30000` | Délai d'obtention d'une connexion |
+
+Les autres variables requises au démarrage restent `JWT_SECRET`, `SMTP_PASSWORD` et `INVITATION_SCHEME` / `INVITATION_HOST` / `INVITATION_PORT`.
+
+L'image Docker active ce profil par défaut (`ENV SPRING_PROFILES_ACTIVE=production`). Pour un essai en H2 dans le conteneur : `-e SPRING_PROFILES_ACTIVE=local`.
+
+Règles appliquées par ce profil :
+
+- Flyway est seul responsable du schéma, sur `classpath:db/migration` uniquement. `db/migration-local`, qui amorce le compte de développement `admin-tech`, ne s'exécute jamais ici.
+- `spring.jpa.hibernate.ddl-auto` vaut `validate` : les entités sont comparées au schéma migré au démarrage, sans jamais modifier la base.
+- `baseline-on-migrate` reste désactivé. Conformément à la baseline décrite plus bas, une base ayant exécuté les anciennes migrations n'est pas reprise : utiliser une base neuve, sans contourner les contrôles Flyway.
+- La console H2 est explicitement désactivée. Le starter `spring-boot-h2console` étant en portée `compile`, `h2-2.5.250.jar` est présent dans le JAR livré même sans le profil Maven `local`.
+
+À savoir sur les variables manquantes : la liaison relâchée de Spring Boot n'échoue pas sur un placeholder non résolu, elle le laisse littéral. Si `POSTGRES_DB` manque, le démarrage échoue bien, mais sur une erreur de connexion citant une base nommée `${POSTGRES_DB}`. Vérifier le `.env` en premier.
+
 ## 4. Périmètre fonctionnel
 
 ### 4.1 Gestion de l’établissement
@@ -120,8 +150,8 @@ L’API des emplois du temps est exposée sous `/api/v1/establishments/{establis
 
 ### 4.2 Élèves, parents et inscriptions
 
-- Fiche élève avec numéro interne généré automatiquement et informations utiles à l’établissement. Le numéro est unique et immuable.
-- Un ou plusieurs parents/tuteurs par élève.
+- Fiche élève avec numéro interne généré automatiquement et informations utiles à l’établissement. Le numéro est unique et immuable. Un champ Santé facultatif (`healthNotes`, 4 000 caractères) est disponible à la création et à la modification, dans une zone multiligne.
+- Un ou plusieurs parents/tuteurs par élève. Email, téléphone et boîte postale, avec relation Père, Mère, Oncle, Tante, Frère/sœur ou Autre. Téléphone, boîte postale et relation sont propres au lien tuteur–élève et peuvent être modifiés avec `can_guardian_update`.
 - Un parent/tuteur peut être lié à plusieurs enfants.
 - Toute personne peut être tuteur, sans condition de parenté ni restriction liée à son rôle : nouveau contact, tuteur existant, membre du personnel ou administrateur d’établissement. Un compte existant est réutilisé avec ses rôles et son mot de passe conservés ; l’accès tuteur s’ajoute à ses fonctions dans l’établissement.
 - Inscription à une année, une classe et une salle unique de cette classe.
@@ -141,10 +171,12 @@ L’API des emplois du temps est exposée sous `/api/v1/establishments/{establis
 - Affectations automatiques ou manuelles des versements, paiements anticipés et groupés, clés d’idempotence, crédits de trop-perçu et remboursements/annulations compensatoires. Les reçus gardent leur montant et solde d’origine.
 - Retard calculé séparément du règlement après délai de grâce ; notifications internes configurables par établissement, visibles par l’administration et les tuteurs actuellement liés. Aucun prélèvement ni pénalité automatique.
 - Enregistrement des paiements et paiements partiels.
-- À la création de l’établissement, quatre moyens de paiement actifs sont générés dans la même transaction : ESPECE (`CASH`), ORANGE MONEY (`ORANGE_MONEY`), MTN MOBILE MONEY (`MTN_MOBILE_MONEY`) et VIREMENT BANCAIRE (`BANK_TRANSFER`). Ils restent configurables par l’école, avec libellés modifiables et désactivation logique sans effacer l’historique. Une répétition technique de l’amorçage ne renomme ni ne réactive les moyens existants. Aucun compte de licence ni droit financier supplémentaire n’est requis pour cet amorçage interne ; la consultation et les encaissements restent protégés par leurs contrôles habituels.
+- Ordre de paiement facultatif des types de frais, désactivé par défaut : priorité, caractère bloquant indépendant du minimum obligatoire et validation intégrale ou des seules échéances exigibles. Configuration dans Finance > Types de frais, commune à l’établissement. Tous les encaissements contrôlent les prérequis côté serveur ; les remboursements peuvent rétablir les blocages. Migration V24, conception dans [docs/payment-order-design.md](docs/payment-order-design.md), contrats dans `doc-api.md`.
+- À la création de l’établissement, cinq moyens de paiement actifs sont générés dans la même transaction : ESPECE (`CASH`), ORANGE MONEY (`ORANGE_MONEY`), MTN MOBILE MONEY (`MTN_MOBILE_MONEY`) VIREMENT BANCAIRE (`BANK_TRANSFER`) et AUTRE (`OTHER`). Une description propre au versement est obligatoire pour AUTRE sur tous les canaux d’encaissement. Ils restent configurables par l’école, avec libellés modifiables et désactivation logique sans effacer l’historique. Une répétition technique de l’amorçage ne renomme ni ne réactive les moyens existants. Aucun compte de licence ni droit financier supplémentaire n’est requis pour cet amorçage interne ; la consultation et les encaissements restent protégés par leurs contrôles habituels.
 - Reçu numéroté, historique des opérations et solde restant dû. Le reçu PDF est généré par JasperReports depuis les montants historiques du paiement ; le modèle `src/main/resources/reports/payment-receipt.jrxml` est compilé en `.jasper` pendant `compile` et embarqué dans l’application.
 - Liste des impayés et relances.
 - Exports de suivi comptable.
+- Rapports élèves et paiements dans Finance > Rapports élèves : filtres classe/salle, élève, motif/type de frais, moyen, description/référence, période et état. Soldes nets après corrections, totaux par devise, pagination et export CSV jusqu’à 10 000 lignes. Permission `can_student_report_read` avec les lectures élèves et frais ; contrats dans `doc-api.md`.
 - Annulation ou correction par opération tracée, sans effacer l’historique.
 
 L’intégration directe à un opérateur de mobile money ou à une banque dépend du pays et du fournisseur choisi. Pour le MVP, une saisie manuelle contrôlée suffit ; l’intégration pourra venir ensuite.
@@ -364,6 +396,8 @@ Les migrations initiales sont regroupées avant le premier déploiement :
 - `db/migration/V22__protect_system_tuition_fee_types.sql` ajoute le marqueur immuable `system` aux types de frais. Les types existants restent personnalisés (`false`), sans modification de leurs identifiants, libellés, définitions de frais, créances ou paiements. Les six types système sont amorcés lors de la prochaine création d’année scolaire ; ils restent communs à l’établissement. Un conflit avec un ancien code ou libellé réservé annule intégralement la création de l’année (`409`) sans transformer le type personnalisé en type système. Les nouveaux types personnalisés ne peuvent pas utiliser les codes ou libellés réservés. Le contrat détaillé figure dans `doc-api.md`.
 
 - `db/migration/V23__add_payment_plans_and_individual_schedules.sql` ajoute les modalités versionnées, échéanciers individuels, affectations de paiements, corrections, crédits, événements et rappels internes. Les créances et paiements historiques sont repris sans changer leurs montants ni reçus. Les inscriptions restent actives par défaut ; leur annulation devient explicite et tracée. Les permissions `can_payment_plan_*`, `can_payment_schedule_*`, `can_payment_allocate`, `can_payment_refund`, `can_payment_reminder_update` et `can_enrollment_cancel` sont attribuées à `ESTABLISHMENT_ADMIN`, sans privilège implicite. Conception : [docs/payment-schedules-design.md](docs/payment-schedules-design.md). Contrats et exemples : `doc-api.md` et `swagger.yaml`.
+
+V25 (`db/migration/V25__extend_student_guardian_and_payment_details.sql`) ajoute les notes de santé, les contacts/relations des liens tuteur–élève, la description des paiements, le moyen AUTRE manquant dans les établissements existants et les permissions explicites de modification des contacts et de reporting. Aucune valeur médicale, parenté ou description historique n’est inventée.
 
 À la création d’un établissement, les classes et les matières du contexte camerounais correspondant aux cycles déclarés sont amorcées dans la même transaction, de façon synchrone : un établissement n’est jamais visible sans son catalogue. Le contenu de référence est dans `schoolclasses/domain/CameroonEducationCatalog.java` et reste entièrement modifiable ensuite par l’administrateur de l’école.
 

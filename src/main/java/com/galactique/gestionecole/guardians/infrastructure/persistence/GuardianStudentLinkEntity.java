@@ -19,6 +19,16 @@ public class GuardianStudentLinkEntity {
 	private UUID studentId;
 	@Column(nullable = false, updatable = false)
 	private Instant createdAt;
+    @Column(length=40) private String phone;
+    @Column(length=254) private String postalAddress;
+    @jakarta.persistence.Enumerated(jakarta.persistence.EnumType.STRING)
+    @Column(length=16) private com.galactique.gestionecole.guardians.domain.GuardianRelationship relationship;
+    public String getPhone() { return phone; }
+    public String getPostalAddress() { return postalAddress; }
+    public com.galactique.gestionecole.guardians.domain.GuardianRelationship getRelationship() { return relationship; }
+    public void updateContact(String phone,String postalAddress,com.galactique.gestionecole.guardians.domain.GuardianRelationship relationship) {
+        this.phone=phone;this.postalAddress=postalAddress;this.relationship=relationship;
+    }
 
 	protected GuardianStudentLinkEntity() {
 	}

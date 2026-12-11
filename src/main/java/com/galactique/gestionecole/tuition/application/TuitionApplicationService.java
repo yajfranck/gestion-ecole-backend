@@ -47,6 +47,8 @@ import com.galactique.gestionecole.tuition.domain.TuitionRepository;
 
 @Service
 public class TuitionApplicationService {
+    private final PaymentOrderService paymentOrder;
+    private final com.galactique.gestionecole.establishments.domain.EstablishmentRepository establishments;
 	private final TuitionRepository tuitionRepository;
 	private final EmployeeApplicationService employeeApplicationService;
 	private final StudentApplicationService studentApplicationService;
@@ -65,7 +67,7 @@ public class TuitionApplicationService {
 		SchoolCatalogApplicationService schoolCatalogApplicationService,
 		EnrollmentApplicationService enrollmentApplicationService,
 		LicenseApplicationService licenseApplicationService, TuitionPaymentRecorder paymentRecorder,
-		PaymentScheduleManager paymentSchedules, com.galactique.gestionecole.tuition.domain.PaymentScheduleRepository scheduleRepository) {
+		PaymentScheduleManager paymentSchedules, com.galactique.gestionecole.tuition.domain.PaymentScheduleRepository scheduleRepository, PaymentOrderService paymentOrder, com.galactique.gestionecole.establishments.domain.EstablishmentRepository establishments) {
 		this.tuitionRepository = tuitionRepository;
 		this.employeeApplicationService = employeeApplicationService;
 		this.studentApplicationService = studentApplicationService;
@@ -76,12 +78,16 @@ public class TuitionApplicationService {
 		this.paymentRecorder = paymentRecorder;
 		this.paymentSchedules = paymentSchedules;
 		this.scheduleRepository = scheduleRepository;
+        this.paymentOrder = paymentOrder;
+        this.establishments = establishments;
 	}
 
 	@Transactional(readOnly = true)
 	public List<TuitionFee> findFees(UUID establishmentId, UUID academicYearId, EmployeeActor actor) {
 		validateYear(establishmentId, academicYearId, actor);
-		return tuitionRepository.findFees(establishmentId, academicYearId);
+		var fees = tuitionRepository.findFees(establishmentId, academicYearId);
+        var config = paymentOrder.configuration(establishmentId);
+        return config.enabled() ? fees.stream().sorted(java.util.Comparator.comparingInt(f -> paymentOrder.priority(config, f.feeTypeId()))).toList() : fees;
 	}
 
 	@Transactional
@@ -150,8 +156,7 @@ public class TuitionApplicationService {
 	public List<ChargeBalance> findStudentCharges(UUID establishmentId, UUID academicYearId, UUID studentId, EmployeeActor actor) {
 		validateYear(establishmentId, academicYearId, actor);
 		validateStudent(establishmentId, studentId, actor);
-		return tuitionRepository.findChargesForStudentAndYear(establishmentId, studentId, academicYearId).stream()
-			.map(this::toBalance).toList();
+		return toBalances(paymentOrder.ordered(tuitionRepository.findChargesForStudentAndYear(establishmentId, studentId, academicYearId)));
 	}
 
 	@Transactional(readOnly = true)
@@ -165,8 +170,9 @@ public class TuitionApplicationService {
 			charges.stream().map(StudentFeeCharge::id).toList())) {
 			paymentsByCharge.computeIfAbsent(payment.chargeId(), ignored -> new ArrayList<>()).add(payment);
 		}
-		return charges.stream().map(charge -> toBalance(charge,
-			paymentsByCharge.getOrDefault(charge.id(), List.of()))).toList();
+		var eligibility = paymentOrder.eligibilities(charges);
+        return paymentOrder.ordered(charges).stream().map(charge -> toBalance(charge,
+			paymentsByCharge.getOrDefault(charge.id(), List.of()), eligibility.get(charge.id()))).toList();
 	}
 
 	@Transactional(readOnly = true)
@@ -187,18 +193,23 @@ public class TuitionApplicationService {
 	@Transactional(readOnly = true)
 	public List<ChargeBalance> findOutstanding(UUID establishmentId, UUID academicYearId, EmployeeActor actor) {
 		validateYear(establishmentId, academicYearId, actor);
-		return tuitionRepository.findChargesForYear(establishmentId, academicYearId).stream()
-			.map(this::toBalance).filter(balance -> balance.balance().signum() > 0).toList();
+		return toBalances(paymentOrder.ordered(tuitionRepository.findChargesForYear(establishmentId, academicYearId))).stream()
+            .filter(balance -> balance.balance().signum() > 0).toList();
 	}
 
 	@Transactional
 	public PaymentResult recordPayment(UUID establishmentId, UUID academicYearId, UUID studentId, UUID chargeId,
 		BigDecimal amount, String paymentMethodCode, String reference, EmployeeActor actor) {
+        return recordPayment(establishmentId,academicYearId,studentId,chargeId,amount,paymentMethodCode,reference,null,actor);
+    }
+    @Transactional
+    public PaymentResult recordPayment(UUID establishmentId,UUID academicYearId,UUID studentId,UUID chargeId,
+        BigDecimal amount,String paymentMethodCode,String reference,String description,EmployeeActor actor) {
 		validateYear(establishmentId, academicYearId, actor);
 		validateStudent(establishmentId, studentId, actor);
 		tuitionRepository.findCharge(chargeId, establishmentId, studentId, academicYearId).orElseThrow(TuitionNotFoundException::new);
 		var result = paymentRecorder.record(establishmentId, studentId, chargeId, amount,
-			paymentMethodCode, reference, actor.username());
+			paymentMethodCode, reference, actor.username(), List.of(), description);
 		return new PaymentResult(result.payment(), result.charge(), result.totalPaid(), result.balance());
 	}
 
@@ -239,12 +250,14 @@ public class TuitionApplicationService {
 	@Transactional(readOnly = true)
 	public List<TuitionFeeType> findFeeTypes(UUID establishmentId, EmployeeActor actor) {
 		requireEstablishment(establishmentId, actor);
-		return tuitionRepository.findFeeTypes(establishmentId);
+		var types = tuitionRepository.findFeeTypes(establishmentId);
+        return paymentOrder.configuration(establishmentId).enabled() ? types.stream().sorted(java.util.Comparator.comparingInt(TuitionFeeType::paymentPriority)).toList() : types;
 	}
 
 	@Transactional
 	public TuitionFeeType createFeeType(UUID establishmentId, String code, String name, EmployeeActor actor) {
 		requireEstablishment(establishmentId, actor);
+        establishments.findByIdForUpdate(establishmentId).orElseThrow(TuitionNotFoundException::new);
 		String normalizedCode = required(code, "code", 40).toUpperCase(Locale.ROOT);
 		String normalizedName = required(name, "name", 100);
 		if (!normalizedCode.matches("[A-Z][A-Z0-9_]*")) {
@@ -265,6 +278,7 @@ public class TuitionApplicationService {
 	@Transactional
 	public TuitionFeeType renameFeeType(UUID establishmentId, UUID feeTypeId, String name, EmployeeActor actor) {
 		requireEstablishment(establishmentId, actor);
+        establishments.findByIdForUpdate(establishmentId).orElseThrow(TuitionNotFoundException::new);
 		TuitionFeeType current = tuitionRepository.findFeeTypeForUpdate(feeTypeId, establishmentId)
 			.filter(TuitionFeeType::enabled).orElseThrow(TuitionNotFoundException::new);
 		requireCustomFeeType(current);
@@ -283,6 +297,7 @@ public class TuitionApplicationService {
 	@Transactional
 	public void deleteFeeType(UUID establishmentId, UUID feeTypeId, EmployeeActor actor) {
 		requireEstablishment(establishmentId, actor);
+        establishments.findByIdForUpdate(establishmentId).orElseThrow(TuitionNotFoundException::new);
 		TuitionFeeType current = tuitionRepository.findFeeTypeForUpdate(feeTypeId, establishmentId)
 			.orElseThrow(TuitionNotFoundException::new);
 		requireCustomFeeType(current);
@@ -380,16 +395,16 @@ public class TuitionApplicationService {
 		}
 	}
 
-	private ChargeBalance toBalance(StudentFeeCharge charge) {
-		List<TuitionPayment> payments = tuitionRepository.findPayments(charge.id());
-		return toBalance(charge, payments);
-	}
+    private List<ChargeBalance> toBalances(List<StudentFeeCharge> charges) {
+        var eligibility=paymentOrder.eligibilities(charges);
+        return charges.stream().map(charge->toBalance(charge,tuitionRepository.findPayments(charge.id()),eligibility.get(charge.id()))).toList();
+    }
 
-	private ChargeBalance toBalance(StudentFeeCharge charge, List<TuitionPayment> payments) {
+	private ChargeBalance toBalance(StudentFeeCharge charge, List<TuitionPayment> payments, com.galactique.gestionecole.tuition.domain.PaymentOrder.Eligibility eligibility) {
 		BigDecimal paid = tuitionRepository.sumPayments(charge.id());
 		return new ChargeBalance(charge, paid, charge.amount().subtract(paid),
 			scheduleRepository.installments(charge.establishmentId(), charge.studentId(), charge.id()).stream()
-				.anyMatch(item -> item.overdue(paymentSchedules.today(charge.establishmentId()))), payments);
+				.anyMatch(item -> item.overdue(paymentSchedules.today(charge.establishmentId()))), payments, eligibility);
 	}
 
 	private void validateStudent(UUID establishmentId, UUID studentId, EmployeeActor actor) {
@@ -475,7 +490,7 @@ public class TuitionApplicationService {
 	public record FeeCreationResult(TuitionFee fee, int chargesCreated) { }
 	public record PaymentMethodInput(String code, String name) { }
 	public record ChargeBalance(StudentFeeCharge charge, BigDecimal paid, BigDecimal balance,
-		boolean overdue, List<TuitionPayment> payments) { }
+		boolean overdue, List<TuitionPayment> payments, com.galactique.gestionecole.tuition.domain.PaymentOrder.Eligibility paymentEligibility) { }
 	public record PaymentResult(TuitionPayment payment, StudentFeeCharge charge,
 		BigDecimal totalPaid, BigDecimal balance) { }
 	public record Receipt(TuitionPayment payment, StudentFeeCharge charge, BigDecimal balanceAfterPayment) { }

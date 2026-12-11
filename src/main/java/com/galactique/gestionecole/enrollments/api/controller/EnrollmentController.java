@@ -54,7 +54,7 @@ public class EnrollmentController {
 		@PathVariable UUID academicYearId, @Valid @RequestBody CreateEnrollmentRequest request,
 		Authentication authentication) {
 		List<EnrollmentPaymentInput> payments = request.payments() == null ? List.of() : request.payments().stream()
-			.map(payment -> new EnrollmentPaymentInput(payment.feeId(), payment.amount(), payment.paymentMethodCode(), payment.reference())).toList();
+			.map(payment -> new EnrollmentPaymentInput(payment.feeId(), payment.amount(), payment.paymentMethodCode(), payment.reference(), payment.description())).toList();
 		return EnrollmentCreationResponse.from(enrollmentApplicationService.create(establishmentId, academicYearId,
 			new CreateEnrollmentCommand(request.studentId(), request.schoolClassId(), request.classroomId(),
 				Boolean.TRUE.equals(request.acceptAdvance()), payments, request.financialSelections() == null ? List.of() :

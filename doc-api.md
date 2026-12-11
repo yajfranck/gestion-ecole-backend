@@ -1740,3 +1740,176 @@ Permission `can_guardian_read_children`. Même pagination et même réponse. Cha
 ### Migration et compatibilité V23
 
 V23 conserve les identifiants, montants, dates et reçus historiques. Chaque créance est reprise en un échéancier historique d’une tranche, et chaque paiement préexistant est affecté à cette tranche. Aucun nouveau frais, impayé ou paiement n’est inventé. Les copies de reçus sont initialisées avec leur montant et solde historiques. Les nouvelles réductions, annulations, échéances et écritures compensatrices alimentent les soldes et le dashboard ; les montants déjà versés restent consultables dans leur forme d’origine. Le règlement, le retard, le report et la clôture restent des dimensions distinctes.
+
+## Ordre facultatif de paiement des types de frais (V24)
+
+### `GET /api/v1/establishments/{establishmentId}/tuition-fee-types/payment-order`
+
+Consulte la configuration courante, commune aux années de l’établissement. `establishmentId` est un UUID obligatoire. Aucun corps ni paramètre de requête. Nécessite `can_tuition_fee_type_read`, un rattachement autorisé à l’établissement et la licence `TUITION`. Réponse `200` :
+
+```json
+{
+  "enabled": false,
+  "mode": "FULL_PAYMENT",
+  "version": 0,
+  "feeTypes": [
+    {"feeTypeId":"11111111-1111-1111-1111-111111111111","name":"Préinscription","priority":1,"blocking":false},
+    {"feeTypeId":"22222222-2222-2222-2222-222222222222","name":"Inscription","priority":2,"blocking":true}
+  ]
+}
+```
+
+`enabled` vaut `false` par défaut, y compris après migration d’un établissement existant. `feeTypes` contient tous les types actifs, dans l’ordre des rangs. Les rangs sont positifs ; les nouveaux types sont ajoutés en fin de catalogue. Le caractère bloquant est distinct du minimum obligatoire ou différé d’un règlement à l’inscription. Les types système conservent leurs identifiants, codes et libellés protégés, mais leur priorité et leur caractère bloquant sont configurables.
+
+### `PUT /api/v1/establishments/{establishmentId}/tuition-fee-types/payment-order`
+
+Remplace atomiquement la configuration. Nécessite `can_tuition_fee_type_update`, le rattachement autorisé et `TUITION`. Le client confirme explicitement le changement dans son interface avant envoi. Les quatre propriétés du corps sont obligatoires :
+
+```json
+{
+  "enabled": true,
+  "mode": "DUE_INSTALLMENTS",
+  "version": 0,
+  "feeTypes": [
+    {"feeTypeId":"11111111-1111-1111-1111-111111111111","blocking":false},
+    {"feeTypeId":"22222222-2222-2222-2222-222222222222","blocking":true}
+  ]
+}
+```
+
+L’ordre du tableau définit les rangs `1..n`. Chaque type actif de cet établissement doit apparaître exactement une fois ; aucune référence d’un autre établissement, doublon ou omission n’est accepté. Tableau limité à 1 000 entrées. `version` est la version non négative obtenue en lecture ; elle augmente à chaque enregistrement. Un changement concurrent exige de relire la configuration avant de soumettre de nouveau. La réponse `200` a le même format que le GET, avec la nouvelle version. L’auteur et la date de modification sont conservés.
+
+Modes autorisés :
+
+- `FULL_PAYMENT` : tous les frais bloquants applicables de rang strictement inférieur doivent être intégralement réglés, après remise et exonération.
+- `DUE_INSTALLMENTS` : seules les échéances actives déjà exigibles de ces frais doivent être intégralement réglées, selon la date locale définie par les réglages financiers existants. `dueOn <= aujourd’hui` est inclusif. Le délai de grâce ne repousse pas l’exigibilité ; un report explicite la repousse. Une échéance sans date, en attente d’acompte, n’est pas encore exigible.
+
+Désactiver l’ordre autorise de nouveau les paiements dans n’importe quel ordre et conserve la configuration préparée. Les modifications concernent les validations suivantes, y compris pour les créances déjà existantes ; les versements et reçus passés restent inchangés.
+
+Erreurs des deux routes : `400` UUID/corps/mode invalide, catalogue incomplet ou étranger ; `401` non authentifié ; `403` permission, licence ou périmètre refusé ; `404` établissement absent du périmètre autorisé ; `409` version de configuration périmée (PUT).
+
+### Paiements et décisions de blocage
+
+La validation est imposée côté serveur dans `TuitionPaymentRecorder` pour les routes existantes : paiement simple avec ou sans `Idempotency-Key`, `payment-batches` automatique ou manuel, utilisation de crédits et paiements inclus dans une inscription. Aucun paramètre client ne permet de contourner cette règle. Les opérations groupées et l’inscription traitent les types selon leur priorité, même si les affectations sont envoyées dans l’ordre inverse. Les prérequis peuvent être réglés dans la même transaction avant les frais suivants. Tout échec annule l’intégralité de la tentative ; la clé d’idempotence peut être réutilisée après correction si aucune opération n’a été enregistrée.
+
+Les prérequis portent exclusivement sur les créances de l’élève et de l’année demandés. Un type non bloquant, un frais non applicable (aucune créance), annulé, intégralement exonéré ou soldé ne bloque pas. Un paiement partiel laisse le prérequis actif jusqu’au règlement complet du montant exigé dans le mode choisi. Les remises réduisent le montant net ; les acomptes sont comptés une seule fois dans les allocations. Les reports et rééchelonnements utilisent les échéances individuelles actuelles. Les remboursements/annulations compensatoires diminuent les paiements nets et peuvent rétablir un blocage. Les obligations annulées ou exonérées ne sont pas réactivées par un remboursement.
+
+Une tentative interdite renvoie `409 application/problem+json` avec le code stable et les montants par devise :
+
+```json
+{
+  "status": 409,
+  "detail": "Réglez les frais bloquants précédents avant ce paiement.",
+  "code": "PAYMENT_ORDER_BLOCKED",
+  "mode": "DUE_INSTALLMENTS",
+  "blockingFees": [{
+    "chargeId":"33333333-3333-3333-3333-333333333333",
+    "feeId":"44444444-4444-4444-4444-444444444444",
+    "feeTypeId":"22222222-2222-2222-2222-222222222222",
+    "name":"Inscription", "priority":2,
+    "remainingDue":25000.00, "remainingTotal":75000.00, "currency":"XAF"
+  }]
+}
+```
+
+`remainingDue` est le montant à régler pour satisfaire ce prérequis ; `remainingTotal` est le solde net total du frais. Les blocages sont triés par rang puis identifiant de créance, sans additionner des devises différentes.
+
+Les réponses existantes de `GET .../tuition-fee-types` ajoutent `paymentPriority` et `paymentBlocking`. Les listes de frais sont triées par priorité lorsque la fonction est activée. Les réponses des listes de créances élève, impayés, frais du portail tuteur et chaque échéancier du `financial-summary` ajoutent :
+
+```json
+{"paymentEligibility":{"enabled":true,"mode":"DUE_INSTALLMENTS","priority":3,"blocked":false,"blockingFees":[]}}
+```
+
+Dans une réponse bloquée réelle, `blockingFees` contient les prérequis décrits ci-dessus ; il est vide si `blocked` vaut `false`. Avec la fonction désactivée, `enabled` et `blocked` valent `false`, et les ordres historiques des listes sont conservés. Les échéanciers restent soumis aux permissions de lecture existantes. Recharger ces vues après tout versement, remboursement ou ajustement donne les possibilités actualisées, sans calcul métier côté client.
+
+## Coordonnées des tuteurs, Santé, paiements Autre et rapports (V25)
+
+### Coordonnées et relation du tuteur
+
+`POST /api/v1/establishments/{establishmentId}/students/{studentId}/guardians` conserve sa permission `can_guardian_link`, ses règles d’invitation et de réutilisation d’un compte existant. Les identifiants de chemin sont des UUID obligatoires. Le corps accepte désormais :
+
+```json
+{"firstName":"Jean","lastName":"Exemple","email":"jean@example.org","phone":"+237 600 000 000","postalAddress":"BP 123 Yaoundé","relationship":"FATHER"}
+```
+
+Les prénom/nom (1–100 caractères) et email valide (254 maximum) restent obligatoires. `phone` (40 maximum), `postalAddress` (254 maximum) et `relationship` sont facultatifs. Relations : `FATHER` (Père), `MOTHER` (Mère), `UNCLE` (Oncle), `AUNT` (Tante), `SIBLING` (Frère/sœur), `OTHER` (Autre). L’absence de relation conserve une valeur `null` ; aucune parenté n’est inventée pour les anciens liens.
+
+Ces trois informations sont stockées sur le lien tuteur–élève : modifier le contact d’un élève n’altère pas celui d’un autre élève ou établissement, même si le compte tuteur est partagé. L’email existant demeure l’identifiant d’accès ; ce parcours ne modifie pas l’identité d’un compte réutilisé. La réponse `201` contient `guardian` avec les nouvelles propriétés et `accessStatus` inchangé. `GET .../guardians` (`can_guardian_read`) expose les mêmes champs pour l’élève concerné.
+
+`PUT /api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}` remplace le contact et la relation de ce lien existant. Permission obligatoire `can_guardian_update`, rattachement autorisé à l’établissement et élève actif. Aucun paramètre de requête. Corps :
+
+```json
+{"phone":"+237 611 111 111","postalAddress":"BP 456","relationship":"UNCLE"}
+```
+
+Réponse `200` : `{id, firstName, lastName, email, phone, postalAddress, relationship}`. Les chaînes sont nettoyées ; chaînes blanches et valeurs absentes/nulles effacent le champ dans ce PUT de remplacement. L’email, le prénom et le nom du compte ne changent pas. `400` : UUID, enum ou longueur invalide ; `401` : non authentifié ; `403` : permission/périmètre refusé ; `404` : établissement, élève ou lien absent du périmètre ; `409` : conflit de lien ou d’identité lors de la création. La suppression du lien conserve sa route et sa permission existantes.
+
+### Champ Santé de l’élève
+
+Les routes existantes `POST /api/v1/establishments/{establishmentId}/students` (`can_student_create`) et `PATCH .../students/{studentId}` (`can_student_update`) acceptent `healthNotes`, texte facultatif de 4 000 caractères maximum. Il est restitué dans `StudentResponse` en création, modification, fiche et liste autorisée (`can_student_read`). L’interface utilise une zone multiligne.
+
+```json
+{"firstName":"Ada","lastName":"Exemple","healthNotes":"Allergie aux arachides.\nInformations utiles au personnel autorisé."}
+```
+
+En PATCH, propriété absente ou `null` : valeur conservée. Chaîne vide ou blanche : effacement (`null` en réponse). Les espaces extérieurs sont retirés, les retours à la ligne conservés. L’isolation et les permissions des fiches élèves restent appliquées. Les notes de santé ne sont pas incluses dans le nouveau rapport ni dans son export CSV. Les codes habituels restent : création `201`, modification/lecture `200`, données invalides `400`, authentification `401`, autorisation `403`, ressource étrangère ou absente `404`, conflit de fiche `409`.
+
+### Moyen de paiement Autre et description obligatoire
+
+Le catalogue standard comporte désormais `OTHER` (libellé initial `AUTRE`) en plus de `CASH`, `ORANGE_MONEY`, `MTN_MOBILE_MONEY`, `BANK_TRANSFER`. La migration l’ajoute aux établissements existants si le code manque ; elle ne renomme ni ne réactive un moyen `OTHER` déjà configuré. Les nouveaux établissements reçoivent les cinq moyens via le provisionnement habituel. Le catalogue et ses permissions restent inchangés.
+
+Les corps des paiements simples, des `payment-batches` et des entrées `payments` d’une inscription ajoutent `description` (500 caractères maximum). Lorsque `paymentMethodCode` vaut `OTHER`, cette description nettoyée doit contenir au moins un caractère non blanc. La référence du paiement reste un champ distinct et ne remplace pas la description.
+
+```json
+{"amount":25000,"paymentMethodCode":"OTHER","description":"Chèque bancaire numéro 1234","reference":"DOS-2026-001"}
+```
+
+Routes concernées :
+
+- `POST .../school-years/{academicYearId}/students/{studentId}/tuition-fees/{chargeId}/payments`, avec ou sans `Idempotency-Key` : `can_payment_record`, réponse `201`.
+- `POST .../students/{studentId}/payment-batches` : `can_payment_record`, et `can_payment_allocate` pour les affectations manuelles ; clé obligatoire ; réponse `201`. La description est conservée sur chaque paiement affecté. Une utilisation de crédit conserve son mécanisme existant et ne nécessite pas de description Autre. Même un dépôt entièrement porté au crédit avec `OTHER` exige la description.
+- `POST .../school-years/{academicYearId}/enrollments`, dans chaque paiement initial : droits d’inscription et d’encaissement habituels ; réponse `201`, transaction atomique.
+
+La validation est centralisée avant l’enregistrement ; un appel direct aux API ne peut pas la contourner. Un échec annule la tentative complète. Description absente ou blanche pour `OTHER` : `400 application/problem+json`, `code: PAYMENT_DESCRIPTION_REQUIRED`, avec détail explicite. Une longueur supérieure à 500 est également refusée par la validation du corps (`400`). Les autres erreurs, licences, prérequis d’ordre de paiement et règles d’idempotence restent appliqués (`401`, `403`, `404`, `409`). Changer la description d’une requête déjà enregistrée avec la même clé provoque un conflit d’idempotence.
+
+Les réponses de paiement, reçus JSON, paiements d’inscription et paiements du portail tuteur exposent `description`, nullable pour l’historique. Le reçu PDF et les écrans de suivi l’affichent avec le moyen de paiement. Les descriptions sont des données de chaque versement, indépendantes du libellé configurable du catalogue. Les paiements historiques ne reçoivent aucune description inventée.
+
+### Rapports élèves et paiements
+
+`GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/reports/students` fournit une liste paginée. Les UUID de chemin sont obligatoires. Nécessite **les trois permissions** `can_student_report_read`, `can_student_read`, `can_tuition_read`, un accès autorisé à l’établissement et la licence `TUITION`. L’année doit appartenir à cet établissement. Aucun corps de requête.
+
+| Filtre facultatif | Effet |
+|---|---|
+| `schoolClassId`, `classroomId` | Classe et salle/groupe de l’inscription dans l’année |
+| `studentId` | Élève précis |
+| `search` | Prénom, nom ou matricule ; 100 caractères maximum ; recherche littérale insensible à la casse |
+| `feeTypeId`, `feeId` | Type/motif de frais et frais précis |
+| `paymentMethodCode` | Moyen de paiement, code du catalogue ; 40 caractères maximum |
+| `paymentReason` | Texte contenu dans la description ou la référence du paiement ; 500 caractères maximum |
+| `from`, `to` | Dates ISO `YYYY-MM-DD` des paiements, bornes inclusives dans le fuseau financier de l’établissement |
+| `paymentStatus` | `UNPAID`, `PARTIALLY_PAID`, `PAID`, `OVERDUE`, `NO_FEES` |
+| `page`, `size` | Page à partir de 0 ; taille 1–100, défaut 25 |
+
+Les filtres se combinent par intersection. Les caractères `%` et `_` des recherches sont traités littéralement. Une référence appartenant à un autre établissement ne donne aucun résultat. La classe/salle concerne l’inscription annuelle ; les élèves sans inscription peuvent avoir des frais individuels et restent consultables sans filtre de classe.
+
+Réponse `200` :
+
+```json
+{
+  "content":[{"studentId":"11111111-1111-1111-1111-111111111111","studentNumber":"STU-00000001","firstName":"Ada","lastName":"Exemple","schoolClassId":"22222222-2222-2222-2222-222222222222","className":"Sixième","classroomId":"33333333-3333-3333-3333-333333333333","classroomName":"Sixième A","enrollmentStatus":"ACTIVE","chargeId":"44444444-4444-4444-4444-444444444444","feeId":"55555555-5555-5555-5555-555555555555","feeName":"Scolarité","feeTypeName":"Scolarité","currency":"XAF","amount":100000,"paid":25000,"remaining":75000,"currentlyDue":25000,"filteredPaid":25000,"paymentStatus":"PARTIALLY_PAID","overdue":false}],
+  "page":0,"size":25,"totalElements":1,"totalStudents":1,
+  "totals":[{"currency":"XAF","amount":100000,"paid":25000,"remaining":75000,"currentlyDue":25000,"filteredPaid":25000}]
+}
+```
+
+Une ligne représente **un élève et un frais individuel**, ou un élève sans frais (`chargeId`, devise et informations du frais nulles, état `NO_FEES`). Les élèves actifs sont présents ; un élève archivé reste présent s’il possède une inscription ou des créances dans cette année. L’inscription annulée est identifiée, sans effacer les versements historiques.
+
+`amount` est le net facturé actuel après remises/exonérations/annulations. `paid` est la somme nette des paiements après remboursements et corrections. `remaining` et `currentlyDue` utilisent les obligations et échéances actuelles. Le retard reste séparé du règlement et tient compte de la grâce. Le filtre `OVERDUE` peut donc retourner un règlement partiel.
+
+Les filtres de moyen, description/référence et dates exigent au moins un paiement correspondant et déterminent `filteredPaid`. **Ils ne réduisent pas artificiellement les soldes globaux** des frais sélectionnés : `paid` et `remaining` conservent leur situation actuelle complète. `totals` couvre toutes les pages et sépare chaque devise ; il ne double pas les montants d’un frais payé en plusieurs versements. `totalStudents` compte les élèves distincts. L’ordre stable est nom, prénom, matricule, élève, frais et créance.
+
+Exemple : `GET .../reports/students?schoolClassId=...&paymentMethodCode=OTHER&paymentReason=Chèque&from=2026-09-01&to=2026-12-31&paymentStatus=PARTIALLY_PAID&page=0&size=25`.
+
+`GET .../reports/students/export` utilise les mêmes droits et filtres et renvoie `200 text/csv; charset=UTF-8`, en pièce jointe `students-finance.csv`. Le CSV utilise un BOM UTF-8, le séparateur `;`, des cellules citées et une protection contre les formules de tableur dans les textes. Les paramètres de pagination n’en limitent pas les lignes : l’export couvre l’ensemble filtré. Au-delà de 10 000 lignes, `400` exige de préciser les filtres ; aucune troncature silencieuse. Les notes de santé et les coordonnées des tuteurs ne sont pas exportées.
+
+Erreurs des deux routes de rapport : `400` type/longueur/enum/date/pagination invalide, début après fin ou export trop volumineux ; `401` authentification absente ; `403` droit, licence ou périmètre refusé ; `404` établissement ou année absente du périmètre. Les permissions nouvelles sont attribuées explicitement au rôle `ESTABLISHMENT_ADMIN` par V25 ; les rôles personnalisés peuvent les recevoir via la gestion habituelle des droits.

@@ -4,7 +4,8 @@ public enum DefaultTuitionPaymentMethod {
 	CASH("ESPECE"),
 	ORANGE_MONEY("ORANGE MONEY"),
 	MTN_MOBILE_MONEY("MTN MOBILE MONEY"),
-	BANK_TRANSFER("VIREMENT BANCAIRE");
+	BANK_TRANSFER("VIREMENT BANCAIRE"),
+    OTHER("AUTRE");
 
 	private final String label;
 

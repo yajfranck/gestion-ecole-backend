@@ -129,10 +129,10 @@ public class TuitionController {
 		Authentication authentication) {
         if (key != null) {
             return TuitionPaymentResponse.from(paymentSchedules.singlePayment(establishmentId,academicYearId,studentId,chargeId,key,
-                request.amount(),request.paymentMethodCode(),request.reference(),toActor(authentication)));
+                request.amount(),request.paymentMethodCode(),request.reference(),request.description(),toActor(authentication)));
         }
 		return TuitionPaymentResponse.from(tuitionApplicationService.recordPayment(establishmentId, academicYearId,
-			studentId, chargeId, request.amount(), request.paymentMethodCode(), request.reference(), toActor(authentication)).payment());
+			studentId, chargeId, request.amount(), request.paymentMethodCode(), request.reference(), request.description(), toActor(authentication)).payment());
 	}
 
 	@GetMapping("/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/payments/{paymentId}/receipt")

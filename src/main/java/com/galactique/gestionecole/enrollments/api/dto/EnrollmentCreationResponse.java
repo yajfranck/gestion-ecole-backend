@@ -19,11 +19,11 @@ public record EnrollmentCreationResponse(UUID id, UUID establishmentId, UUID stu
 
 	public record PaymentResponse(UUID id, UUID feeId, UUID chargeId, String receiptNumber, BigDecimal amount,
 		String currency, String paymentMethodCode, String paymentMethodName, String reference, Instant receivedAt,
-		String recordedBy, BigDecimal totalPaid, BigDecimal balance) {
+		String recordedBy, BigDecimal totalPaid, BigDecimal balance, String description) {
 		static PaymentResponse from(EnrollmentPaymentReceipt payment) {
 			return new PaymentResponse(payment.id(), payment.feeId(), payment.chargeId(), payment.receiptNumber(),
 				payment.amount(), payment.currency(), payment.paymentMethodCode(), payment.paymentMethodName(),
-				payment.reference(), payment.receivedAt(), payment.recordedBy(), payment.totalPaid(), payment.balance());
+				payment.reference(), payment.receivedAt(), payment.recordedBy(), payment.totalPaid(), payment.balance(), payment.description());
 		}
 	}
 }

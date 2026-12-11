@@ -37,6 +37,9 @@ public class StudentEntity {
 	private boolean enabled = true;
 
 	private java.time.LocalDate dateOfBirth;
+    @Column(length=4000) private String healthNotes;
+    public String getHealthNotes() { return healthNotes; }
+    public void setHealthNotes(String notes) { this.healthNotes=notes; }
 
 	@Column(nullable = false, updatable = false)
 	private Instant createdAt;

@@ -52,7 +52,7 @@ public class JasperPaymentReceiptPdfRenderer implements PaymentReceiptPdfRendere
         parameters.put("StudentNumber", charge.studentNumber());
         parameters.put("FeeName", charge.name());
         parameters.put("ReceivedAt", DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm").withZone(document.zoneId()).format(payment.receivedAt()) + " (" + document.zoneId() + ")");
-        parameters.put("PaymentMethod", payment.paymentMethodName());
+        parameters.put("PaymentMethod", payment.paymentMethodName() + (payment.description()==null?"":" — " + payment.description()));
         parameters.put("Reference", payment.reference() == null || payment.reference().isBlank() ? "Non renseignée" : payment.reference());
         parameters.put("RecordedBy", payment.recordedBy());
         parameters.put("AmountPaid", money(payment.amount(), payment.currency()));

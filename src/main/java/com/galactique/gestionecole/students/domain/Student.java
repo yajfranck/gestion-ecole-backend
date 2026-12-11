@@ -14,11 +14,14 @@ public record Student(
 	java.time.LocalDate dateOfBirth,
 	boolean enabled,
 	Instant createdAt,
-	Instant updatedAt) {
+	Instant updatedAt, String healthNotes) {
+    public Student(UUID id,UUID establishmentId,String studentNumber,String firstName,String lastName,java.time.LocalDate dateOfBirth,boolean enabled,Instant createdAt,Instant updatedAt) {
+        this(id,establishmentId,studentNumber,firstName,lastName,dateOfBirth,enabled,createdAt,updatedAt,null);
+    }
 	public Student(UUID id, UUID establishmentId, String studentNumber, String firstName, String lastName,
-		boolean enabled, Instant createdAt, Instant updatedAt) {
-		this(id, establishmentId, studentNumber, firstName, lastName, null, enabled, createdAt, updatedAt);
-	}
+        boolean enabled, Instant createdAt, Instant updatedAt) {
+        this(id, establishmentId, studentNumber, firstName, lastName, null, enabled, createdAt, updatedAt, null);
+    }
 	public Student {
 		Objects.requireNonNull(id, "id must not be null");
 		Objects.requireNonNull(establishmentId, "establishmentId must not be null");

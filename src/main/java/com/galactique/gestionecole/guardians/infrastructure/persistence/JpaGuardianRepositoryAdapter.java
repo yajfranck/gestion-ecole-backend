@@ -67,6 +67,10 @@ public class JpaGuardianRepositoryAdapter implements GuardianRepository {
 		linkJpaRepository.save(new GuardianStudentLinkEntity(guardianId, studentId));
 	}
 
+    @Override @Transactional
+    public void updateLink(UUID guardianId,UUID studentId,String phone,String postalAddress,com.galactique.gestionecole.guardians.domain.GuardianRelationship relationship) {
+        linkJpaRepository.findByGuardianIdAndStudentId(guardianId,studentId).orElseThrow().updateContact(phone,postalAddress,relationship);
+    }
 	@Override
 	@Transactional
 	public void unlink(UUID guardianId, UUID studentId) {
@@ -77,7 +81,10 @@ public class JpaGuardianRepositoryAdapter implements GuardianRepository {
 	@Transactional(readOnly = true)
 	public List<Guardian> findAllByStudentId(UUID studentId) {
 		return linkJpaRepository.findGuardiansByStudentId(studentId).stream()
-			.map(guardian -> guardian.toDomain()).toList();
+			.map(guardian -> {
+                var link=linkJpaRepository.findByGuardianIdAndStudentId(guardian.getId(),studentId).orElseThrow();
+                return guardian.toDomain().withContact(link.getPhone(),link.getPostalAddress(),link.getRelationship());
+            }).toList();
 	}
 
 	@Override

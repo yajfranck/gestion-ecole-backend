@@ -11,6 +11,8 @@ import org.springframework.data.jpa.repository.Query;
 import jakarta.persistence.LockModeType;
 
 public interface TuitionFeeTypeJpaRepository extends JpaRepository<TuitionFeeTypeEntity, UUID> {
+	@Query("select coalesce(max(t.paymentPriority),0) from TuitionFeeTypeEntity t where t.establishmentId = :establishmentId")
+	int maxPaymentPriority(UUID establishmentId);
 	List<TuitionFeeTypeEntity> findAllByEstablishmentIdAndEnabledTrueOrderByNameAsc(UUID establishmentId);
 	Optional<TuitionFeeTypeEntity> findByIdAndEstablishmentId(UUID id, UUID establishmentId);
 	@Lock(LockModeType.PESSIMISTIC_WRITE)

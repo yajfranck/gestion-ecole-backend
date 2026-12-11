@@ -49,7 +49,7 @@ public class GuardianExceptionHandler {
 		return problem(HttpStatus.CONFLICT, "An account already exists for this email address");
 	}
 
-	@ExceptionHandler({GuardianPortalValidationException.class, LearningContentValidationException.class})
+	@ExceptionHandler({GuardianPortalValidationException.class, LearningContentValidationException.class, IllegalArgumentException.class})
 	ResponseEntity<ProblemDetail> handlePortalValidation() {
 		return problem(HttpStatus.BAD_REQUEST, "The requested period or child details are invalid");
 	}

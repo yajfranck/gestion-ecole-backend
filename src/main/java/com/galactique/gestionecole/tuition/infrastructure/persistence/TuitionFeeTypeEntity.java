@@ -35,6 +35,10 @@ public class TuitionFeeTypeEntity {
 	private boolean enabled = true;
 	@Column(nullable = false, updatable = false)
 	private boolean system;
+	@Column(nullable = false)
+	private int paymentPriority = 1;
+	@Column(nullable = false)
+	private boolean paymentBlocking = true;
 	@Column(nullable = false, updatable = false)
 	private Instant createdAt;
 	@Column(nullable = false)
@@ -60,6 +64,8 @@ public class TuitionFeeTypeEntity {
 	@PreUpdate
 	void onUpdate() { updatedAt = Instant.now(); }
 
+	public void setPaymentPriority(int priority) { this.paymentPriority = priority; }
+
 	public UUID getId() { return id; }
 	public UUID getEstablishmentId() { return establishmentId; }
 	public String getCode() { return code; }
@@ -70,6 +76,6 @@ public class TuitionFeeTypeEntity {
 	public void updateName(String name) { this.name = name; }
 	public void disable() { enabled = false; }
 	public TuitionFeeType toDomain() {
-		return new TuitionFeeType(id, establishmentId, code, name, enabled, system, createdAt, updatedAt);
+		return new TuitionFeeType(id, establishmentId, code, name, enabled, system, createdAt, updatedAt, paymentPriority, paymentBlocking);
 	}
 }

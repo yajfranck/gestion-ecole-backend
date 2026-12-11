@@ -39,6 +39,8 @@ public class TuitionPaymentEntity {
 	private String paymentMethodName;
 	@Column(length = 120)
 	private String reference;
+    @Column(length=500,updatable=false) private String description;
+    public void setDescription(String description) { this.description=description; }
 	@Column(nullable = false, updatable = false)
 	private Instant receivedAt;
 	@Column(nullable = false, updatable = false, length = 100)
@@ -72,6 +74,6 @@ public class TuitionPaymentEntity {
 
 	public TuitionPayment toDomain() {
 		return new TuitionPayment(id, chargeId, establishmentId, studentId, receiptNumber,
-			amount, currency, paymentMethodCode, paymentMethodName, reference, receivedAt, recordedBy, receiptChargeAmount, receiptBalance);
+			amount, currency, paymentMethodCode, paymentMethodName, reference, receivedAt, recordedBy, receiptChargeAmount, receiptBalance, description);
 	}
 }

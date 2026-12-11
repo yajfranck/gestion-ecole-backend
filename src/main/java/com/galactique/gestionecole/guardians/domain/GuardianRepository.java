@@ -14,6 +14,7 @@ public interface GuardianRepository {
 	boolean existsLink(UUID guardianId, UUID studentId);
 	Optional<Student> findLinkedChild(UUID guardianId, UUID studentId);
 	void link(UUID guardianId, UUID studentId);
+    void updateLink(UUID guardianId,UUID studentId,String phone,String postalAddress,GuardianRelationship relationship);
 	void unlink(UUID guardianId, UUID studentId);
 	List<Guardian> findAllByStudentId(UUID studentId);
 	List<Student> findChildren(UUID guardianId);

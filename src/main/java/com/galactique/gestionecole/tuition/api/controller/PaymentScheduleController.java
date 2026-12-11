@@ -73,7 +73,7 @@ public class PaymentScheduleController {
     public PaymentBatchResponse batch(@PathVariable UUID establishmentId,@PathVariable UUID academicYearId,@PathVariable UUID studentId,
         @RequestHeader("Idempotency-Key") String key,@Valid @RequestBody PaymentBatchRequest r,Authentication auth) {
         var result=service.batch(establishmentId,academicYearId,studentId,key,new PaymentScheduleCommands.Batch(r.amount(),r.currency(),r.paymentMethodCode(),r.reference(),Boolean.TRUE.equals(r.acceptOverpayment()),Boolean.TRUE.equals(r.useCredit()),
-            r.allocations()==null?List.of():r.allocations().stream().map(a->new PaymentScheduleCommands.Allocation(a.installmentId(),a.amount())).toList()),actor(auth));
+            r.allocations()==null?List.of():r.allocations().stream().map(a->new PaymentScheduleCommands.Allocation(a.installmentId(),a.amount())).toList(),r.description()),actor(auth));
         return new PaymentBatchResponse(result.id(),result.receiptNumber(),result.receivedAmount(),result.appliedAmount(),result.creditedAmount(),result.currency(),result.fromCredit(),result.payments().stream().map(TuitionPaymentResponse::from).toList());
     }
     @PostMapping(STUDENT+"/payment-schedules/{chargeId}/adjustments")

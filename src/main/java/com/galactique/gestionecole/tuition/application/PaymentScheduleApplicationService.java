@@ -26,6 +26,7 @@ import com.galactique.gestionecole.tuition.domain.PaymentScheduleRepository.*;
 
 @Service
 public class PaymentScheduleApplicationService {
+    private final PaymentOrderService paymentOrder;
     private final PaymentScheduleRepository repository;
     private final TuitionRepository tuition;
     private final PaymentScheduleManager manager;
@@ -42,10 +43,10 @@ public class PaymentScheduleApplicationService {
     public PaymentScheduleApplicationService(PaymentScheduleRepository repository,TuitionRepository tuition,
         PaymentScheduleManager manager,TuitionPaymentRecorder recorder,EmployeeApplicationService employees,
         LicenseApplicationService licenses,AcademicYearRepository years,SchoolClassRepository classes,
-        StudentRepository students,EstablishmentRepository establishments,ObjectMapper json,Clock clock,com.galactique.gestionecole.enrollments.domain.EnrollmentRepository enrollments) {
+        StudentRepository students,EstablishmentRepository establishments,ObjectMapper json,Clock clock,com.galactique.gestionecole.enrollments.domain.EnrollmentRepository enrollments, PaymentOrderService paymentOrder) {
         this.repository=repository;this.tuition=tuition;this.manager=manager;this.recorder=recorder;this.employees=employees;
         this.licenses=licenses;this.years=years;this.classes=classes;this.students=students;this.establishments=establishments;
-        this.json=json;this.clock=clock;this.enrollments=enrollments;
+        this.json=json;this.clock=clock;this.enrollments=enrollments;this.paymentOrder=paymentOrder;
     }
     public void requireSchool(UUID school,EmployeeActor actor) {
         try {
@@ -148,15 +149,18 @@ public class PaymentScheduleApplicationService {
         return map;
     }
     public record ScheduleView(Schedule schedule,String name,String currency,BigDecimal netAmount,BigDecimal paid,BigDecimal remaining,
-        BigDecimal currentlyDue,BigDecimal futureAmount,List<Installment> installments,LocalDate asOf) { }
+        BigDecimal currentlyDue,BigDecimal futureAmount,List<Installment> installments,LocalDate asOf,PaymentOrder.Eligibility paymentEligibility) { }
     public ScheduleView view(StudentFeeCharge charge) {
+        return view(charge,paymentOrder.eligibility(charge));
+    }
+    private ScheduleView view(StudentFeeCharge charge,PaymentOrder.Eligibility eligibility) {
         var schedule=repository.schedule(charge.establishmentId(),charge.studentId(),charge.id()).orElseThrow(TuitionNotFoundException::new);
         var items=repository.installments(charge.establishmentId(),charge.studentId(),charge.id());
         LocalDate today=manager.today(charge.establishmentId());
         BigDecimal paid=tuition.sumPayments(charge.id());
         BigDecimal currentlyDue=items.stream().filter(i->i.dueOn()!=null && !i.dueOn().isAfter(today)).map(Installment::balance).reduce(BigDecimal.ZERO,BigDecimal::add);
         return new ScheduleView(schedule,charge.name(),charge.currency(),charge.amount(),paid,charge.amount().subtract(paid),currentlyDue,
-            charge.amount().subtract(paid).subtract(currentlyDue),items,today);
+            charge.amount().subtract(paid).subtract(currentlyDue),items,today,eligibility);
     }
     public record CurrencySummary(String currency,BigDecimal gross,BigDecimal discount,BigDecimal net,BigDecimal paid,
         BigDecimal remaining,BigDecimal currentlyDue,BigDecimal futureAmount,BigDecimal credit) { }
@@ -164,8 +168,9 @@ public class PaymentScheduleApplicationService {
         List<TuitionPayment> payments,List<Reversal> reversals,List<Credit> credits) { }
     @Transactional(readOnly=true) public StudentSummary summary(UUID school,UUID year,UUID student,EmployeeActor actor) {
         requireYear(school,year,actor);requireStudent(school,student);
-        var charges=tuition.findChargesForStudentAndYear(school,student,year);
-        List<ScheduleView> views=charges.stream().map(this::view).toList();
+        var charges=paymentOrder.ordered(tuition.findChargesForStudentAndYear(school,student,year));
+        var eligibility=paymentOrder.eligibilities(charges);
+        List<ScheduleView> views=charges.stream().map(charge->view(charge,eligibility.get(charge.id()))).toList();
         var credits=repository.credits(school,student);
         Set<String> currencies=new TreeSet<>(); charges.forEach(c->currencies.add(c.currency()));credits.forEach(c->currencies.add(c.currency()));
         List<CurrencySummary> totals=new ArrayList<>();
@@ -191,6 +196,7 @@ public class PaymentScheduleApplicationService {
         BigDecimal creditedAmount,String currency,boolean fromCredit,List<TuitionPayment> payments) { }
     private BatchResult recordBatch(UUID school,UUID year,UUID student,PaymentScheduleCommands.Batch command,EmployeeActor actor) {
         BigDecimal amount=PaymentScheduleCalculator.money(command.amount());
+        if(!command.useCredit()) { TuitionPaymentRecorder.validateDescription(command.paymentMethodCode(),command.description()); }
         if(amount.signum()<=0 || command.currency()==null || !command.currency().matches("[A-Za-z]{3}")) { invalid("A positive amount and currency are required"); }
         String currency=command.currency().toUpperCase(Locale.ROOT);
         var charges=tuition.findChargesForStudentAndYear(school,student,year).stream().filter(c->c.currency().equals(currency))
@@ -209,6 +215,11 @@ public class PaymentScheduleApplicationService {
         for(var charge:charges) { all.addAll(repository.installments(school,student,charge.id())); }
         all=all.stream().filter(i->i.lifecycle().equals("ACTIVE") && i.balance().signum()>0)
             .sorted(Comparator.comparing(Installment::dueOn,Comparator.nullsLast(Comparator.naturalOrder())).thenComparing(Installment::id)).toList();
+        var orderConfig=paymentOrder.configuration(school);
+        Map<UUID,Integer> priorities=new HashMap<>();
+        charges.forEach(c->priorities.put(c.id(),paymentOrder.chargePriority(orderConfig,c)));
+        if(orderConfig.enabled()) { all=all.stream().sorted(Comparator.comparingInt((Installment i)->priorities.get(i.chargeId()))
+            .thenComparing(Installment::dueOn,Comparator.nullsLast(Comparator.naturalOrder())).thenComparing(Installment::id)).toList(); }
         Map<UUID,List<PaymentScheduleManager.AllocationInput>> byCharge=new LinkedHashMap<>();
         BigDecimal remaining=amount;
         if(command.allocations()!=null && !command.allocations().isEmpty()) {
@@ -231,10 +242,12 @@ public class PaymentScheduleApplicationService {
         if(remaining.signum()>0 && (!command.acceptOverpayment() || command.useCredit())) { throw new TuitionConflictException(); }
         String receipt=String.format(Locale.ROOT,"BAT-%08d",tuition.nextReceiptNumber());
         List<TuitionPayment> payments=new ArrayList<>();
-        for(var entry:byCharge.entrySet()) {
+        var entries=new ArrayList<>(byCharge.entrySet());
+        if(orderConfig.enabled()) { entries.sort(Comparator.comparingInt(e->priorities.get(e.getKey()))); }
+        for(var entry:entries) {
             BigDecimal part=sum(entry.getValue().stream().map(PaymentScheduleManager.AllocationInput::amount).toList());
             var paid=command.useCredit()?recorder.recordCredit(school,student,entry.getKey(),part,command.reference(),actor.username(),entry.getValue())
-                :recorder.record(school,student,entry.getKey(),part,command.paymentMethodCode(),command.reference(),actor.username(),entry.getValue());
+                :recorder.record(school,student,entry.getKey(),part,command.paymentMethodCode(),command.reference(),actor.username(),entry.getValue(),command.description());
             payments.add(paid.payment());
         }
         if(command.useCredit()) { repository.credit(new Credit(UUID.randomUUID(),school,student,currency,amount.negate(),"APPLY",receipt,"Credit applied to payment schedules",actor.username(),clock.instant())); }
@@ -414,6 +427,8 @@ public class PaymentScheduleApplicationService {
     @Transactional public EnrollmentCancellation cancelEnrollment(UUID school,UUID year,UUID enrollmentId,String key,String reason,EmployeeActor actor) {
         requireYear(school,year,actor);
         var enrollment=enrollments.findById(school,year,enrollmentId).orElseThrow(TuitionNotFoundException::new);
+        // Enrollment creation also locks the year before the student.
+        years.findForUpdate(year,school).orElseThrow(TuitionNotFoundException::new);
         return idempotent(school,enrollment.studentId(),key,List.of("CANCEL_ENROLLMENT",year,enrollmentId,reason),EnrollmentCancellation.class,()->{
             years.findForUpdate(year,school).orElseThrow(TuitionNotFoundException::new);
             classes.findForUpdate(enrollment.schoolClassId(),school).orElseThrow(TuitionNotFoundException::new);
@@ -433,11 +448,16 @@ public class PaymentScheduleApplicationService {
 
     @Transactional public TuitionPayment singlePayment(UUID school,UUID year,UUID student,UUID charge,String key,
         BigDecimal amount,String method,String reference,EmployeeActor actor) {
+        return singlePayment(school,year,student,charge,key,amount,method,reference,null,actor);
+    }
+    @Transactional public TuitionPayment singlePayment(UUID school,UUID year,UUID student,UUID charge,String key,
+        BigDecimal amount,String method,String reference,String description,EmployeeActor actor) {
         requireYear(school,year,actor);requireStudent(school,student);
-        var payload=Arrays.asList("SINGLE_PAYMENT",year,charge,amount,method,reference);
+        var payload=new ArrayList<Object>(Arrays.asList("SINGLE_PAYMENT",year,charge,amount,method,reference));
+        if(description!=null) { payload.add(description); }
         return idempotent(school,student,key,payload,TuitionPayment.class,()->{
             tuition.findCharge(charge,school,student,year).orElseThrow(TuitionNotFoundException::new);
-            return recorder.record(school,student,charge,amount,method,reference,actor.username()).payment();
+            return recorder.record(school,student,charge,amount,method,reference,actor.username(),List.of(),description).payment();
         });
     }
 

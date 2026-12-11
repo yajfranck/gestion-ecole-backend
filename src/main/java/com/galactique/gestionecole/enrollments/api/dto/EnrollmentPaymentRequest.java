@@ -10,4 +10,4 @@ import jakarta.validation.constraints.Size;
 
 public record EnrollmentPaymentRequest(@NotNull UUID feeId,
 	@NotNull @DecimalMin(value = "0", inclusive = false) @Digits(integer = 10, fraction = 2) BigDecimal amount,
-	@NotBlank @Size(max = 40) String paymentMethodCode, @Size(max = 120) String reference) { }
+	@NotBlank @Size(max = 40) String paymentMethodCode, @Size(max = 120) String reference, @Size(max=500) String description) { }

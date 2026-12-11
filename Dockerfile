@@ -14,6 +14,11 @@ RUN apt-get update \
     && chown -R school:school /app /var/lib/gestion-ecole
 
 WORKDIR /app
+# L'image est construite pour etre deployee : profil production (PostgreSQL) par
+# defaut, surchargeable avec -e SPRING_PROFILES_ACTIVE=local pour un essai H2.
+# Variables requises a l'execution : POSTGRES_DB, POSTGRES_USER,
+# POSTGRES_PASSWORD, JWT_SECRET, SMTP_PASSWORD, INVITATION_SCHEME/HOST/PORT.
+ENV SPRING_PROFILES_ACTIVE=production
 ARG JAR_FILE=target/gestion-ecole-*.jar
 COPY --chown=school:school ${JAR_FILE} /app/application.jar
 USER 10001:10001

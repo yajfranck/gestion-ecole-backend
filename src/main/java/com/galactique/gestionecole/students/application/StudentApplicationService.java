@@ -38,7 +38,7 @@ public class StudentApplicationService {
 	public Student create(UUID establishmentId, CreateStudentCommand command, EmployeeActor actor) {
 		requireAccessibleEstablishment(establishmentId, actor);
 		try {
-			return studentRepository.save(establishmentId, command.firstName(), command.lastName(), command.dateOfBirth());
+			return studentRepository.save(establishmentId, command.firstName(), command.lastName(), command.dateOfBirth(), normalizeHealth(command.healthNotes()));
 		} catch (DataIntegrityViolationException exception) {
 			throw new StudentConflictException();
 		}
@@ -90,7 +90,8 @@ public class StudentApplicationService {
 		String firstName = command.firstName() == null ? current.firstName() : command.firstName();
 		String lastName = command.lastName() == null ? current.lastName() : command.lastName();
 		return studentRepository.updateProfile(studentId, establishmentId, firstName, lastName,
-			command.dateOfBirth() == null ? current.dateOfBirth() : command.dateOfBirth());
+			command.dateOfBirth() == null ? current.dateOfBirth() : command.dateOfBirth(),
+            command.healthNotes() == null ? current.healthNotes() : normalizeHealth(command.healthNotes()));
 	}
 
 	@Transactional
@@ -99,6 +100,10 @@ public class StudentApplicationService {
 		studentRepository.archive(studentId, establishmentId);
 	}
 
+    private String normalizeHealth(String notes) {
+        if(notes!=null && notes.length()>4000) { throw new IllegalArgumentException("Health notes must not exceed 4000 characters"); }
+        return notes==null || notes.isBlank()?null:notes.strip();
+    }
 	private Establishment requireAccessibleEstablishment(UUID establishmentId, EmployeeActor actor) {
 		if (!licenseApplicationService.canAccessFeature(establishmentId, LicenseFeature.STUDENT_RECORDS,
 			java.time.Instant.now())) {

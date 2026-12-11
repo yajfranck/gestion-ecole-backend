@@ -105,9 +105,19 @@ public class JpaStudentRepositoryAdapter implements StudentRepository {
 		return toDomain(entity);
 	}
 
+    @Override @Transactional
+    public Student save(UUID school,String firstName,String lastName,java.time.LocalDate birth,String notes) {
+        var entity=new StudentEntity(school,nextStudentNumber(school),firstName,lastName);
+        entity.setDateOfBirth(birth);entity.setHealthNotes(notes);return toDomain(jpaRepository.saveAndFlush(entity));
+    }
+    @Override @Transactional
+    public Student updateProfile(UUID id,UUID school,String firstName,String lastName,java.time.LocalDate birth,String notes) {
+        var entity=jpaRepository.findByIdAndEstablishmentIdAndEnabledTrue(id,school).orElseThrow();
+        entity.updateProfile(firstName,lastName);entity.setDateOfBirth(birth);entity.setHealthNotes(notes);return toDomain(entity);
+    }
 	private Student toDomain(StudentEntity entity) {
 		return new Student(entity.getId(), entity.getEstablishmentId(), entity.getStudentNumber(),
-			entity.getFirstName(), entity.getLastName(), entity.getDateOfBirth(), entity.isEnabled(), entity.getCreatedAt(), entity.getUpdatedAt());
+			entity.getFirstName(), entity.getLastName(), entity.getDateOfBirth(), entity.isEnabled(), entity.getCreatedAt(), entity.getUpdatedAt(), entity.getHealthNotes());
 	}
 
 	private String nextStudentNumber(UUID establishmentId) {

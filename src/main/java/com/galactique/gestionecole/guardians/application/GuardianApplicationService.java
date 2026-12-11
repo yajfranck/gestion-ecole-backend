@@ -108,6 +108,25 @@ public class GuardianApplicationService {
 		return new GuardianLinkResult(guardian, "INVITATION_SENT");
 	}
 
+    @Transactional
+    public GuardianLinkResult linkToStudent(UUID school,UUID student,String firstName,String lastName,String email,
+        String phone,String postalAddress,com.galactique.gestionecole.guardians.domain.GuardianRelationship relationship,EmployeeActor actor) {
+        var result=linkToStudent(school,student,firstName,lastName,email,actor);
+        guardianRepository.updateLink(result.guardian().id(),student,contact(phone,40),contact(postalAddress,254),relationship);
+        return new GuardianLinkResult(result.guardian().withContact(contact(phone,40),contact(postalAddress,254),relationship),result.status());
+    }
+    @Transactional
+    public Guardian updateContact(UUID school,UUID student,UUID guardian,String phone,String postalAddress,
+        com.galactique.gestionecole.guardians.domain.GuardianRelationship relationship,EmployeeActor actor) {
+        requireAccessibleStudent(school,student,actor);
+        if(!guardianRepository.existsLink(guardian,student)) { throw new GuardianNotFoundException(); }
+        guardianRepository.updateLink(guardian,student,contact(phone,40),contact(postalAddress,254),relationship);
+        return guardianRepository.findAllByStudentId(student).stream().filter(g->g.id().equals(guardian)).findFirst().orElseThrow(GuardianNotFoundException::new);
+    }
+    private static String contact(String text,int max) {
+        if(text!=null && text.length()>max) { throw new IllegalArgumentException("Contact information is too long"); }
+        return text==null || text.isBlank()?null:text.strip();
+    }
 	@Transactional(readOnly = true)
 	public List<Guardian> findByStudent(UUID establishmentId, UUID studentId, EmployeeActor actor) {
 		requireAccessibleStudent(establishmentId, studentId, actor);

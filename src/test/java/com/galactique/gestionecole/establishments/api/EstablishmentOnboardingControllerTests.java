@@ -129,7 +129,7 @@ class EstablishmentOnboardingControllerTests {
 		assertTrue(seededClasses.stream().anyMatch(c -> c.name().equals("Sixième")));
 		assertEquals(10, subjects.findAllByEstablishmentId(establishmentId).size());
         assertEquals(java.util.Map.of("CASH", "ESPECE", "ORANGE_MONEY", "ORANGE MONEY",
-            "MTN_MOBILE_MONEY", "MTN MOBILE MONEY", "BANK_TRANSFER", "VIREMENT BANCAIRE"),
+            "MTN_MOBILE_MONEY", "MTN MOBILE MONEY", "BANK_TRANSFER", "VIREMENT BANCAIRE", "OTHER", "AUTRE"),
             tuition.findPaymentMethods(establishmentId).stream().collect(java.util.stream.Collectors.toMap(
                 com.galactique.gestionecole.tuition.domain.TuitionPaymentMethod::code,
                 com.galactique.gestionecole.tuition.domain.TuitionPaymentMethod::name)));

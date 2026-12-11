@@ -41,7 +41,7 @@ class EstablishmentPaymentMethodTests {
 		var school = create();
 		var methods = tuition.findAllPaymentMethods(school.id());
 		assertEquals(Map.of("CASH", "ESPECE", "ORANGE_MONEY", "ORANGE MONEY",
-			"MTN_MOBILE_MONEY", "MTN MOBILE MONEY", "BANK_TRANSFER", "VIREMENT BANCAIRE"),
+			"MTN_MOBILE_MONEY", "MTN MOBILE MONEY", "BANK_TRANSFER", "VIREMENT BANCAIRE", "OTHER", "AUTRE"),
 			methods.stream().collect(Collectors.toMap(TuitionPaymentMethod::code, TuitionPaymentMethod::name)));
 		assertTrue(methods.stream().allMatch(TuitionPaymentMethod::enabled));
 		assertTrue(methods.stream().allMatch(method -> school.id().equals(method.establishmentId())));
@@ -66,8 +66,8 @@ class EstablishmentPaymentMethodTests {
 		var first = create();
 		var second = create();
 		tuition.disablePaymentMethod(first.id(), "CASH");
-		assertEquals(3, tuition.findPaymentMethods(first.id()).size());
-		assertEquals(4, tuition.findPaymentMethods(second.id()).size());
+		assertEquals(4, tuition.findPaymentMethods(first.id()).size());
+		assertEquals(5, tuition.findPaymentMethods(second.id()).size());
 		var firstIds = tuition.findAllPaymentMethods(first.id()).stream().map(TuitionPaymentMethod::id).collect(Collectors.toSet());
 		assertTrue(tuition.findAllPaymentMethods(second.id()).stream().noneMatch(method -> firstIds.contains(method.id())));
 	}
@@ -77,7 +77,7 @@ class EstablishmentPaymentMethodTests {
 		var schoolId = new AtomicReference<UUID>();
 		assertThrows(IllegalStateException.class, () -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
 			schoolId.set(create().id());
-			assertEquals(4, tuition.findAllPaymentMethods(schoolId.get()).size());
+			assertEquals(5, tuition.findAllPaymentMethods(schoolId.get()).size());
 			throw new IllegalStateException("Creation failed after provisioning");
 		}));
 		assertTrue(repository.findById(schoolId.get()).isEmpty());

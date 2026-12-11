@@ -11,7 +11,7 @@ public record PaymentReceiptResponse(String receiptNumber, UUID paymentId, UUID 
 	UUID studentId, String studentNumber, String studentFirstName, String studentLastName,
 	String feeName, BigDecimal amountPaid, String currency, String paymentMethodCode,
 	String paymentMethodName, String reference, Instant receivedAt, String recordedBy, BigDecimal chargeAmount,
-	BigDecimal balanceAfterPayment, LocalDate dueDate) {
+	BigDecimal balanceAfterPayment, LocalDate dueDate, String description) {
 	public static PaymentReceiptResponse from(Receipt receipt) {
 		var payment = receipt.payment();
 		var charge = receipt.charge();
@@ -19,6 +19,6 @@ public record PaymentReceiptResponse(String receiptNumber, UUID paymentId, UUID 
 			payment.studentId(), charge.studentNumber(), charge.studentFirstName(), charge.studentLastName(),
 			charge.name(), payment.amount(), payment.currency(), payment.paymentMethodCode(),
 			payment.paymentMethodName(), payment.reference(),
-			payment.receivedAt(), payment.recordedBy(), payment.chargeAmountAtPayment(), receipt.balanceAfterPayment(), charge.dueDate());
+			payment.receivedAt(), payment.recordedBy(), payment.chargeAmountAtPayment(), receipt.balanceAfterPayment(), charge.dueDate(), payment.description());
 	}
 }

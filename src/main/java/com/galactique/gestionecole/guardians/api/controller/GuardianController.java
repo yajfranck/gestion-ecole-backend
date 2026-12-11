@@ -46,9 +46,15 @@ public class GuardianController {
 	public GuardianLinkResponse linkGuardian(@PathVariable UUID establishmentId, @PathVariable UUID studentId,
 		@Valid @RequestBody LinkGuardianRequest request, Authentication authentication) {
 		return GuardianLinkResponse.from(guardianApplicationService.linkToStudent(establishmentId, studentId,
-			request.firstName(), request.lastName(), request.email(), toActor(authentication)));
+			request.firstName(), request.lastName(), request.email(), request.phone(), request.postalAddress(), request.relationship(), toActor(authentication)));
 	}
 
+    @org.springframework.web.bind.annotation.PutMapping("/api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}")
+    @PreAuthorize("hasAuthority('can_guardian_update')")
+    public GuardianResponse updateContact(@PathVariable UUID establishmentId,@PathVariable UUID studentId,@PathVariable UUID guardianId,
+        @Valid @RequestBody com.galactique.gestionecole.guardians.api.dto.UpdateGuardianContactRequest request,Authentication authentication) {
+        return GuardianResponse.from(guardianApplicationService.updateContact(establishmentId,studentId,guardianId,request.phone(),request.postalAddress(),request.relationship(),toActor(authentication)));
+    }
 	@DeleteMapping("/api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}")
 	@PreAuthorize("hasAuthority('can_guardian_unlink')")
 	@ResponseStatus(HttpStatus.NO_CONTENT)

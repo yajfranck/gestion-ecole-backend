@@ -8,8 +8,8 @@ import jakarta.validation.constraints.Size;
 public record UpdateStudentRequest(
 	@Size(min = 1, max = 100) String firstName,
 	@Size(min = 1, max = 100) String lastName,
-	@PastOrPresent LocalDate dateOfBirth) {
+	@PastOrPresent LocalDate dateOfBirth, @Size(max=4000) String healthNotes) {
 	public boolean hasChanges() {
-		return firstName != null || lastName != null || dateOfBirth != null;
+		return firstName != null || lastName != null || dateOfBirth != null || healthNotes != null;
 	}
 }

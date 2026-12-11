@@ -25,7 +25,7 @@ class PaymentScheduleMigrationTests {
             for(int index=1;index<=2;index++) {
                 jdbc.update("INSERT INTO tuition_payments(id,charge_id,establishment_id,student_id,receipt_number,amount,currency,payment_method_code,payment_method_name,received_at,recorded_by) VALUES(?,?,?,?,?,50,'USD','CASH','Cash',CURRENT_TIMESTAMP,'historic-user')",UUID.randomUUID(),charge,school,student,"REC-HIST-"+index);
             }
-            var migration=Flyway.configure().dataSource(url,"sa","").locations("classpath:db/migration").load();
+            var migration=Flyway.configure().dataSource(url,"sa","").locations("classpath:db/migration").target("23").load();
             assertEquals(1,migration.migrate().migrationsExecuted);
             assertEquals(new BigDecimal("300.00"),jdbc.queryForObject("SELECT amount FROM student_fee_charges WHERE id=?",BigDecimal.class,charge));
             assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM student_payment_schedules WHERE charge_id=? AND legacy=TRUE",Integer.class,charge));

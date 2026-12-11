@@ -29,7 +29,8 @@ public interface TuitionRepository {
 	Optional<TuitionPayment> findPayment(UUID paymentId, UUID establishmentId, UUID academicYearId);
 	TuitionPayment savePayment(StudentFeeCharge charge, String receiptNumber, BigDecimal amount,
 		String paymentMethodCode, String paymentMethodName, String reference, String recordedBy);
-	long nextReceiptNumber();
+	TuitionPayment savePayment(StudentFeeCharge charge,String receiptNumber,BigDecimal amount,String paymentMethodCode,String paymentMethodName,String reference,String recordedBy,String description);
+    long nextReceiptNumber();
 	List<TuitionPaymentMethod> findPaymentMethods(UUID establishmentId);
 	List<TuitionPaymentMethod> findAllPaymentMethods(UUID establishmentId);
 	TuitionPaymentMethod addPaymentMethodIfAbsent(UUID establishmentId, String code, String name);

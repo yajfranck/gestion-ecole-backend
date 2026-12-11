@@ -14,7 +14,11 @@ public final class PaymentScheduleCommands {
     public record Preview(UUID studentId,UUID schoolClassId,List<EnrollmentFinancialSelection> financialSelections) { }
     public record Allocation(UUID installmentId,BigDecimal amount) { }
     public record Batch(BigDecimal amount,String currency,String paymentMethodCode,String reference,
-        boolean acceptOverpayment,boolean useCredit,List<Allocation> allocations) { }
+        boolean acceptOverpayment,boolean useCredit,List<Allocation> allocations, @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String description) {
+        public Batch(BigDecimal amount,String currency,String paymentMethodCode,String reference,boolean acceptOverpayment,boolean useCredit,List<Allocation> allocations) {
+            this(amount,currency,paymentMethodCode,reference,acceptOverpayment,useCredit,allocations,null);
+        }
+    }
     public record Adjustment(AdjustmentKind kind,UUID installmentId,LocalDate dueOn,Integer graceDays,
         BigDecimal discountAmount,List<Item> installments,String reason) { }
     public enum AdjustmentKind { DEFER,RESCHEDULE,DISCOUNT,WAIVE,CANCEL }

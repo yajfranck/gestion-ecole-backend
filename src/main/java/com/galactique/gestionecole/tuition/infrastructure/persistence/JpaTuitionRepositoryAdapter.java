@@ -185,6 +185,12 @@ public class JpaTuitionRepositoryAdapter implements TuitionRepository {
                 charge.amount().subtract(sumPayments(charge.id())).subtract(amount))).toDomain();
 	}
 
+    @Override @Transactional
+    public TuitionPayment savePayment(StudentFeeCharge charge,String receipt,BigDecimal amount,String method,String methodName,String reference,String actor,String description) {
+        var entity=new TuitionPaymentEntity(charge,receipt,amount,method,methodName,reference,actor,charge.amount().subtract(sumPayments(charge.id())).subtract(amount));
+        entity.setDescription(description);return paymentRepository.saveAndFlush(entity).toDomain();
+    }
+
 	@Override
 	@Transactional
 	public long nextReceiptNumber() { return paymentRepository.nextReceiptNumber(); }
@@ -261,7 +267,9 @@ public class JpaTuitionRepositoryAdapter implements TuitionRepository {
 	@Override
 	@Transactional
 	public TuitionFeeType saveFeeType(TuitionFeeTypeDraft draft) {
-		return feeTypeRepository.saveAndFlush(new TuitionFeeTypeEntity(draft)).toDomain();
+		var entity = new TuitionFeeTypeEntity(draft);
+		entity.setPaymentPriority(feeTypeRepository.maxPaymentPriority(draft.establishmentId()) + 1);
+		return feeTypeRepository.saveAndFlush(entity).toDomain();
 	}
 
 	@Override

@@ -8,10 +8,10 @@ import com.galactique.gestionecole.tuition.domain.TuitionPayment;
 
 public record TuitionPaymentResponse(UUID id, String receiptNumber, BigDecimal amount,
 	String currency, String paymentMethodCode, String paymentMethodName, String reference,
-	Instant receivedAt, String recordedBy) {
+	Instant receivedAt, String recordedBy, String description) {
 	public static TuitionPaymentResponse from(TuitionPayment payment) {
 		return new TuitionPaymentResponse(payment.id(), payment.receiptNumber(), payment.amount(), payment.currency(),
 			payment.paymentMethodCode(), payment.paymentMethodName(), payment.reference(),
-			payment.receivedAt(), payment.recordedBy());
+			payment.receivedAt(), payment.recordedBy(), payment.description());
 	}
 }

@@ -1,0 +1,11 @@
+ALTER TABLE establishments ADD COLUMN payment_order_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE establishments ADD COLUMN payment_order_mode VARCHAR(24) NOT NULL DEFAULT 'FULL_PAYMENT';
+ALTER TABLE establishments ADD COLUMN payment_order_version BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE establishments ADD COLUMN payment_order_updated_by VARCHAR(100);
+ALTER TABLE establishments ADD COLUMN payment_order_updated_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE establishments ADD CONSTRAINT ck_payment_order_mode CHECK(payment_order_mode IN ('FULL_PAYMENT','DUE_INSTALLMENTS'));
+ALTER TABLE tuition_fee_types ADD COLUMN payment_priority INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE tuition_fee_types ADD COLUMN payment_blocking BOOLEAN NOT NULL DEFAULT TRUE;
+UPDATE tuition_fee_types t SET payment_priority=(SELECT COUNT(*) FROM tuition_fee_types p WHERE p.establishment_id=t.establishment_id AND (p.created_at<t.created_at OR (p.created_at=t.created_at AND p.id<=t.id)));
+ALTER TABLE tuition_fee_types ADD CONSTRAINT ck_payment_priority CHECK(payment_priority>0);
+CREATE INDEX idx_fee_type_payment_priority ON tuition_fee_types(establishment_id,payment_priority);
