@@ -136,6 +136,30 @@ Règles appliquées par ce profil :
 - La console H2 est explicitement désactivée. Le starter `spring-boot-h2console` étant en portée `compile`, `h2-2.5.250.jar` est présent dans le JAR livré même sans le profil Maven `local`.
 - L'indicateur de santé `mail` est désactivé (`management.health.mail.enabled: false`). Le `HEALTHCHECK` de l'image interroge `/actuator/health`, seule route actuator publique ; `MailHealthIndicator` y ouvrirait une connexion SMTP, si bien qu'une panne du fournisseur ou un identifiant invalide rendrait le conteneur `unhealthy` et ferait annuler par `deploy-backend.sh` un déploiement par ailleurs sain. La vivacité du conteneur ne dépend donc que de la base, du disque et du processus ; les échecs d'envoi restent visibles dans les journaux.
 
+### Premier compte administrateur en production
+
+Les migrations de production ne créent **aucun** compte : le seul amorçage du projet est `db/migration-local/V2__seed_local_admin_account.sql`, qui crée `admin-tech` et ne s'exécute jamais hors du profil `local` — `ProductionFlywayTests.productionMigrationsDoNotCreateDefaultAdminAccount` le vérifie. Sur une base neuve, `security_user_accounts` est donc vide et toute connexion répond `401`, avec dans les journaux :
+
+```
+WARN ... AuthenticationController : Login rejected (BadCredentialsException)
+```
+
+Ce message ne distingue pas les deux causes possibles : Spring Security convertit `UsernameNotFoundException` en `BadCredentialsException` (`hideUserNotFoundExceptions`, actif par défaut), si bien qu'un compte absent et un mot de passe faux produisent la même ligne. Un compte désactivé ou verrouillé, lui, donnerait `DisabledException` ou `LockedException`.
+
+`scripts/bootstrap-admin.sh` traite les deux cas, sur le serveur :
+
+```sh
+sudo bash /opt/gestion-ecole/bin/bootstrap-admin.sh admin           # créer le compte
+sudo bash /opt/gestion-ecole/bin/bootstrap-admin.sh --reset admin   # changer son mot de passe
+```
+
+- Le mot de passe est saisi de façon masquée : il ne passe ni par `argv`, ni par l'historique du shell, ni par les journaux. Mêmes bornes que l'application : 12 à 72 octets, 72 étant la limite de bcrypt.
+- Le hash est produit par `python3 bcrypt` (préfixe `$2b$`, accepté par `BCryptPasswordEncoder`) et transmis à `psql` comme variable citée, jamais interpolé dans le SQL.
+- Le rôle `ADMIN` existe déjà en production — `V1`, `V18` et `V19` l'amorcent avec le périmètre `PLATFORM` et ses permissions ; le script ne fait que rattacher le compte. Aucune ligne `employees` n'est requise.
+- La création refuse un compte existant, `--reset` refuse un compte absent : aucun des deux modes ne peut agir par erreur. `--reset` supprime aussi les `security_refresh_tokens` du compte, sans quoi une session ouverte avec l'ancien mot de passe continuerait à se renouveler.
+
+Ce travail reste volontairement hors des migrations Flyway : un hash de mot de passe est un secret et n'a pas sa place dans un fichier versionné.
+
 ### Service `backend` du `docker-compose.yml`
 
 Le `docker-compose.yml` à la racine reprend les services `jenkins`, `jenkins-agent`, `nginx` et `postgres` du serveur, et ajoute le service `backend`. Points à connaître :
