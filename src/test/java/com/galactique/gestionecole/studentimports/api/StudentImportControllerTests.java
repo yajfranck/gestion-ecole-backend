@@ -204,6 +204,39 @@ class StudentImportControllerTests {
 	}
 
 	@Test
+	void keepsEveryLinkAndChargeWhenTheFileSpansSeveralBatches() throws Exception {
+		var fixture = fixture();
+		var feeType = tuition.createFeeType(fixture.schoolId(), "CUSTOM", "Custom", ACTOR);
+		tuition.createFee(fixture.schoolId(), fixture.yearId(), new CreateTuitionFeeCommand("Annual", new BigDecimal("100"),
+			"USD", LocalDate.of(2026, 10, 1), feeType.id(), null, null, null), ACTOR);
+		String email = "batch-" + UUID.randomUUID() + "@example.org";
+
+		awaitFinished(fixture, submit(fixture, HEADER + rows(45, email))).andExpect(jsonPath("$.status").value("COMPLETED"))
+			.andExpect(jsonPath("$.importedCount").value(45)).andExpect(jsonPath("$.invitationCount").value(1));
+
+		assertEquals(45, jdbc.queryForObject("""
+			SELECT COUNT(*) FROM guardian_student_links l JOIN guardians g ON g.id = l.guardian_id
+			WHERE g.email = ? AND l.relationship = 'UNCLE'""", Integer.class, email));
+		assertEquals(45, jdbc.queryForObject("SELECT COUNT(*) FROM student_fee_charges WHERE establishment_id = ? AND amount = 100",
+			Integer.class, fixture.schoolId()));
+	}
+
+	@Test
+	void rollsBackBatchesAlreadyWrittenWhenALaterRowFails() throws Exception {
+		var fixture = fixture();
+		String email = "disabled-" + UUID.randomUUID() + "@example.org";
+		var otherSchool = fixture();
+		awaitFinished(otherSchool, submit(otherSchool, HEADER + "Autre;Enfant;;6A;Tuteur;T;Oncle;" + email + "\n"))
+			.andExpect(jsonPath("$.status").value("COMPLETED"));
+		assertEquals(1, jdbc.update("UPDATE guardians SET enabled = FALSE WHERE email = ?", email));
+
+		awaitFinished(fixture, submit(fixture, HEADER + rows(44, "") + "Dernier;Eleve;;6A;Tuteur;T;Oncle;" + email + "\n"))
+			.andExpect(jsonPath("$.status").value("FAILED")).andExpect(jsonPath("$.importedCount").value(0))
+			.andExpect(jsonPath("$.errors[*].code", contains("GUARDIAN_CONFLICT"))).andExpect(jsonPath("$.errors[0].line").value(46));
+		assertNothingSaved(fixture);
+	}
+
+	@Test
 	void closesImportsInterruptedByAShutdown() throws Exception {
 		var fixture = fixture();
 		var pending = imports.create(fixture.schoolId(), fixture.yearId(), 1, "admin-tech", Instant.now());
@@ -237,15 +270,24 @@ class StudentImportControllerTests {
 		return mvc.perform(get(fixture.url() + "/" + id).with(admin("can_student_import"))).andExpect(status().isOk());
 	}
 
+	private static String rows(int count, String guardianEmail) {
+		var rows = new StringBuilder();
+		for (int index = 0; index < count; index++) {
+			rows.append("Nom").append(index).append(";Eleve;;6A;Tuteur;T;Oncle;").append(guardianEmail).append('\n');
+		}
+		return rows.toString();
+	}
+
+	/** Le délai ne sert qu’à détecter un blocage : il reste large pour un agent d’intégration lent. */
 	private ResultActions awaitFinished(Fixture fixture, String id) throws Exception {
 		long started = System.nanoTime();
-		while (System.nanoTime() - started < 60_000_000_000L) {
+		while (System.nanoTime() - started < 180_000_000_000L) {
 			ResultActions result = read(fixture, id);
 			String status = JsonPath.read(result.andReturn().getResponse().getContentAsString(), "$.status");
 			if (Set.of("COMPLETED", "FAILED").contains(status)) {
 				return result;
 			}
-			Thread.sleep(50);
+			Thread.sleep(100);
 		}
 		return fail("The import did not finish");
 	}

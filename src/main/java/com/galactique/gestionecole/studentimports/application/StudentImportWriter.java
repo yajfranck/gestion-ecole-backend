@@ -46,6 +46,7 @@ import jakarta.validation.constraints.Email;
 /** Contrôle toutes les lignes puis les enregistre dans une seule transaction : tout le fichier ou rien. */
 @Component
 class StudentImportWriter {
+	private static final int FLUSH_INTERVAL = 20;
 	private static final List<DateTimeFormatter> DATE_FORMATS = List.of(
 		DateTimeFormatter.ofPattern("uuuu-M-d").withResolverStyle(ResolverStyle.STRICT),
 		DateTimeFormatter.ofPattern("d/M/uuuu").withResolverStyle(ResolverStyle.STRICT));
@@ -69,13 +70,15 @@ class StudentImportWriter {
 	private final SchoolCalendarApplicationService calendar;
 	private final SchoolCatalogApplicationService catalog;
 	private final StudentImportRepository imports;
+	private final StudentImportPersistenceContext persistenceContext;
 	private final Validator validator;
 	private final Clock clock;
 
 	StudentImportWriter(StudentApplicationService students, GuardianApplicationService guardians,
 		EnrollmentApplicationService enrollments, EnrollmentRepository enrollmentRepository,
 		SchoolCalendarApplicationService calendar, SchoolCatalogApplicationService catalog,
-		StudentImportRepository imports, Validator validator, Clock clock) {
+		StudentImportRepository imports, StudentImportPersistenceContext persistenceContext, Validator validator,
+		Clock clock) {
 		this.students = students;
 		this.guardians = guardians;
 		this.enrollments = enrollments;
@@ -83,6 +86,7 @@ class StudentImportWriter {
 		this.calendar = calendar;
 		this.catalog = catalog;
 		this.imports = imports;
+		this.persistenceContext = persistenceContext;
 		this.validator = validator;
 		this.clock = clock;
 	}
@@ -97,8 +101,15 @@ class StudentImportWriter {
 		calendar.lockYearForEnrollment(establishmentId, academicYearId, actor);
 		List<PreparedRow> prepared = prepare(establishmentId, academicYearId, rows, actor);
 		Map<UUID, PendingGuardianInvitation> invitations = new LinkedHashMap<>();
+		// Les élèves existants, chargés pour repérer les doublons, n’ont plus à être suivis.
+		persistenceContext.flushAndClear();
+		int saved = 0;
 		for (PreparedRow row : prepared) {
 			save(establishmentId, academicYearId, row, invitations, actor);
+			// Hibernate recontrôle toutes les entités suivies avant chaque requête : leur nombre doit rester borné.
+			if (++saved % FLUSH_INTERVAL == 0) {
+				persistenceContext.flushAndClear();
+			}
 		}
 		imports.markCompleted(studentImport.id(), prepared.size(), invitations.size(), clock.instant());
 		return invitations.values();
