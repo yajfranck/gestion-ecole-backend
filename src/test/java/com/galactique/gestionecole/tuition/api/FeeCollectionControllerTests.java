@@ -1,0 +1,251 @@
+package com.galactique.gestionecole.tuition.api;
+
+import static com.galactique.gestionecole.tuition.domain.PaymentPlanTerms.*;
+import static org.hamcrest.Matchers.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import java.math.BigDecimal;
+import java.time.*;
+import java.util.*;
+
+import com.jayway.jsonpath.JsonPath;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.*;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import tools.jackson.databind.ObjectMapper;
+
+import com.galactique.gestionecole.employees.application.EmployeeActor;
+import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
+import com.galactique.gestionecole.licenses.application.LicenseApplicationService;
+import com.galactique.gestionecole.schoolclasses.application.*;
+import com.galactique.gestionecole.schoolclasses.domain.AcademicYearRepository;
+import com.galactique.gestionecole.students.domain.StudentRepository;
+import com.galactique.gestionecole.support.LicensedEstablishmentFixture;
+import com.galactique.gestionecole.tuition.application.*;
+import com.galactique.gestionecole.tuition.domain.*;
+
+@SpringBootTest(properties="spring.datasource.url=jdbc:h2:mem:fee_collection_tests;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1")
+@AutoConfigureMockMvc
+@ActiveProfiles("local")
+class FeeCollectionControllerTests {
+    private static final EmployeeActor ACTOR=new EmployeeActor("admin-tech");
+    private static final String[] CASHIER={"can_payment_record","can_tuition_read"};
+    private static final String[] MANAGER={"can_payment_record","can_tuition_read","can_tuition_create","can_payment_schedule_override",
+        "can_payment_schedule_read","can_payment_plan_create","can_payment_plan_read","can_enrollment_create","can_student_read"};
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper json;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired EstablishmentRepository schools;
+    @Autowired LicenseApplicationService licenses;
+    @Autowired AcademicYearRepository years;
+    @Autowired SchoolCatalogApplicationService catalog;
+    @Autowired StudentRepository students;
+    @Autowired TuitionApplicationService tuition;
+    @Autowired TuitionRepository fees;
+    @TestConfiguration static class TimeConfiguration {
+        @Bean @Primary Clock testCollectionClock() { return Clock.fixed(Instant.parse("2026-12-03T12:00:00Z"),ZoneOffset.UTC); }
+    }
+    private UUID school,year,classId,otherClass,student;
+    private int sequence;
+
+    @BeforeEach void school() {
+        var created=LicensedEstablishmentFixture.create(schools,licenses,"COL-"+UUID.randomUUID().toString().substring(0,8),"Collection School");
+        school=created.id();
+        jdbc.update("UPDATE platform_licenses SET valid_from=? WHERE establishment_id=?",java.sql.Timestamp.from(Instant.parse("2026-01-01T00:00:00Z")),school);
+        year=years.save(school,"2026-2027",LocalDate.of(2026,9,1),LocalDate.of(2027,6,30)).id();
+        classId=catalog.createClass(school,new CreateSchoolClassCommand("6","Sixième",null),ACTOR).id();
+        otherClass=catalog.createClass(school,new CreateSchoolClassCommand("5","Cinquième",null),ACTOR).id();
+        catalog.createClassroom(school,year,classId,"A","Sixième A",40,ACTOR);
+        student=students.save(school,"Awa","Diallo").id();
+        tuition.replacePaymentMethods(school,List.of(new TuitionApplicationService.PaymentMethodInput("CASH","Espèces")),ACTOR);
+    }
+    private static RequestPostProcessor as(String... permissions) {
+        return user("admin-tech").authorities(Arrays.stream(permissions).map(SimpleGrantedAuthority::new).toList());
+    }
+    private String base() { return "/api/v1/establishments/"+school; }
+    private String yearBase() { return base()+"/school-years/"+year; }
+    private UUID type(DefaultTuitionFeeType type) { return fees.saveFeeType(new TuitionFeeTypeDraft(school,type.code(),type.label(),true)).id(); }
+    private UUID fee(UUID type,String name,String amount) {
+        return tuition.createFee(school,year,new CreateTuitionFeeCommand(name,new BigDecimal(amount),"XAF",LocalDate.of(2027,6,30),type,null,null,null),ACTOR).fee().id();
+    }
+    private ResultActions send(String url,Map<String,Object> body,String... permissions) throws Exception {
+        return mvc.perform(post(url).with(as(permissions)).header("Idempotency-Key","key-"+(++sequence)).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body)));
+    }
+    private ResultActions form(UUID type,UUID student) throws Exception {
+        var request=get(yearBase()+"/fee-collections/form").param("feeTypeId",type.toString()).with(as(CASHIER));
+        return mvc.perform(student==null?request:request.param("studentId",student.toString()));
+    }
+    private Map<String,Object> collection(UUID type,UUID fee,String amount) {
+        Map<String,Object> body=new LinkedHashMap<>();
+        body.put("studentId",student);body.put("feeTypeId",type);
+        if(fee!=null) { body.put("feeId",fee); }
+        body.put("amount",new BigDecimal(amount));body.put("paymentMethodCode","CASH");
+        return body;
+    }
+    private static PaymentPlanTerms tranches(PartialPaymentPolicy policy,DiscountOffer offer) {
+        return new PaymentPlanTerms(Mode.INSTALLMENTS,ChargeMode.ANNUAL,null,null,false,null,null,false,false,List.of(
+            new Item("Tranche 1",new Value(null,new BigDecimal("50"),null),new DateRule(Anchor.FIXED,LocalDate.of(2026,12,15),null),false,5),
+            new Item("Tranche 2",new Value(null,new BigDecimal("50"),null),new DateRule(Anchor.FIXED,LocalDate.of(2027,2,15),null),false,5)),
+            null,null,null,null,null,5,policy,offer);
+    }
+    private ResultActions plan(UUID type,String name,PaymentPlanTerms terms,List<UUID> classes,List<UUID> targets) throws Exception {
+        return send(base()+"/payment-plans",Map.of("feeTypeId",type,"name",name,"defaultPlan",true,"terms",terms,"schoolClassIds",classes,"studentIds",targets),MANAGER);
+    }
+    private ResultActions enroll(UUID id) throws Exception {
+        return send(yearBase()+"/enrollments",Map.of("studentId",id,"schoolClassId",classId,"acceptAdvance",true),MANAGER);
+    }
+
+    @Test void aModelTargetsSeveralClassesOrNamedStudentsAndTheNamedStudentWins() throws Exception {
+        UUID type=type(DefaultTuitionFeeType.TUITION);
+        plan(type,"Classes",tranches(PartialPaymentPolicy.ALLOWED,null),List.of(classId,otherClass),List.of()).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.schoolClassIds",containsInAnyOrder(classId.toString(),otherClass.toString()))).andExpect(jsonPath("$.schoolClassId").value(nullValue()));
+        plan(type,"Élève",tranches(PartialPaymentPolicy.REFUSED,null),List.of(),List.of(student)).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.studentIds[0]").value(student.toString()));
+        plan(type,"Doublon",tranches(PartialPaymentPolicy.ALLOWED,null),List.of(otherClass,classId),List.of()).andExpect(status().isConflict());
+        UUID second=students.save(school,"Koffi","Mensah").id();
+        enroll(student).andExpect(status().isCreated());enroll(second).andExpect(status().isCreated());
+        fee(type,"Scolarité","1000");
+        form(type,student).andExpect(status().isOk()).andExpect(jsonPath("$.options[0].allowedPlans[0].name").value("Élève"))
+            .andExpect(jsonPath("$.options[0].partialPaymentPolicy").value("REFUSED")).andExpect(jsonPath("$.options[0].expectedAmount").value(500));
+        form(type,second).andExpect(jsonPath("$.options[0].allowedPlans[0].name").value("Classes")).andExpect(jsonPath("$.options[0].partialPaymentPolicy").value("ALLOWED"));
+    }
+
+    @Test void aModelCannotTargetAStudentOfAnotherSchool() throws Exception {
+        UUID type=type(DefaultTuitionFeeType.TUITION);
+        var foreign=LicensedEstablishmentFixture.create(schools,licenses,"FOR-"+UUID.randomUUID().toString().substring(0,8),"Foreign School");
+        UUID outsider=students.save(foreign.id(),"Autre","Ecole").id();
+        plan(type,"Interdit",tranches(PartialPaymentPolicy.ALLOWED,null),List.of(),List.of(outsider)).andExpect(status().isNotFound());
+        send(yearBase()+"/fee-collections",new LinkedHashMap<>(Map.of("studentId",outsider,"feeTypeId",type,"feeId",UUID.randomUUID(),"amount",1,"paymentMethodCode","CASH")),CASHIER)
+            .andExpect(status().isNotFound());
+    }
+
+    @Test void aRefusingModelRejectsAPartialPaymentOnEveryChannel() throws Exception {
+        UUID type=type(DefaultTuitionFeeType.TUITION);
+        plan(type,"Strict",tranches(PartialPaymentPolicy.REFUSED,null),List.of(),List.of()).andExpect(status().isCreated());
+        enroll(student).andExpect(status().isCreated());
+        UUID fee=fee(type,"Scolarité","1000");
+        var request=collection(type,fee,"499.99");request.put("derogationReason","Accord de la direction");
+        send(yearBase()+"/fee-collections",request,MANAGER).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("PARTIAL_PAYMENT_REFUSED")).andExpect(jsonPath("$.expectedAmount").value(500)).andExpect(jsonPath("$.currency").value("XAF"));
+        send(yearBase()+"/students/"+student+"/payment-batches",Map.of("amount",100,"currency","XAF","paymentMethodCode","CASH"),MANAGER)
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PARTIAL_PAYMENT_REFUSED"));
+        String charge=JsonPath.read(form(type,student).andReturn().getResponse().getContentAsString(),"$.options[0].chargeId");
+        send(yearBase()+"/students/"+student+"/tuition-fees/"+charge+"/payments",Map.of("amount",100,"paymentMethodCode","CASH"),MANAGER)
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PARTIAL_PAYMENT_REFUSED"));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM tuition_payments WHERE student_id=?",Integer.class,student));
+        send(yearBase()+"/fee-collections",collection(type,fee,"500"),CASHIER).andExpect(status().isCreated()).andExpect(jsonPath("$.balance").value(500));
+    }
+
+    @Test void aDerogationNeedsItsPermissionAReasonAndIsTraced() throws Exception {
+        UUID type=type(DefaultTuitionFeeType.TUITION);
+        plan(type,"Souple",tranches(PartialPaymentPolicy.DEROGATION_REQUIRED,null),List.of(),List.of()).andExpect(status().isCreated());
+        enroll(student).andExpect(status().isCreated());
+        UUID fee=fee(type,"Scolarité","1000");
+        var request=collection(type,fee,"200");
+        send(yearBase()+"/fee-collections",request,CASHIER).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PAYMENT_DEROGATION_REQUIRED"));
+        request.put("derogationReason","Accord de la direction");
+        send(yearBase()+"/fee-collections",request,CASHIER).andExpect(status().isForbidden());
+        send(yearBase()+"/fee-collections",request,MANAGER).andExpect(status().isCreated()).andExpect(jsonPath("$.totalPaid").value(200));
+        assertEquals("Accord de la direction",jdbc.queryForObject("SELECT reason FROM tuition_financial_events WHERE student_id=? AND kind='PARTIAL_PAYMENT_DEROGATION'",String.class,student));
+        // La tranche entamée n'attend plus que son reste.
+        form(type,student).andExpect(jsonPath("$.options[0].expectedAmount").value(300));
+        send(yearBase()+"/fee-collections",collection(type,fee,"300"),CASHIER).andExpect(status().isCreated());
+    }
+
+    @Test void aProposedDiscountIsAppliedOnceAndOnlyWhenChosen() throws Exception {
+        UUID type=type(DefaultTuitionFeeType.TUITION);
+        var offer=new DiscountOffer("Famille nombreuse",new Value(null,new BigDecimal("10"),null),LocalDate.of(2026,12,31),false);
+        plan(type,"Remise",tranches(PartialPaymentPolicy.ALLOWED,offer),List.of(),List.of()).andExpect(status().isCreated());
+        enroll(student).andExpect(status().isCreated());
+        UUID fee=fee(type,"Scolarité","1000");
+        form(type,student).andExpect(jsonPath("$.options[0].discountProposal.amount").value(100)).andExpect(jsonPath("$.options[0].net").value(1000));
+        var request=collection(type,fee,"500");request.put("applyProposedDiscount",true);
+        var first=mvc.perform(post(yearBase()+"/fee-collections").with(as(CASHIER)).header("Idempotency-Key","discount").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request)))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.discount").value(100)).andExpect(jsonPath("$.net").value(900)).andExpect(jsonPath("$.balance").value(400)).andReturn();
+        var replay=mvc.perform(post(yearBase()+"/fee-collections").with(as(CASHIER)).header("Idempotency-Key","discount").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request)))
+            .andExpect(status().isCreated()).andReturn();
+        assertEquals(first.getResponse().getContentAsString(),replay.getResponse().getContentAsString());
+        send(yearBase()+"/fee-collections",request,CASHIER).andExpect(status().isConflict());
+        form(type,student).andExpect(jsonPath("$.options[0].discountProposal").value(nullValue()));
+        assertEquals(new BigDecimal("900.00"),jdbc.queryForObject("SELECT SUM(amount) FROM student_payment_installments WHERE student_id=?",BigDecimal.class,student));
+    }
+
+    @Test void aDiscountCanRequireADerogation() throws Exception {
+        UUID type=type(DefaultTuitionFeeType.TUITION);
+        var offer=new DiscountOffer("Geste commercial",new Value(new BigDecimal("50"),null,null),null,true);
+        plan(type,"Remise",tranches(PartialPaymentPolicy.ALLOWED,offer),List.of(),List.of()).andExpect(status().isCreated());
+        enroll(student).andExpect(status().isCreated());
+        var request=collection(type,fee(type,"Scolarité","1000"),"500");request.put("applyProposedDiscount",true);
+        send(yearBase()+"/fee-collections",request,CASHIER).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("DISCOUNT_DEROGATION_REQUIRED")).andExpect(jsonPath("$.discountAmount").value(50));
+        request.put("derogationReason","Accord du fondateur");
+        send(yearBase()+"/fee-collections",request,MANAGER).andExpect(status().isCreated()).andExpect(jsonPath("$.net").value(950));
+    }
+
+    @Test void otherFeesNeedADescriptionAndCanRepeatAcrossAndWithinStudents() throws Exception {
+        UUID type=type(DefaultTuitionFeeType.OTHER);
+        enroll(student).andExpect(status().isCreated());
+        UUID second=students.save(school,"Koffi","Mensah").id();enroll(second).andExpect(status().isCreated());
+        form(type,student).andExpect(jsonPath("$.descriptionRequired").value(true)).andExpect(jsonPath("$.customFeeAllowed").value(true)).andExpect(jsonPath("$.options",hasSize(0)));
+        var request=collection(type,null,"15000");
+        request.put("otherFee",Map.of("amount",15000,"currency","XAF"));
+        send(yearBase()+"/fee-collections",request,MANAGER).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("FEE_DESCRIPTION_REQUIRED"));
+        request.put("otherFee",Map.of("description","Achat de tenue","amount",15000,"currency","XAF"));
+        send(yearBase()+"/fee-collections",request,CASHIER).andExpect(status().isForbidden());
+        send(yearBase()+"/fee-collections",request,MANAGER).andExpect(status().isCreated()).andExpect(jsonPath("$.balance").value(0));
+        send(yearBase()+"/fee-collections",request,MANAGER).andExpect(status().isCreated());
+        request.put("studentId",second);
+        send(yearBase()+"/fee-collections",request,MANAGER).andExpect(status().isCreated());
+        assertEquals(List.of("Achat de tenue","Achat de tenue (2)"),jdbc.queryForList("SELECT name FROM student_fee_charges WHERE student_id=? ORDER BY name",String.class,student));
+        // Un frais commun de type Autres suit la même règle, et son nom reste unique pour l'année.
+        var catalogFee=new LinkedHashMap<String,Object>(Map.of("name","APE","amount",2000,"currency","XAF","dueDate","2027-01-31","feeTypeId",type));
+        send(yearBase()+"/tuition-fees",catalogFee,MANAGER).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("FEE_DESCRIPTION_REQUIRED"));
+        catalogFee.put("description","Association des parents d'élèves");
+        send(yearBase()+"/tuition-fees",catalogFee,MANAGER).andExpect(status().isCreated()).andExpect(jsonPath("$.fee.description").value("Association des parents d'élèves"));
+        send(yearBase()+"/tuition-fees",catalogFee,MANAGER).andExpect(status().isConflict());
+    }
+
+    @Test void preRegistrationIsCollectedBeforeEnrollmentAndKeptWhenTheStudentEnrolls() throws Exception {
+        UUID type=type(DefaultTuitionFeeType.PRE_REGISTRATION);UUID fee=fee(type,"Préinscription","5000");
+        form(type,null).andExpect(jsonPath("$.nextStep").value("IDENTIFY_STUDENT")).andExpect(jsonPath("$.studentCreationAllowed").value(true));
+        form(type,student).andExpect(jsonPath("$.nextStep").value("COLLECT")).andExpect(jsonPath("$.options[0].balance").value(5000)).andExpect(jsonPath("$.options[0].chargeId").value(nullValue()));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM student_fee_charges WHERE student_id=?",Integer.class,student));
+        send(yearBase()+"/fee-collections",collection(type,fee,"5000"),CASHIER).andExpect(status().isCreated()).andExpect(jsonPath("$.balance").value(0));
+        enroll(student).andExpect(status().isCreated());
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM student_fee_charges WHERE student_id=?",Integer.class,student));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM tuition_payments WHERE student_id=?",Integer.class,student));
+    }
+
+    @Test void registrationAndTuitionRequireAnEnrollment() throws Exception {
+        UUID registration=type(DefaultTuitionFeeType.REGISTRATION),annual=type(DefaultTuitionFeeType.TUITION);
+        UUID fee=fee(registration,"Inscription","10000");
+        form(registration,student).andExpect(jsonPath("$.nextStep").value("ENROLL_STUDENT")).andExpect(jsonPath("$.studentCreationAllowed").value(true));
+        form(annual,student).andExpect(jsonPath("$.nextStep").value("ENROLL_STUDENT")).andExpect(jsonPath("$.studentCreationAllowed").value(false));
+        send(yearBase()+"/fee-collections",collection(registration,fee,"10000"),CASHIER).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ENROLLMENT_REQUIRED"));
+        mvc.perform(get(yearBase()+"/fee-collections/form").param("feeTypeId",registration.toString()).with(as("can_tuition_read"))).andExpect(status().isForbidden());
+    }
+
+    @Test void findsStudentsByNameInEitherOrderOrByNumber() throws Exception {
+        var koffi=students.save(school,"Koffi","Mensah");
+        for(String search:List.of("koffi men","MENSAH K",koffi.studentNumber().toLowerCase(Locale.ROOT))) {
+            mvc.perform(get(base()+"/students").param("search",search).with(as("can_student_read"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.content",hasSize(1))).andExpect(jsonPath("$.content[0].id").value(koffi.id().toString()));
+        }
+        mvc.perform(get(base()+"/students").param("search","%").with(as("can_student_read"))).andExpect(status().isOk()).andExpect(jsonPath("$.content",hasSize(0)));
+        mvc.perform(get(base()+"/students").param("search","x".repeat(101)).with(as("can_student_read"))).andExpect(status().isBadRequest());
+    }
+}

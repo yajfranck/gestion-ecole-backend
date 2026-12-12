@@ -71,30 +71,37 @@ public class PaymentScheduleApplicationService {
         if(command.name()==null || command.name().isBlank() || command.name().strip().length()>120) { invalid("A plan name of at most 120 characters is required"); }
         if(command.enrollmentType()!=null && !Set.of("NEW","RENEWAL").contains(command.enrollmentType())) { invalid("enrollmentType must be NEW or RENEWAL"); }
         if(command.academicYearId()!=null) { years.findByIdAndEstablishmentId(command.academicYearId(),school).filter(AcademicYear::enabled).orElseThrow(TuitionNotFoundException::new); }
-        if(command.schoolClassId()!=null) { classes.findByIdAndEstablishmentId(command.schoolClassId(),school).orElseThrow(TuitionNotFoundException::new); }
+        List<UUID> classIds=targets(command.schoolClassIds(),"schoolClassIds"), studentIds=targets(command.studentIds(),"studentIds");
+        classIds.forEach(id->classes.findByIdAndEstablishmentId(id,school).orElseThrow(TuitionNotFoundException::new));
+        studentIds.forEach(id->requireStudent(school,id));
         if(command.feeId()!=null) {
             if(command.academicYearId()==null) { invalid("academicYearId is required with feeId"); }
             var fee=tuition.findFee(command.feeId(),school,command.academicYearId()).filter(TuitionFee::enabled).orElseThrow(TuitionNotFoundException::new);
             if(!Objects.equals(fee.feeTypeId(),command.feeTypeId())) { invalid("The plan fee type must match the selected fee"); }
-            manager.calculate(fee,new Plan(null,school,command.feeTypeId(),command.feeId(),command.academicYearId(),command.schoolClassId(),command.enrollmentType(),command.name(),1,null,false,true,command.terms(),clock.instant(),actor.username()),null,manager.today(school),school,null);
+            manager.calculate(fee,new Plan(null,school,command.feeTypeId(),command.feeId(),command.academicYearId(),classIds,studentIds,command.enrollmentType(),command.name(),1,null,false,true,command.terms(),clock.instant(),actor.username()),null,manager.today(school),school,null);
         }
         PaymentScheduleCalculator.validateTerms(command.terms());
         int version=1;
         if(command.replacesPlanId()!=null) {
             var old=repository.plan(school,command.replacesPlanId()).orElseThrow(TuitionNotFoundException::new);
             if(!old.enabled() || !Objects.equals(old.feeTypeId(),command.feeTypeId()) || !Objects.equals(old.feeId(),command.feeId())
-                || !Objects.equals(old.academicYearId(),command.academicYearId()) || !Objects.equals(old.schoolClassId(),command.schoolClassId())
+                || !Objects.equals(old.academicYearId(),command.academicYearId())
                 || !Objects.equals(old.enrollmentType(),command.enrollmentType())) { throw new TuitionConflictException(); }
             version=old.version()+1;
             repository.disablePlan(school,old.id());
         }
         if(command.defaultPlan() && repository.plans(school).stream().anyMatch(p->p.enabled() && p.defaultPlan()
             && Objects.equals(p.feeTypeId(),command.feeTypeId()) && Objects.equals(p.feeId(),command.feeId())
-            && Objects.equals(p.academicYearId(),command.academicYearId()) && Objects.equals(p.schoolClassId(),command.schoolClassId())
+            && Objects.equals(p.academicYearId(),command.academicYearId()) && Set.copyOf(p.schoolClassIds()).equals(Set.copyOf(classIds)) && Set.copyOf(p.studentIds()).equals(Set.copyOf(studentIds))
             && Objects.equals(p.enrollmentType(),command.enrollmentType()))) { throw new TuitionConflictException(); }
-        var plan=new Plan(UUID.randomUUID(),school,command.feeTypeId(),command.feeId(),command.academicYearId(),command.schoolClassId(),
+        var plan=new Plan(UUID.randomUUID(),school,command.feeTypeId(),command.feeId(),command.academicYearId(),classIds,studentIds,
             command.enrollmentType(),command.name().strip(),version,command.replacesPlanId(),command.defaultPlan(),true,command.terms(),clock.instant(),actor.username());
         repository.savePlan(plan); return plan;
+    }
+    private static List<UUID> targets(List<UUID> ids,String field) {
+        if(ids==null) { return List.of(); }
+        if(ids.stream().anyMatch(Objects::isNull) || new HashSet<>(ids).size()!=ids.size()) { invalid(field+" must contain unique non-null IDs"); }
+        return List.copyOf(ids);
     }
     @Transactional public void disablePlan(UUID school,UUID id,EmployeeActor actor) {
         requireSchool(school,actor); establishments.findByIdForUpdate(school).orElseThrow(TuitionNotFoundException::new);
@@ -127,9 +134,9 @@ public class PaymentScheduleApplicationService {
                 result.add(new FeePreview(fee,appliedPlan,frozen.get().planId(),calculation,false,false,true));
                 continue;
             }
-            var allowedPlans=manager.applicablePlans(school,fee,command.schoolClassId(),type);
+            var allowedPlans=manager.applicablePlans(school,fee,command.schoolClassId(),command.studentId(),type);
             boolean selectionRequired=(selection==null || selection.paymentPlanId()==null) && allowedPlans.size()>1 && allowedPlans.stream().noneMatch(Plan::defaultPlan);
-            Plan plan=selectionRequired?null:manager.choosePlan(school,fee,command.schoolClassId(),type,selection,true);
+            Plan plan=selectionRequired?null:manager.choosePlan(school,fee,command.schoolClassId(),command.studentId(),type,selection,true);
             var calculation=selectionRequired?null:manager.calculate(fee,plan,selection,manager.today(school),school,null);
             result.add(new FeePreview(fee,allowedPlans,plan==null?null:plan.id(),calculation,
                 plan!=null && plan.terms().deferralApprovalRequired() && calculation.requiredAtEnrollment().compareTo(calculation.net())<0,selectionRequired,false));
@@ -247,14 +254,14 @@ public class PaymentScheduleApplicationService {
         for(var entry:entries) {
             BigDecimal part=sum(entry.getValue().stream().map(PaymentScheduleManager.AllocationInput::amount).toList());
             var paid=command.useCredit()?recorder.recordCredit(school,student,entry.getKey(),part,command.reference(),actor.username(),entry.getValue())
-                :recorder.record(school,student,entry.getKey(),part,command.paymentMethodCode(),command.reference(),actor.username(),entry.getValue(),command.description());
+                :recorder.record(school,student,entry.getKey(),part,command.paymentMethodCode(),command.reference(),actor.username(),entry.getValue(),command.description(),command.derogationReason());
             payments.add(paid.payment());
         }
         if(command.useCredit()) { repository.credit(new Credit(UUID.randomUUID(),school,student,currency,amount.negate(),"APPLY",receipt,"Credit applied to payment schedules",actor.username(),clock.instant())); }
         if(remaining.signum()>0) { repository.credit(new Credit(UUID.randomUUID(),school,student,currency,remaining,"DEPOSIT",receipt,"Explicitly accepted overpayment",actor.username(),clock.instant())); }
         return new BatchResult(UUID.randomUUID(),receipt,amount,amount.subtract(remaining),remaining,currency,command.useCredit(),List.copyOf(payments));
     }
-    private <T> T idempotent(UUID school,UUID student,String key,Object request,Class<T> resultType,Supplier<T> action) {
+    <T> T idempotent(UUID school,UUID student,String key,Object request,Class<T> resultType,Supplier<T> action) {
         if(key==null || key.isBlank() || key.length()>100) { invalid("An Idempotency-Key of at most 100 characters is required"); }
         repository.lockStudent(school,student);
         String hash;
@@ -316,17 +323,7 @@ public class PaymentScheduleApplicationService {
                     } else { net=paid; }
                     if(net.compareTo(paid)<0 || net.compareTo(charge.amount())>0) { throw new TuitionConflictException(); }
                     BigDecimal reduction=charge.amount().subtract(net);
-                    List<Installment> descending=before.stream().filter(i->i.lifecycle().equals("ACTIVE"))
-                        .sorted(Comparator.comparing(Installment::dueOn,Comparator.nullsLast(Comparator.naturalOrder())).thenComparingInt(Installment::order).reversed()).toList();
-                    for(var item:descending) {
-                        BigDecimal part=reduction.min(item.balance());
-                        if(part.signum()<=0) { continue; }
-                        BigDecimal amount=item.amount().subtract(part);
-                        String lifecycle=amount.compareTo(item.paid())==0?(command.kind()==PaymentScheduleCommands.AdjustmentKind.CANCEL?"CANCELLED":"WAIVED"):item.lifecycle();
-                        repository.updateInstallment(item.id(),amount,item.dueOn(),item.graceEndsOn(),lifecycle,item.deferred(),amount.compareTo(item.paid())==0?clock.instant():item.settledAt());
-                        reduction=reduction.subtract(part);
-                    }
-                    if(reduction.signum()!=0) { throw new TuitionConflictException(); }
+                    manager.reduceBalance(charge,before,reduction,command.kind()==PaymentScheduleCommands.AdjustmentKind.CANCEL?"CANCELLED":"WAIVED");
                     tuition.updateChargeAmount(chargeId,net);
                     String lifecycle=command.kind()==PaymentScheduleCommands.AdjustmentKind.DISCOUNT?"ACTIVE":command.kind()==PaymentScheduleCommands.AdjustmentKind.CANCEL?"CANCELLED":"WAIVED";
                     repository.updateSchedule(chargeId,schedule.grossAmount().subtract(net),schedule.minimumAtEnrollment().min(net),lifecycle);
@@ -452,12 +449,17 @@ public class PaymentScheduleApplicationService {
     }
     @Transactional public TuitionPayment singlePayment(UUID school,UUID year,UUID student,UUID charge,String key,
         BigDecimal amount,String method,String reference,String description,EmployeeActor actor) {
+        return singlePayment(school,year,student,charge,key,amount,method,reference,description,null,actor);
+    }
+    @Transactional public TuitionPayment singlePayment(UUID school,UUID year,UUID student,UUID charge,String key,
+        BigDecimal amount,String method,String reference,String description,String derogationReason,EmployeeActor actor) {
         requireYear(school,year,actor);requireStudent(school,student);
         var payload=new ArrayList<Object>(Arrays.asList("SINGLE_PAYMENT",year,charge,amount,method,reference));
         if(description!=null) { payload.add(description); }
+        if(derogationReason!=null) { payload.add(Map.of("derogationReason",derogationReason)); }
         return idempotent(school,student,key,payload,TuitionPayment.class,()->{
             tuition.findCharge(charge,school,student,year).orElseThrow(TuitionNotFoundException::new);
-            return recorder.record(school,student,charge,amount,method,reference,actor.username(),List.of(),description).payment();
+            return recorder.record(school,student,charge,amount,method,reference,actor.username(),List.of(),description,derogationReason).payment();
         });
     }
 

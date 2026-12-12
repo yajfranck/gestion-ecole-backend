@@ -1001,6 +1001,8 @@ Le corps accepte aussi `paymentTerms` (facultatif), de la forme `PaymentPlanTerm
 
 Exemple de règlement intégré : `"paymentTerms":{"mode":"DEFERRED","chargeMode":"ANNUAL","installments":[{"label":"Solde","due":{"anchor":"FIXED","date":"2026-10-31"}}]}`.
 
+ `description` (500 caractères maximum) est facultative, sauf pour le type système `AUTRES` (`400`, `code: FEE_DESCRIPTION_REQUIRED`). Elle distingue les achats divers (tenues, APE) et figure dans les réponses.
+
  Le corps JSON contient `name` (non vide, 120 caractères maximum), `feeTypeId` (UUID d’un type actif de cet établissement), `amount` (strictement positif, au plus 10 chiffres avant et 2 après la virgule), `currency` (3 lettres, normalisées en majuscules) et `dueDate` (date ISO comprise dans l’année scolaire).
 
 La sélection facultative détermine la portée :
@@ -1041,7 +1043,7 @@ Requiert `can_tuition_outstanding_read`. Retourne toutes les créances avec un s
 
 ### `POST /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/tuition-fees/{chargeId}/payments`
 
-Requiert `can_payment_record`. Enregistre un paiement partiel ou total avec une méthode configurée pour l’établissement. Le serveur attribue le numéro de reçu et l’horodatage; une référence externe est facultative.
+Requiert `can_payment_record`. Enregistre un paiement partiel ou total avec une méthode configurée pour l’établissement. Si le modèle de paiement de la créance refuse ou encadre les versements inférieurs au montant attendu, les règles et codes de la section « Encaissement par type de frais » s’appliquent ; `derogationReason` exige alors `can_payment_schedule_override`. Le serveur attribue le numéro de reçu et l’horodatage; une référence externe est facultative.
 
 ```json
 {
@@ -1112,7 +1114,7 @@ Les élèves sont gérés par établissement par des employés autorisés. Le nu
 
 Requiert `can_student_read`. Retourne une page des élèves actifs de l’établissement, triés par nom, prénom et numéro. Le service vérifie le périmètre du responsable.
 
-Paramètres de requête facultatifs : `page` (entier ≥ 0, défaut `0`) et `size` (1 à 100, défaut `20`). Exemple : `GET .../students?page=1&size=2`.
+Paramètres de requête facultatifs : `page` (entier ≥ 0, défaut `0`), `size` (1 à 100, défaut `20`) et `search` (100 caractères maximum, sinon `400`), qui filtre sur le nom complet dans les deux ordres ou sur le numéro, sans tenir compte de la casse. Exemple : `GET .../students?search=diallo aw&page=0&size=10`.
 
 Réponse `200 OK` :
 
@@ -1721,6 +1723,8 @@ Ce tableau décrit le contrôle fonctionnel de chaque méthode. Les sections pr�
 | GET | `/api/v1/user` | `hasAuthority('can_user_read')` |
 | GET | `/api/v1/role` | `hasAuthority('can_platform_role_read')` |
 | GET | `/api/v1/permission` | `hasAuthority('can_permission_read')` |
+| GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/fee-collections/form` | `hasAuthority('can_payment_record') and hasAuthority('can_tuition_read')` |
+| POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/fee-collections` | `hasAuthority('can_payment_record')`, plus `can_tuition_create` avec `otherFee` et `can_payment_schedule_override` avec `derogationReason` |
 | GET | `/api/v1/establishments/{establishmentId}/students` | `hasAuthority('can_student_read')` |
 | POST | `/api/v1/establishments/{establishmentId}/students` | `hasAuthority('can_student_create')` |
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/enrollment-certificate/pdf` | `hasAuthority('can_enrollment_certificate_read')` |
@@ -1786,13 +1790,13 @@ Erreurs communes : corps/date/UUID invalide `400`, JWT absent/invalide `401`, pe
 
 ### `GET /api/v1/establishments/{establishmentId}/payment-plans`
 
-Permission `can_payment_plan_read`. Aucun corps ni filtre. Réponse `200` : tableau de toutes les versions du catalogue de l’établissement, triées de la plus récente à la plus ancienne. Une version contient `id`, `establishmentId`, `feeTypeId`, `feeId`, `academicYearId`, `schoolClassId`, `enrollmentType`, `name`, `version`, `replacesPlanId`, `defaultPlan`, `enabled`, `terms`, `createdAt`, `createdBy`. Les versions désactivées restent consultables pour expliquer les échéanciers historiques.
+Permission `can_payment_plan_read`. Aucun corps ni filtre. Réponse `200` : tableau de toutes les versions du catalogue de l’établissement, triées de la plus récente à la plus ancienne. Une version contient `id`, `establishmentId`, `feeTypeId`, `feeId`, `academicYearId`, `schoolClassIds`, `studentIds`, `schoolClassId` (compatibilité : la classe si elle est seule, sinon `null`), `enrollmentType`, `name`, `version`, `replacesPlanId`, `defaultPlan`, `enabled`, `terms`, `createdAt`, `createdBy`. Les versions désactivées restent consultables pour expliquer les échéanciers historiques.
 
 ### `POST /api/v1/establishments/{establishmentId}/payment-plans`
 
-Permission `can_payment_plan_create`. Réponse `201` avec la version créée. `feeTypeId` est obligatoire et désigne un type actif. `name` est non vide, 120 caractères maximum. Les spécialisations facultatives `feeId`, `academicYearId`, `schoolClassId`, `enrollmentType` (`NEW` ou `RENEWAL`) sont cumulatives. `academicYearId` est obligatoire avec `feeId`, et le type doit correspondre à ce frais. `defaultPlan` vaut `false` par défaut. Un seul défaut actif est autorisé pour une même combinaison de portées (`409` en cas de doublon).
+Permission `can_payment_plan_create`. Réponse `201` avec la version créée. `feeTypeId` est obligatoire et désigne un type actif. `name` est non vide, 120 caractères maximum. Les spécialisations facultatives `feeId`, `academicYearId`, `schoolClassIds` (200 maximum), `studentIds` (500 maximum) et `enrollmentType` (`NEW` ou `RENEWAL`) sont cumulatives. Classes et élèves forment une union : le modèle vaut pour un élève de l’une des classes ou nommé ; deux listes vides visent tous les élèves. L’ancien `schoolClassId` reste accepté sans `schoolClassIds`. Une classe ou un élève d’un autre établissement donne `404`. `academicYearId` est obligatoire avec `feeId`, et le type doit correspondre à ce frais. `defaultPlan` vaut `false` par défaut. Un seul défaut actif est autorisé pour une même combinaison de portées (`409` en cas de doublon).
 
-Une modification crée une version avec `replacesPlanId` : la version précédente doit être active, du même établissement et des mêmes portées. Elle est désactivée pour les nouveaux choix dans la même transaction, sans modifier les échéanciers existants. Une nouvelle branche concurrente de version est refusée.
+Une modification crée une version avec `replacesPlanId` : la version précédente doit être active, du même établissement, avec les mêmes type, frais, année et type d’inscription ; les classes et les élèves ciblés peuvent changer. Elle est désactivée pour les nouveaux choix dans la même transaction, sans modifier les échéanciers existants. Une nouvelle branche concurrente de version est refusée.
 
 Exemple d’acompte et de trois tranches, pour une grille à 300 000 :
 
@@ -1828,6 +1832,8 @@ Chaque tranche `installments` contient `label` (1–120 caractères), `value`, `
 
 Règles de date `due`/`depositDate` : `{"anchor":"FIXED","date":"2027-01-15"}` ou `{"anchor":"ENROLLMENT","offsetDays":30}`. Ancres relatives : `ENROLLMENT`, `SCHOOL_START`, `CONFIRMATION`, `FIRST_INSTALLMENT`, `PREVIOUS_INSTALLMENT`, `DEPOSIT_PAYMENT` ; décalage entre -3660 et 3660 jours. La première tranche ne peut pas se référencer elle-même. La date relative au dépôt reste `null` tant que celui-ci n’est pas intégralement réglé, puis est fixée lors de son règlement. La date de fin de grâce reste également `null` en attente de l’ancre.
 
+`partialPaymentPolicy` fixe le sort d’un versement inférieur au montant attendu : `ALLOWED` (défaut, comportement historique), `DEROGATION_REQUIRED` ou `REFUSED`. `discountOffer` propose une remise : `label` (120 caractères), `value` (montant ou pourcentage du total, strictement positif), `validUntil` facultatif, `derogationRequired` (défaut `false`). La remise n’est jamais appliquée sans choix explicite et ne l’est qu’une fois ; elle réduit les dernières tranches.
+
 Pour `PERIODIC`, préciser `periodicity` (`WEEKLY`, `MONTHLY`, `QUARTERLY`, `SEMIANNUAL`, `CUSTOM`), `startsOn`, `endsOn`, éventuellement `installmentCount` (1–500), `paymentDay` (1–31). Les jours inexistants sont ramenés au dernier jour valide du mois sans décaler les mois suivants. En `CUSTOM`, les dates fixes ordonnées et uniques viennent des items ; leurs valeurs sont soit toutes fournies, soit toutes omises pour une répartition égale. La plage doit contenir le nombre d’échéances demandé.
 
 ### `DELETE /api/v1/establishments/{establishmentId}/payment-plans/{planId}`
@@ -1836,19 +1842,53 @@ Permission `can_payment_plan_delete`. Aucun corps. Réponse `204`, sans corps. D
 
 ### `POST /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollment-finance/preview`
 
-Permission `can_payment_schedule_read`. Prévisualisation sans écriture. Corps : `studentId`, `schoolClassId`, `financialSelections` facultatif (100 maximum). Chaque sélection contient `feeId`, éventuellement `paymentPlanId`, `discountAmount`, `approveDeferral`, `overrideMinimum`, `reason`. Les remises et demandes de dérogation doivent être justifiées. L’aperçu ne confère aucune autorisation de les enregistrer.
+Permission `can_payment_schedule_read`. Prévisualisation sans écriture. Corps : `studentId`, `schoolClassId`, `financialSelections` facultatif (100 maximum). Chaque sélection contient `feeId`, éventuellement `paymentPlanId`, `discountAmount`, `approveDeferral`, `overrideMinimum`, `reason`, `applyProposedDiscount`. Ce dernier applique la remise du modèle ; si elle exige une dérogation, la réponse est `409 DISCOUNT_DEROGATION_REQUIRED` et il faut utiliser `discountAmount` avec `reason`. Les remises et demandes de dérogation doivent être justifiées. L’aperçu ne confère aucune autorisation de les enregistrer.
 
 ```json
 {"studentId":"66666666-6666-4666-8666-666666666666","schoolClassId":"77777777-7777-4777-8777-777777777777","financialSelections":[]}
 ```
 
-Réponse `200` : `studentId`, `academicYearId`, `fees`. Chaque élément contient `fee` (grille), `allowedPlans` (versions actives compatibles), `selectedPlanId`, `calculation` (`gross`, `discount`, `net`, `requiredAtEnrollment`, `installments`), `approvalRequired`, `selectionRequired`, `locked`. Une créance déjà configurée expose `locked=true` : son échéancier et ses paiements antérieurs sont conservés ; l’inscription ne peut pas remplacer cette configuration. Sans choix et avec plusieurs modalités sans défaut, `selectionRequired=true` et `calculation=null` ; sélectionner un modèle puis refaire l’aperçu. Chaque échéance calculée expose ordre, libellé, montant, date, grâce, condition de confirmation et marqueur d’acompte. Le défaut le plus spécifique est préféré : grille, année, classe, type d’inscription. `NEW`/`RENEWAL` est déterminé depuis les inscriptions existantes, sans reprendre les impayés d’une année précédente.
+Réponse `200` : `studentId`, `academicYearId`, `fees`. Chaque élément contient `fee` (grille), `allowedPlans` (versions actives compatibles), `selectedPlanId`, `calculation` (`gross`, `discount`, `net`, `requiredAtEnrollment`, `installments`), `approvalRequired`, `selectionRequired`, `locked`. Une créance déjà configurée expose `locked=true` : son échéancier et ses paiements antérieurs sont conservés ; l’inscription ne peut pas remplacer cette configuration. Sans choix et avec plusieurs modalités sans défaut, `selectionRequired=true` et `calculation=null` ; sélectionner un modèle puis refaire l’aperçu. Chaque échéance calculée expose ordre, libellé, montant, date, grâce, condition de confirmation et marqueur d’acompte. Le défaut le plus spécifique est préféré : élève nommé, grille, année, classe, type d’inscription. `NEW`/`RENEWAL` est déterminé depuis les inscriptions existantes, sans reprendre les impayés d’une année précédente.
 
 ### Extension du `POST .../enrollments` existant
 
 Le corps accepte désormais `financialSelections`, de la même forme que l’aperçu. Les versements initiaux restent dans `payments`. `can_enrollment_create` reste obligatoire ; tout versement exige aussi `can_payment_record`. Une remise, l’approbation d’un report ou `overrideMinimum:true` exige `can_payment_schedule_override` et un motif. La permission est vérifiée côté serveur même si les champs sont modifiés hors interface.
 
 L’inscription, les créances, leurs modalités figées, les échéances et les versements sont enregistrés dans une seule transaction. Une modalité différée peut autoriser zéro paiement immédiat ; un acompte obligatoire doit être payé. `acceptAdvance` ne contourne pas le minimum d’une modalité configurée. Sans modalité, le fonctionnement historique est conservé : paiement intégral, ou avance explicitement acceptée et positive. Les paiements préexistants sont reconnus sans doublon. Une condition non satisfaite renvoie `409` avec `code: ENROLLMENT_PAYMENT_REQUIRED` et `unpaidFeeIds`. La réponse `201` conserve les reçus et expose `status: ACTIVE`. Une liste de choix avec doublons ou une modalité incohérente renvoie `400` ; une sélection étrangère au contexte renvoie `404`.
+
+### Encaissement par type de frais
+
+Point d’entrée unique de la caisse. Le contrat destiné au client web, avec le parcours complet, est dans [docs/contrat-api-encaissements.md](docs/contrat-api-encaissements.md).
+
+### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/fee-collections/form`
+
+Permissions `can_payment_record` et `can_tuition_read`. Sans écriture. Paramètres : `feeTypeId` obligatoire ; `studentId`, `schoolClassId` (classe envisagée avant inscription) et `paymentPlanId` facultatifs.
+
+Réponse `200` : type de frais, `nextStep`, `studentCreationAllowed` (préinscription et inscription), `descriptionRequired`, `customFeeAllowed` (type `AUTRES` et élève inscrit), `studentId`, `enrollmentId`, `schoolClassId` et `options`. `nextStep` vaut `IDENTIFY_STUDENT` sans élève, `ENROLL_STUDENT` si une inscription active est nécessaire, `COLLECT` sinon. Seule la préinscription s’encaisse avant l’inscription ; une créance déjà ouverte reste réglable.
+
+Chaque option expose `feeId`, `chargeId` (`null` avant le premier versement), `name`, `description`, `currency`, `allowedPlans`, `selectedPlanId`, `selectionRequired`, `gross`, `discount`, `net`, `paid`, `balance`, `expectedAmount`, `partialPaymentPolicy`, `discountProposal`, `installments` restantes et `paymentEligibility`. Avec plusieurs modèles sans défaut, `selectionRequired=true` et les montants calculés sont `null`. `expectedAmount` est le reste de la plus proche échéance non soldée, ou le minimum d’inscription encore dû s’il est plus faible.
+
+### `POST /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/fee-collections`
+
+Permission `can_payment_record`, plus `can_tuition_create` avec `otherFee` et `can_payment_schedule_override` avec `derogationReason`. En-tête `Idempotency-Key` obligatoire. Corps : `studentId`, `feeTypeId`, exactement un de `feeId` ou `otherFee` (`description`, `amount`, `currency`, `dueDate` facultative), `schoolClassId` et `paymentPlanId` facultatifs, `amount`, `paymentMethodCode`, `reference` (120), `description` (500, obligatoire pour `OTHER`), `applyProposedDiscount`, `derogationReason` (1000).
+
+```json
+{"studentId":"66666666-6666-4666-8666-666666666666","feeTypeId":"44444444-4444-4444-8444-444444444444","feeId":"55555555-5555-4555-8555-555555555555","amount":100000,"paymentMethodCode":"CASH"}
+```
+
+Réponse `201` : `feeId`, `chargeId`, `discount`, `net`, `totalPaid`, `balance`, `payment` (avec `receiptNumber`). La créance manquante, son échéancier, le frais « Autres », la remise et le paiement sont enregistrés dans une seule transaction.
+
+| Statut | `code` | Cause |
+|---|---|---|
+| `400` | `FEE_DESCRIPTION_REQUIRED` | Frais « Autres » sans description |
+| `400` | `PAYMENT_DESCRIPTION_REQUIRED` | Moyen `OTHER` sans description |
+| `409` | `PARTIAL_PAYMENT_REFUSED` | Montant inférieur à `expectedAmount`, sans dérogation possible |
+| `409` | `PAYMENT_DEROGATION_REQUIRED` | Montant inférieur à `expectedAmount`, motif requis |
+| `409` | `DISCOUNT_DEROGATION_REQUIRED` | Remise soumise à dérogation ; `discountAmount` indiqué |
+| `409` | `ENROLLMENT_REQUIRED` | Inscription active nécessaire |
+| `409` | `PAYMENT_ORDER_BLOCKED` | Frais prioritaires à régler avant |
+
+Une dérogation de versement est tracée dans les événements de l’échéancier sous `PARTIAL_PAYMENT_DEROGATION`, avec motif et auteur.
 
 ### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/payment-installments`
 
@@ -1870,7 +1910,7 @@ Permission `can_payment_record`. En-tête `Idempotency-Key` obligatoire. Corps :
 {"amount":150000,"currency":"XAF","paymentMethodCode":"CASH","reference":"Caisse 42"}
 ```
 
-Sans affectation, le versement est ventilé sur les échéances non soldées de l’année, par ancienneté, y compris les futures. Un paiement partiel est permis. Pour affecter manuellement, fournir `allocations:[{"installmentId":"...","amount":75000}]` ; `can_payment_allocate` est alors également exigée. Les identifiants doivent être uniques et appartenir aux créances de cet élève, de cette année et de cette devise.
+Sans affectation, le versement est ventilé sur les échéances non soldées de l’année, par ancienneté, y compris les futures. Un paiement partiel est permis lorsque le modèle de chaque créance l’accepte ; `derogationReason` (1000 caractères, `can_payment_schedule_override`) lève une exigence de dérogation, jamais un refus. L’utilisation d’un crédit n’est pas soumise à cette règle. Pour affecter manuellement, fournir `allocations:[{"installmentId":"...","amount":75000}]` ; `can_payment_allocate` est alors également exigée. Les identifiants doivent être uniques et appartenir aux créances de cet élève, de cette année et de cette devise.
 
 Réponse `201` : `id`, `receiptNumber` du lot, `receivedAmount`, `appliedAmount`, `creditedAmount`, `currency`, `fromCredit`, `payments` (reçus par créance). Une même transaction peut régler plusieurs échéances et plusieurs créances. Un dépassement de solde est refusé avec `409`, sauf acceptation explicite du trop-perçu : la part non affectée devient un crédit traçable. `useCredit:true` utilise le crédit existant dans la même devise, sans nouveau règlement en caisse et sans `paymentMethodCode` externe. Un crédit insuffisant ou un trop-perçu à partir de crédit est refusé.
 

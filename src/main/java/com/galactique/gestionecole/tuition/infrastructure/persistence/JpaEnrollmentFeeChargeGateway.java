@@ -125,9 +125,11 @@ public class JpaEnrollmentFeeChargeGateway implements EnrollmentFeeChargeGateway
             }
 			for (EnrollmentPaymentInput input : orderedPayments) {
 				var charge = chargesByFee.get(input.feeId());
+				var selection = selections.get(input.feeId());
+				String derogation = selection != null && (selection.overrideMinimum() || selection.approveDeferral()) ? selection.reason() : null;
 				var result = paymentRecorder.record(enrollment.establishmentId(), enrollment.studentId(), charge.id(),
 					input.amount(), input.paymentMethodCode(), input.reference(), actor.username(),
-                        schedules.enrollmentAllocations(enrollment.establishmentId(),enrollment.studentId(),charge.id(),input.amount()), input.description());
+                        schedules.enrollmentAllocations(enrollment.establishmentId(),enrollment.studentId(),charge.id(),input.amount()), input.description(), derogation);
 				var payment = result.payment();
 				receipts.add(new EnrollmentPaymentReceipt(payment.id(), input.feeId(), charge.id(), payment.receiptNumber(),
 					payment.amount(), payment.currency(), payment.paymentMethodCode(), payment.paymentMethodName(),

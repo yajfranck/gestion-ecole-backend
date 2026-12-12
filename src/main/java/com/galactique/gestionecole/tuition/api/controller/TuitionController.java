@@ -93,7 +93,7 @@ public class TuitionController {
 		@Valid @RequestBody CreateTuitionFeeRequest request, Authentication authentication) {
 		return FeeCreationResponse.from(tuitionApplicationService.createFee(establishmentId, academicYearId,
 			new CreateTuitionFeeCommand(request.name(), request.amount(), request.currency(), request.dueDate(),
-				request.feeTypeId(), request.schoolClassId(), request.studentId(), request.schoolClassIds(), request.paymentTerms()), toActor(authentication)));
+				request.feeTypeId(), request.schoolClassId(), request.studentId(), request.schoolClassIds(), request.paymentTerms(), request.description()), toActor(authentication)));
 	}
 
 	@PostMapping("/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/{feeId}/apply")
@@ -121,7 +121,7 @@ public class TuitionController {
 	}
 
 	@PostMapping("/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/tuition-fees/{chargeId}/payments")
-	@PreAuthorize("hasAuthority('can_payment_record')")
+	@PreAuthorize("hasAuthority('can_payment_record') and (#request.derogationReason() == null or hasAuthority('can_payment_schedule_override'))")
 	@ResponseStatus(HttpStatus.CREATED)
 	public TuitionPaymentResponse recordPayment(@PathVariable UUID establishmentId, @PathVariable UUID academicYearId, @PathVariable UUID studentId,
 		@PathVariable UUID chargeId, @Valid @RequestBody RecordTuitionPaymentRequest request,
@@ -129,10 +129,10 @@ public class TuitionController {
 		Authentication authentication) {
         if (key != null) {
             return TuitionPaymentResponse.from(paymentSchedules.singlePayment(establishmentId,academicYearId,studentId,chargeId,key,
-                request.amount(),request.paymentMethodCode(),request.reference(),request.description(),toActor(authentication)));
+                request.amount(),request.paymentMethodCode(),request.reference(),request.description(),request.derogationReason(),toActor(authentication)));
         }
 		return TuitionPaymentResponse.from(tuitionApplicationService.recordPayment(establishmentId, academicYearId,
-			studentId, chargeId, request.amount(), request.paymentMethodCode(), request.reference(), request.description(), toActor(authentication)).payment());
+			studentId, chargeId, request.amount(), request.paymentMethodCode(), request.reference(), request.description(), request.derogationReason(), toActor(authentication)).payment());
 	}
 
 	@GetMapping("/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/payments/{paymentId}/receipt")

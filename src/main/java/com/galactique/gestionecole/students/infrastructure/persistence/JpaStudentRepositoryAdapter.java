@@ -67,6 +67,18 @@ public class JpaStudentRepositoryAdapter implements StudentRepository {
 
 	@Override
 	@Transactional(readOnly = true)
+	public StudentPage searchByEstablishmentId(UUID establishmentId, String search, int page, int size) {
+		// Les jokers saisis sont recherchés littéralement.
+		String pattern = "%" + search.toLowerCase(java.util.Locale.ROOT)
+			.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+		var result = jpaRepository.search(establishmentId, pattern,
+			PageRequest.of(page, size, Sort.by("lastName", "firstName", "studentNumber")));
+		return new StudentPage(result.getContent().stream().map(this::toDomain).toList(), page, size,
+			result.getTotalElements());
+	}
+
+	@Override
+	@Transactional(readOnly = true)
 	public List<Student> findActiveByEstablishmentIdAndIds(UUID establishmentId, List<UUID> studentIds) {
 		if (studentIds.isEmpty()) {
 			return List.of();

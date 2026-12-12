@@ -52,6 +52,8 @@ public class TuitionFeeEntity {
 	private List<TuitionFeeClassTarget> schoolClasses = new ArrayList<>();
 	@Column
 	private UUID studentId;
+	@Column(length = 500)
+	private String description;
 	@Column(nullable = false)
 	private boolean enabled = true;
 	@Column(nullable = false, updatable = false)
@@ -74,6 +76,7 @@ public class TuitionFeeEntity {
 			.map(id -> new TuitionFeeClassTarget(draft.establishmentId(), draft.academicYearId(), id))
 			.collect(java.util.stream.Collectors.toCollection(ArrayList::new));
 		studentId = draft.studentId();
+		description = draft.description();
 	}
 
 	@PrePersist
@@ -93,6 +96,6 @@ public class TuitionFeeEntity {
 		return new TuitionFee(id, establishmentId, academicYearId, feeTypeId, feeTypeCode, feeTypeName,
 			name, amount, currency,
 			dueDate, schoolClasses.stream().map(TuitionFeeClassTarget::getSchoolClassId).sorted().toList(),
-			studentId, enabled, createdAt);
+			studentId, enabled, createdAt, description);
 	}
 }

@@ -20,6 +20,7 @@ import com.galactique.gestionecole.students.domain.StudentRepository;
 @Service
 public class StudentApplicationService {
 	private static final int MAX_PAGE_SIZE = 100;
+	private static final int MAX_SEARCH_LENGTH = 100;
 
 	private final StudentRepository studentRepository;
 	private final EmployeeApplicationService employeeApplicationService;
@@ -51,12 +52,18 @@ public class StudentApplicationService {
 	}
 
 	@Transactional(readOnly = true)
-	public StudentPage findPage(UUID establishmentId, int page, int size, EmployeeActor actor) {
+	public StudentPage findPage(UUID establishmentId, String search, int page, int size, EmployeeActor actor) {
 		requireAccessibleEstablishment(establishmentId, actor);
 		if (page < 0 || size < 1 || size > MAX_PAGE_SIZE) {
 			throw new InvalidStudentPageException();
 		}
-		return studentRepository.findPageByEstablishmentId(establishmentId, page, size);
+		if (search == null || search.isBlank()) {
+			return studentRepository.findPageByEstablishmentId(establishmentId, page, size);
+		}
+		if (search.strip().length() > MAX_SEARCH_LENGTH) {
+			throw new InvalidStudentPageException();
+		}
+		return studentRepository.searchByEstablishmentId(establishmentId, search.strip(), page, size);
 	}
 
 	@Transactional(readOnly = true)

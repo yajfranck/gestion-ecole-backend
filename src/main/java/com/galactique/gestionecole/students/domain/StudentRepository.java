@@ -15,6 +15,9 @@ public interface StudentRepository {
 
 	StudentPage findPageByEstablishmentId(UUID establishmentId, int page, int size);
 
+	/** Recherche dans le nom complet (deux ordres) et le numéro, sans tenir compte de la casse. */
+	StudentPage searchByEstablishmentId(UUID establishmentId, String search, int page, int size);
+
 	List<Student> findActiveByEstablishmentIdAndIds(UUID establishmentId, List<UUID> studentIds);
 
 	Optional<Student> findByIdAndEstablishmentId(UUID studentId, UUID establishmentId);

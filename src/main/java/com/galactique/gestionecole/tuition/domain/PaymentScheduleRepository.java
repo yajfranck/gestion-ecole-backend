@@ -9,8 +9,21 @@ import java.util.UUID;
 
 public interface PaymentScheduleRepository {
     record Plan(UUID id, UUID establishmentId, UUID feeTypeId, UUID feeId, UUID academicYearId,
-        UUID schoolClassId, String enrollmentType, String name, int version, UUID replacesPlanId,
-        boolean defaultPlan, boolean enabled, PaymentPlanTerms terms, Instant createdAt, String createdBy) { }
+        List<UUID> schoolClassIds, List<UUID> studentIds, String enrollmentType, String name, int version, UUID replacesPlanId,
+        boolean defaultPlan, boolean enabled, PaymentPlanTerms terms, Instant createdAt, String createdBy) {
+        public Plan {
+            schoolClassIds = List.copyOf(schoolClassIds);
+            studentIds = List.copyOf(studentIds);
+        }
+        /** Compatibilité : renseigné seulement pour un modèle visant exactement une classe. */
+        public UUID schoolClassId() { return schoolClassIds.size() == 1 ? schoolClassIds.getFirst() : null; }
+        /** Une classe ou un élève ciblé suffit ; sans cible, le modèle vaut pour tous. */
+        public boolean targets(UUID schoolClass, UUID student) {
+            return schoolClassIds.isEmpty() && studentIds.isEmpty()
+                || schoolClass != null && schoolClassIds.contains(schoolClass)
+                || student != null && studentIds.contains(student);
+        }
+    }
     record Schedule(UUID chargeId, UUID establishmentId, UUID studentId, UUID academicYearId, UUID enrollmentId,
         UUID planId, boolean legacy, BigDecimal grossAmount, BigDecimal discountAmount,
         BigDecimal minimumAtEnrollment, PaymentPlanTerms terms, String lifecycle, Instant createdAt, String createdBy) { }

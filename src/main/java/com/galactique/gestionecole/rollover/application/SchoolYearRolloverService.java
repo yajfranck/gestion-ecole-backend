@@ -150,7 +150,7 @@ public class SchoolYearRolloverService {
 			if (created) {
 				// Save definitions directly: no student charge or payment may be created by a rollover.
 				target = tuition.saveFee(new TuitionFeeDraft(school, targetYear, type.id(), type.code(), type.name(), source.name(),
-					source.amount(), source.currency(), dueDate, classIds, null));
+					source.amount(), source.currency(), dueDate, classIds, null, source.description()));
 			} else if (!classIds.isEmpty() && !target.schoolClassIds().containsAll(classIds)) {
 				target = tuition.extendFeeClasses(target.id(), school, targetYear, classIds);
 			}

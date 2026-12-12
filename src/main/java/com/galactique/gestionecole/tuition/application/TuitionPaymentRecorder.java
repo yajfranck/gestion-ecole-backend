@@ -30,19 +30,25 @@ public class TuitionPaymentRecorder {
 	@Transactional
 	public RecordedPayment record(UUID establishmentId, UUID studentId, UUID chargeId, BigDecimal amount,
 		String paymentMethodCode, String reference, String recordedBy, java.util.List<PaymentScheduleManager.AllocationInput> allocations) {
-		return recordInternal(establishmentId, studentId, chargeId, amount, paymentMethodCode, reference, recordedBy, allocations, false, null);
+		return recordInternal(establishmentId, studentId, chargeId, amount, paymentMethodCode, reference, recordedBy, allocations, false, null, null);
 	}
 
 	@Transactional
 	public RecordedPayment recordCredit(UUID establishmentId, UUID studentId, UUID chargeId, BigDecimal amount,
 		String reference, String recordedBy, java.util.List<PaymentScheduleManager.AllocationInput> allocations) {
-		return recordInternal(establishmentId, studentId, chargeId, amount, "CREDIT_BALANCE", reference, recordedBy, allocations, true, null);
+		return recordInternal(establishmentId, studentId, chargeId, amount, "CREDIT_BALANCE", reference, recordedBy, allocations, true, null, null);
 	}
 
     @Transactional
     public RecordedPayment record(UUID school,UUID student,UUID charge,BigDecimal amount,String method,String reference,String actor,
         java.util.List<PaymentScheduleManager.AllocationInput> allocations,String description) {
-        return recordInternal(school,student,charge,amount,method,reference,actor,allocations,false,description);
+        return recordInternal(school,student,charge,amount,method,reference,actor,allocations,false,description,null);
+    }
+    /** {@code derogationReason} n'est transmis que par un appelant ayant vérifié le droit de déroger. */
+    @Transactional
+    public RecordedPayment record(UUID school,UUID student,UUID charge,BigDecimal amount,String method,String reference,String actor,
+        java.util.List<PaymentScheduleManager.AllocationInput> allocations,String description,String derogationReason) {
+        return recordInternal(school,student,charge,amount,method,reference,actor,allocations,false,description,derogationReason);
     }
     public static String validateDescription(String method,String description) {
         String normalized=description==null || description.isBlank()?null:description.strip();
@@ -52,7 +58,7 @@ public class TuitionPaymentRecorder {
         return normalized;
     }
 	private RecordedPayment recordInternal(UUID establishmentId, UUID studentId, UUID chargeId, BigDecimal amount,
-		String paymentMethodCode, String reference, String recordedBy, java.util.List<PaymentScheduleManager.AllocationInput> allocations, boolean fromCredit, String description) {
+		String paymentMethodCode, String reference, String recordedBy, java.util.List<PaymentScheduleManager.AllocationInput> allocations, boolean fromCredit, String description, String derogationReason) {
 		if (amount == null || amount.signum() <= 0 || amount.scale() > 2) {
 			throw new TuitionValidationException("Amount must be positive and have at most two decimal places");
 		}
@@ -66,10 +72,15 @@ public class TuitionPaymentRecorder {
 		StudentFeeCharge charge = repository.findChargeForUpdate(chargeId, establishmentId, studentId)
 			.orElseThrow(TuitionNotFoundException::new);
 		paymentOrder.validate(charge);
-		schedules.ensureLegacy(charge, recordedBy);
+		var schedule = schedules.ensureLegacy(charge, recordedBy);
 		BigDecimal paid = repository.sumPayments(chargeId);
 		if (normalizedAmount.compareTo(charge.amount().subtract(paid)) > 0) {
 			throw new TuitionConflictException();
+		}
+		// Un crédit disponible peut toujours être imputé : ce n'est pas un nouveau versement de la famille.
+		if (!fromCredit && schedules.checkPartialPayment(charge, schedule, normalizedAmount, derogationReason)) {
+			var installments = scheduleRepository.installments(establishmentId, studentId, chargeId);
+			schedules.audit(schedule, "PARTIAL_PAYMENT_DEROGATION", derogationReason, installments, installments, recordedBy);
 		}
 		String normalizedReference = reference == null || reference.isBlank() ? null : required(reference, "reference", 120);
 		String receiptNumber = String.format(Locale.ROOT, "REC-%08d", repository.nextReceiptNumber());

@@ -102,10 +102,15 @@ public class TuitionApplicationService {
 			throw new TuitionAccessDeniedException();
 		}
 		String normalizedName = required(command.name(), "name", 120);
+		String normalizedDescription = command.description() == null || command.description().isBlank() ? null : required(command.description(), "description", 500);
 		BigDecimal normalizedAmount = normalizeAmount(command.amount());
 		String normalizedCurrency = normalizeCurrency(command.currency());
 		var feeType = tuitionRepository.findFeeTypeForUpdate(command.feeTypeId(), establishmentId)
 			.filter(TuitionFeeType::enabled).orElseThrow(TuitionNotFoundException::new);
+		// Plusieurs frais distincts partagent le type « Autres » : seule la description les identifie.
+		if (DefaultTuitionFeeType.OTHER.code().equals(feeType.code()) && normalizedDescription == null) {
+			throw new FeeDescriptionRequiredException();
+		}
 		List<UUID> schoolClassIds = resolveSchoolClassIds(command);
 		if (command.dueDate() == null || command.dueDate().isBefore(year.startsOn())
 			|| command.dueDate().isAfter(year.endsOn())
@@ -130,7 +135,7 @@ public class TuitionApplicationService {
 		try {
 			fee = tuitionRepository.saveFee(new TuitionFeeDraft(establishmentId, academicYearId,
 				feeType.id(), feeType.code(), feeType.name(), normalizedName, normalizedAmount, normalizedCurrency, command.dueDate(),
-				schoolClassIds, command.studentId()));
+				schoolClassIds, command.studentId(), normalizedDescription));
 		} catch (DataIntegrityViolationException exception) {
 			throw new TuitionConflictException();
 		}
@@ -205,11 +210,16 @@ public class TuitionApplicationService {
     @Transactional
     public PaymentResult recordPayment(UUID establishmentId,UUID academicYearId,UUID studentId,UUID chargeId,
         BigDecimal amount,String paymentMethodCode,String reference,String description,EmployeeActor actor) {
+        return recordPayment(establishmentId,academicYearId,studentId,chargeId,amount,paymentMethodCode,reference,description,null,actor);
+    }
+    @Transactional
+    public PaymentResult recordPayment(UUID establishmentId,UUID academicYearId,UUID studentId,UUID chargeId,
+        BigDecimal amount,String paymentMethodCode,String reference,String description,String derogationReason,EmployeeActor actor) {
 		validateYear(establishmentId, academicYearId, actor);
 		validateStudent(establishmentId, studentId, actor);
 		tuitionRepository.findCharge(chargeId, establishmentId, studentId, academicYearId).orElseThrow(TuitionNotFoundException::new);
 		var result = paymentRecorder.record(establishmentId, studentId, chargeId, amount,
-			paymentMethodCode, reference, actor.username(), List.of(), description);
+			paymentMethodCode, reference, actor.username(), List.of(), description, derogationReason);
 		return new PaymentResult(result.payment(), result.charge(), result.totalPaid(), result.balance());
 	}
 

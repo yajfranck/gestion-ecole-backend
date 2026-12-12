@@ -43,8 +43,9 @@ public class StudentController {
 	@PreAuthorize("hasAuthority('can_student_read')")
 	public PageResponse<StudentResponse> getStudents(@PathVariable UUID establishmentId,
 		@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size,
+		@RequestParam(required = false) String search,
 		Authentication authentication) {
-		StudentPage students = studentApplicationService.findPage(establishmentId, page, size,
+		StudentPage students = studentApplicationService.findPage(establishmentId, search, page, size,
 			toActor(authentication));
 		return PageResponse.of(students.content().stream().map(StudentResponse::from).toList(),
 			students.page(), students.size(), students.totalElements());

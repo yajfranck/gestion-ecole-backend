@@ -11,7 +11,7 @@ import com.galactique.gestionecole.tuition.domain.TuitionFee;
 public record TuitionFeeResponse(UUID id, UUID establishmentId, UUID academicYearId, String name,
 	BigDecimal amount, String currency, LocalDate dueDate, String scope, UUID feeTypeId,
 	String feeTypeCode, String feeTypeName, UUID schoolClassId,
-	UUID studentId, Instant createdAt, List<UUID> schoolClassIds) {
+	UUID studentId, Instant createdAt, List<UUID> schoolClassIds, String description) {
 	public static TuitionFeeResponse from(TuitionFee fee) {
 		String scope = "ACADEMIC_YEAR";
 		if (fee.studentId() != null) {
@@ -21,6 +21,6 @@ public record TuitionFeeResponse(UUID id, UUID establishmentId, UUID academicYea
 		}
 		return new TuitionFeeResponse(fee.id(), fee.establishmentId(), fee.academicYearId(), fee.name(),
 			fee.amount(), fee.currency(), fee.dueDate(), scope, fee.feeTypeId(), fee.feeTypeCode(), fee.feeTypeName(),
-			fee.schoolClassId(), fee.studentId(), fee.createdAt(), fee.schoolClassIds());
+			fee.schoolClassId(), fee.studentId(), fee.createdAt(), fee.schoolClassIds(), fee.description());
 	}
 }

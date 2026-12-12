@@ -138,6 +138,13 @@ public final class PaymentScheduleCalculator {
         return new Result(gross, reduction, net, money(minimum), List.copyOf(result));
     }
 
+    /** Montant brut d'une créance créée à la date donnée, récurrences restantes comprises. */
+    public static BigDecimal calculateGross(BigDecimal price, PaymentPlanTerms terms, LocalDate enrolledOn) {
+        if (terms.chargeMode() != ChargeMode.RECURRING) { return money(price); }
+        long periods = periodicDates(terms).stream().filter(date -> !date.isBefore(enrolledOn)).count();
+        return money(price.multiply(BigDecimal.valueOf(Math.max(1, periods))));
+    }
+
     public static void validateTerms(PaymentPlanTerms terms) {
         require(terms != null && terms.mode() != null && terms.chargeMode() != null, "Plan mode and chargeMode are required");
         require(terms.graceDays() >= 0 && terms.graceDays() <= 365, "Grace days must be between 0 and 365");
@@ -165,6 +172,13 @@ public final class PaymentScheduleCalculator {
             require(index > 0 || hasDeposit || item.due().anchor() != Anchor.PREVIOUS_INSTALLMENT, "The first installment has no previous installment");
             require(hasDeposit || item.due().anchor() != Anchor.DEPOSIT_PAYMENT, "A deposit-relative date requires a deposit");
         }
+        if (terms.discountOffer() != null) {
+            var offer = terms.discountOffer();
+            require(offer.label() != null && !offer.label().isBlank() && offer.label().length() <= 120, "A discount offer needs a label of at most 120 characters");
+            validateValue(offer.value(), true);
+            require(offer.value().amount() == null ? offer.value().percentage().signum() > 0 : offer.value().amount().signum() > 0, "A discount offer must have a positive value");
+            require(offer.value().basis() == null || offer.value().basis() == Basis.TOTAL, "A discount offer applies to the total amount");
+        }
         if (terms.periodicity() == Periodicity.CUSTOM && terms.installments().stream().anyMatch(item -> item.value() != null)) {
             require(terms.installments().stream().allMatch(item -> item.value() != null), "All custom periodic installments need values, or none");
         }
@@ -180,6 +194,10 @@ public final class PaymentScheduleCalculator {
         require((value.amount() == null) != (value.percentage() == null), "Specify exactly one amount or percentage");
         if (value.amount() != null) { money(value.amount()); }
         else { require(value.percentage().signum() >= 0 && value.percentage().compareTo(HUNDRED) <= 0 && value.percentage().scale() <= 4, "Percentage must be between 0 and 100 with at most four decimals"); }
+    }
+    /** Montant de la remise proposée, calculé sur le montant brut et plafonné à celui-ci. */
+    public static BigDecimal offeredDiscount(PaymentPlanTerms.DiscountOffer offer, BigDecimal gross) {
+        return offer == null ? BigDecimal.ZERO.setScale(2) : value(offer.value(), gross, gross).min(gross);
     }
     private static BigDecimal rawValue(Value value, BigDecimal total, BigDecimal balance) {
         validateValue(value, true);

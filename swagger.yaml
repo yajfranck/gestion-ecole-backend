@@ -3152,15 +3152,27 @@ paths:
         schema:
           type: string
           format: uuid
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      - {name: search, in: query, required: false, schema: {type: string, maxLength: 100}, description: 'Nom complet dans les deux ordres, ou numéro ; insensible à la casse.'}
       responses:
         '200':
           description: Élèves actifs de l'établissement.
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  "$ref": "#/components/schemas/StudentResponse"
+                type: object
+                required: [content, page, first, last, totalElements, totalPages]
+                properties:
+                  content:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/StudentResponse"
+                  page: {type: integer}
+                  first: {type: boolean}
+                  last: {type: boolean}
+                  totalElements: {type: integer}
+                  totalPages: {type: integer}
         '401':
           description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
         '403':
@@ -6067,6 +6079,67 @@ paths:
       x-permission-expression: hasAuthority('can_subject_create')
       security:
       - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/fee-collections/form":
+    get:
+      tags: [Modalités et échéanciers]
+      summary: Préparer le formulaire d'encaissement d'un type de frais
+      operationId: getFeeCollectionForm
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: feeTypeId, in: query, required: true, schema: {type: string, format: uuid}}
+      - {name: studentId, in: query, required: false, schema: {type: string, format: uuid}}
+      - {name: schoolClassId, in: query, required: false, schema: {type: string, format: uuid}}
+      - {name: paymentPlanId, in: query, required: false, schema: {type: string, format: uuid}}
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_record') and hasAuthority('can_tuition_read')
+      responses:
+        '200':
+          description: Formulaire adapté au type, à l'élève et au modèle.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeeCollectionFormResponse'}
+        '400': {description: Corps ou paramètre invalide ; FEE_DESCRIPTION_REQUIRED ou PAYMENT_DESCRIPTION_REQUIRED à l'encaissement.}
+        '401': {description: JWT absent ou invalide.}
+        '403': {description: Permission ou licence manquante.}
+        '404': {description: 'Ressource absente, inactive ou étrangère au périmètre.'}
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/fee-collections":
+    post:
+      tags: [Modalités et échéanciers]
+      summary: Encaisser un frais selon son modèle de paiement
+      operationId: collectFee
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 100}}
+      security:
+      - bearerAuth: []
+      x-permission-expression: "hasAuthority('can_payment_record') and (#request.otherFee() == null or hasAuthority('can_tuition_create')) and (#request.derogationReason() == null or hasAuthority('can_payment_schedule_override'))"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CollectFeeRequest'}
+      responses:
+        '201':
+          description: Paiement enregistré.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeeCollectionResponse'}
+        '400': {description: Corps ou paramètre invalide ; FEE_DESCRIPTION_REQUIRED ou PAYMENT_DESCRIPTION_REQUIRED à l'encaissement.}
+        '401': {description: JWT absent ou invalide.}
+        '403': {description: Permission ou licence manquante.}
+        '404': {description: 'Ressource absente, inactive ou étrangère au périmètre.'}
+        '409':
+          description: Règle du modèle, ordre de paiement, solde ou idempotence.
+          content:
+            application/problem+json:
+              schema:
+                anyOf:
+                - $ref: '#/components/schemas/PaymentRuleProblem'
+                - $ref: '#/components/schemas/PaymentOrderBlockedProblem'
+                - type: object
   "/api/v1/establishments/{establishmentId}/payment-plans":
     get:
       tags:
@@ -8705,6 +8778,10 @@ components:
       - currency
       - dueDate
       properties:
+        description:
+          type: [string, 'null']
+          maxLength: 500
+          description: Obligatoire pour le type système AUTRES.
         paymentTerms:
           anyOf:
           - "$ref": "#/components/schemas/PaymentPlanTerms"
@@ -8765,6 +8842,8 @@ components:
       - schoolClassIds
       - createdAt
       properties:
+        description:
+          type: [string, 'null']
         id:
           type: string
           format: uuid
@@ -9186,6 +9265,10 @@ components:
       - amount
       - paymentMethodCode
       properties:
+        derogationReason:
+          type: [string, 'null']
+          maxLength: 1000
+          description: Motif de dérogation ; exige can_payment_schedule_override.
         description:
           type: [string, "null"]
           maxLength: 500
@@ -10293,6 +10376,15 @@ components:
     PaymentPlanTerms:
       type: object
       properties:
+        partialPaymentPolicy:
+          type: string
+          enum: [ALLOWED, DEROGATION_REQUIRED, REFUSED]
+          default: ALLOWED
+          description: Traitement d'un versement inférieur au montant attendu.
+        discountOffer:
+          anyOf:
+          - "$ref": "#/components/schemas/PaymentPlanDiscountOffer"
+          - type: 'null'
         mode:
           type: string
           enum:
@@ -10377,9 +10469,145 @@ components:
       required:
       - mode
       - chargeMode
+    PaymentPlanDiscountOffer:
+      type: object
+      required: [label, value]
+      properties:
+        label: {type: string, minLength: 1, maxLength: 120}
+        value: {$ref: '#/components/schemas/PaymentPlanValue'}
+        validUntil: {type: [string, 'null'], format: date}
+        derogationRequired: {type: boolean, default: false}
+    CollectFeeRequest:
+      type: object
+      description: Fournir exactement un de feeId ou otherFee.
+      required: [studentId, feeTypeId, amount, paymentMethodCode]
+      properties:
+        studentId: {type: string, format: uuid}
+        feeTypeId: {type: string, format: uuid}
+        feeId: {type: [string, 'null'], format: uuid}
+        otherFee:
+          anyOf:
+          - type: object
+            required: [description, amount, currency]
+            properties:
+              description: {type: string, minLength: 1, maxLength: 500}
+              amount: {type: number, exclusiveMinimum: 0, multipleOf: 0.01}
+              currency: {type: string, pattern: '^[A-Za-z]{3}$'}
+              dueDate: {type: [string, 'null'], format: date}
+          - type: 'null'
+        schoolClassId: {type: [string, 'null'], format: uuid}
+        paymentPlanId: {type: [string, 'null'], format: uuid}
+        amount: {type: number, exclusiveMinimum: 0, multipleOf: 0.01}
+        paymentMethodCode: {type: string, minLength: 1, maxLength: 40}
+        reference: {type: [string, 'null'], maxLength: 120}
+        description: {type: [string, 'null'], maxLength: 500, description: Obligatoire pour le moyen OTHER.}
+        applyProposedDiscount: {type: [boolean, 'null'], default: false}
+        derogationReason:
+          type: [string, 'null']
+          maxLength: 1000
+          description: Motif de dérogation ; exige can_payment_schedule_override.
+    FeeCollectionFormResponse:
+      type: object
+      properties:
+        feeTypeId: {type: string, format: uuid}
+        feeTypeCode: {type: string}
+        feeTypeName: {type: string}
+        nextStep: {type: string, enum: [IDENTIFY_STUDENT, ENROLL_STUDENT, COLLECT]}
+        studentCreationAllowed: {type: boolean}
+        descriptionRequired: {type: boolean}
+        customFeeAllowed: {type: boolean}
+        studentId: {type: [string, 'null'], format: uuid}
+        enrollmentId: {type: [string, 'null'], format: uuid}
+        schoolClassId: {type: [string, 'null'], format: uuid}
+        options:
+          type: array
+          items:
+            type: object
+            properties:
+              feeId: {type: string, format: uuid}
+              chargeId: {type: [string, 'null'], format: uuid}
+              name: {type: string}
+              description: {type: [string, 'null']}
+              currency: {type: string}
+              allowedPlans:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: {type: string, format: uuid}
+                    name: {type: string}
+                    defaultPlan: {type: boolean}
+              selectedPlanId: {type: [string, 'null'], format: uuid}
+              selectionRequired: {type: boolean}
+              gross: {type: [number, 'null']}
+              discount: {type: [number, 'null']}
+              net: {type: [number, 'null']}
+              paid: {type: number}
+              balance: {type: [number, 'null']}
+              expectedAmount: {type: [number, 'null']}
+              partialPaymentPolicy: {type: string, enum: [ALLOWED, DEROGATION_REQUIRED, REFUSED]}
+              discountProposal:
+                anyOf:
+                - type: object
+                  properties:
+                    label: {type: string}
+                    amount: {type: number}
+                    validUntil: {type: [string, 'null'], format: date}
+                    derogationRequired: {type: boolean}
+                - type: 'null'
+              installments:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    order: {type: integer}
+                    label: {type: string}
+                    amount: {type: number}
+                    dueOn: {type: [string, 'null'], format: date}
+                    graceEndsOn: {type: [string, 'null'], format: date}
+              paymentEligibility:
+                anyOf:
+                - $ref: '#/components/schemas/PaymentEligibility'
+                - type: 'null'
+    FeeCollectionResponse:
+      type: object
+      properties:
+        feeId: {type: string, format: uuid}
+        chargeId: {type: string, format: uuid}
+        discount: {type: number}
+        net: {type: number}
+        totalPaid: {type: number}
+        balance: {type: number}
+        payment: {$ref: '#/components/schemas/TuitionPaymentResponse'}
+    PaymentRuleProblem:
+      type: object
+      properties:
+        status: {type: integer}
+        title: {type: string}
+        detail: {type: string}
+        code: {type: string, enum: [PARTIAL_PAYMENT_REFUSED, PAYMENT_DEROGATION_REQUIRED, DISCOUNT_DEROGATION_REQUIRED, ENROLLMENT_REQUIRED]}
+        expectedAmount: {type: number}
+        discountAmount: {type: number}
+        currency: {type: string}
     CreatePaymentPlanRequest:
       type: object
       properties:
+        schoolClassIds:
+          type: array
+          maxItems: 200
+          uniqueItems: true
+          items:
+            type: string
+            format: uuid
+          description: Classes ciblées ; union avec studentIds.
+        studentIds:
+          type: array
+          maxItems: 500
+          uniqueItems: true
+          items:
+            type: string
+            format: uuid
+          description: Élèves nommés, prioritaires sur toute autre portée.
         feeTypeId:
           type: string
           format: uuid
@@ -10426,6 +10654,22 @@ components:
     PaymentPlanResponse:
       type: object
       properties:
+        schoolClassIds:
+          type: array
+          maxItems: 200
+          uniqueItems: true
+          items:
+            type: string
+            format: uuid
+          description: Classes ciblées ; union avec studentIds.
+        studentIds:
+          type: array
+          maxItems: 500
+          uniqueItems: true
+          items:
+            type: string
+            format: uuid
+          description: Élèves nommés, prioritaires sur toute autre portée.
         id:
           type: string
           format: uuid
@@ -10488,6 +10732,8 @@ components:
       - feeId
       - academicYearId
       - schoolClassId
+      - schoolClassIds
+      - studentIds
       - enrollmentType
       - name
       - defaultPlan
@@ -10500,6 +10746,10 @@ components:
     EnrollmentFinancialSelectionRequest:
       type: object
       properties:
+        applyProposedDiscount:
+          type: boolean
+          default: false
+          description: Applique la remise du modèle ; 409 DISCOUNT_DEROGATION_REQUIRED si elle exige une dérogation.
         feeId:
           type: string
           format: uuid
@@ -11104,6 +11354,10 @@ components:
     PaymentBatchRequest:
       type: object
       properties:
+        derogationReason:
+          type: [string, 'null']
+          maxLength: 1000
+          description: Motif de dérogation ; exige can_payment_schedule_override.
         description:
           type: [string, "null"]
           maxLength: 500

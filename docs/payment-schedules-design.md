@@ -86,3 +86,11 @@ Chaque route vérifie permission explicite `can_<entity>_<action>`, licence, ann
 6. Documentation API complète, tests ciblés puis vérification Maven Java 21.
 
 Risques principaux : double comptage des acomptes/crédits/remboursements ; arrondis ; écritures concurrentes ; données historiques ; choix ambigus de modèle ; fuseau de l’établissement ; dates relatives à un événement encore absent ; dérogations sans autorité. Les contrôles portent sur les résultats comptables, les droits et les transactions, avec conservation des écritures d’origine. Une validation hiérarchique n’est pas auto-attribuée : elle exige une habilitation distincte et un motif. Les modifications du frontend sont préparées et testées sur une copie, puis reportées uniquement sur les fichiers concernés, sans écraser ses autres changements en cours.
+
+## Modèles de paiement (V30)
+
+- Portée : `tuition_payment_plan_classes` et `tuition_payment_plan_students` remplacent la classe unique. Les deux listes forment une union ; vides, elles visent tous les élèves. Un élève nommé l’emporte sur toute autre spécialisation.
+- `partialPaymentPolicy` et `discountOffer` sont ajoutés aux règles JSON. Les échéanciers antérieurs, sans ces champs, gardent le comportement historique : versement partiel accepté, aucune remise.
+- Montant attendu : reste de la plus proche échéance active, ou minimum d’inscription encore dû s’il est plus faible. Le contrôle est dans `TuitionPaymentRecorder`, donc commun à tous les encaissements ; l’imputation d’un crédit en est exclue.
+- Dérogation immédiate : motif et permission `can_payment_schedule_override`, tracés par l’événement `PARTIAL_PAYMENT_DEROGATION`. `REFUSED` n’admet aucune dérogation.
+- `fee-collections` crée, dans une seule transaction, la créance manquante, l’éventuel frais « Autres », la remise et le paiement.

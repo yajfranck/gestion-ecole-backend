@@ -36,7 +36,13 @@ public class PaymentScheduleController {
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAuthority('can_payment_plan_create')")
     public PaymentPlanResponse create(@PathVariable UUID establishmentId,@Valid @RequestBody CreatePaymentPlanRequest r,Authentication auth) {
-        return PaymentPlanResponse.from(service.createPlan(establishmentId,new PaymentScheduleCommands.Plan(r.feeTypeId(),r.feeId(),r.academicYearId(),r.schoolClassId(),r.enrollmentType(),r.name(),Boolean.TRUE.equals(r.defaultPlan()),r.replacesPlanId(),r.terms()),actor(auth)));
+        return PaymentPlanResponse.from(service.createPlan(establishmentId,new PaymentScheduleCommands.Plan(r.feeTypeId(),r.feeId(),r.academicYearId(),classTargets(r),r.studentIds(),r.enrollmentType(),r.name(),Boolean.TRUE.equals(r.defaultPlan()),r.replacesPlanId(),r.terms()),actor(auth)));
+    }
+    /** {@code schoolClassId} reste accepté pour les clients antérieurs aux portées multiples. */
+    private static List<UUID> classTargets(CreatePaymentPlanRequest r) {
+        if(r.schoolClassId()==null) { return r.schoolClassIds(); }
+        if(r.schoolClassIds()!=null && !r.schoolClassIds().isEmpty()) { throw new TuitionValidationException("Provide either schoolClassId or schoolClassIds"); }
+        return List.of(r.schoolClassId());
     }
     @DeleteMapping(SCHOOL+"/payment-plans/{planId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -69,11 +75,11 @@ public class PaymentScheduleController {
     }
     @PostMapping(STUDENT+"/payment-batches")
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasAuthority('can_payment_record') and (#r.allocations()==null or #r.allocations().isEmpty() or hasAuthority('can_payment_allocate'))")
+    @PreAuthorize("hasAuthority('can_payment_record') and (#r.allocations()==null or #r.allocations().isEmpty() or hasAuthority('can_payment_allocate')) and (#r.derogationReason()==null or hasAuthority('can_payment_schedule_override'))")
     public PaymentBatchResponse batch(@PathVariable UUID establishmentId,@PathVariable UUID academicYearId,@PathVariable UUID studentId,
         @RequestHeader("Idempotency-Key") String key,@Valid @RequestBody PaymentBatchRequest r,Authentication auth) {
         var result=service.batch(establishmentId,academicYearId,studentId,key,new PaymentScheduleCommands.Batch(r.amount(),r.currency(),r.paymentMethodCode(),r.reference(),Boolean.TRUE.equals(r.acceptOverpayment()),Boolean.TRUE.equals(r.useCredit()),
-            r.allocations()==null?List.of():r.allocations().stream().map(a->new PaymentScheduleCommands.Allocation(a.installmentId(),a.amount())).toList(),r.description()),actor(auth));
+            r.allocations()==null?List.of():r.allocations().stream().map(a->new PaymentScheduleCommands.Allocation(a.installmentId(),a.amount())).toList(),r.description(),r.derogationReason()),actor(auth));
         return new PaymentBatchResponse(result.id(),result.receiptNumber(),result.receivedAmount(),result.appliedAmount(),result.creditedAmount(),result.currency(),result.fromCredit(),result.payments().stream().map(TuitionPaymentResponse::from).toList());
     }
     @PostMapping(STUDENT+"/payment-schedules/{chargeId}/adjustments")

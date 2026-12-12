@@ -8,9 +8,9 @@ import com.galactique.gestionecole.tuition.domain.PaymentPlanTerms;
 
 public record CreateTuitionFeeCommand(String name, BigDecimal amount, String currency,
 	LocalDate dueDate, UUID feeTypeId, UUID schoolClassId, UUID studentId, List<UUID> schoolClassIds,
-    PaymentPlanTerms paymentTerms) {
+    PaymentPlanTerms paymentTerms, String description) {
     public CreateTuitionFeeCommand(String name, BigDecimal amount, String currency, LocalDate dueDate,
         UUID feeTypeId, UUID schoolClassId, UUID studentId, List<UUID> schoolClassIds) {
-        this(name, amount, currency, dueDate, feeTypeId, schoolClassId, studentId, schoolClassIds, null);
+        this(name, amount, currency, dueDate, feeTypeId, schoolClassId, studentId, schoolClassIds, null, null);
     }
 }

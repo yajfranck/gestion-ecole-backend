@@ -291,6 +291,8 @@ L’API des emplois du temps est exposée sous `/api/v1/establishments/{establis
 - Définition des frais par année, pour une ou plusieurs classes simultanément, ou pour un élève. Un même frais peut cibler plusieurs classes avec un montant et une échéance communs.
 - Création intégrée d’un frais et de ses règles de règlement via `paymentTerms` : tarif, périmètre, version par défaut et échéanciers des inscrits sont enregistrés atomiquement. Le droit `can_payment_plan_create` est requis en plus de `can_tuition_create` lorsque des règles sont fournies.
 - Modalités de paiement versionnées par type de frais, avec spécialisations par grille, année, classe et nouvelle inscription/réinscription. Paiement intégral, acompte, tranches fixes/pourcentages, report et périodicité ; prévisualisation puis échéancier individuel figé à l’inscription.
+- Modèles de paiement : nombre de tranches et délais, versement inférieur au montant attendu accepté, soumis à dérogation ou refusé, remise proposée, classes et élèves concernés. Le plus précis s’applique : élève nommé, frais, année, classe, type d’inscription.
+- Encaissement unique dans Finances : le formulaire suit le type de frais et son modèle, retrouve ou crée l’élève pour une préinscription ou une inscription, et exige une description pour un frais « Autres ». Contrat client dans [docs/contrat-api-encaissements.md](docs/contrat-api-encaissements.md).
 - Échéances, remises et ajustements tracés : le minimum financier est configurable, une modalité différée peut autoriser une inscription sans paiement immédiat. Sans modalité, le fonctionnement historique intégralité/avance explicite reste appliqué.
 - Affectations automatiques ou manuelles des versements, paiements anticipés et groupés, clés d’idempotence, crédits de trop-perçu et remboursements/annulations compensatoires. Les reçus gardent leur montant et solde d’origine.
 - Retard calculé séparément du règlement après délai de grâce ; notifications internes configurables par établissement, visibles par l’administration et les tuteurs actuellement liés. Aucun prélèvement ni pénalité automatique.
@@ -530,6 +532,8 @@ V27 (`db/migration/V27__add_enrollment_certificate_permissions.sql`) ajoute `can
 V28 (`db/migration/V28__add_establishment_city.sql`) ajoute la ville facultative de l’établissement, imprimée dans la mention « Fait le … à … » du certificat envoyé par e-mail. Elle reste vide pour les établissements existants.
 
 V29 (`db/migration/V29__allow_enrollment_without_classroom.sql`) rend facultative la salle d’une inscription, pour les seuls élèves importés avant la création des salles, et ajoute à l’import le nombre d’élèves à affecter. L’inscription manuelle exige toujours une salle.
+
+V30 (`db/migration/V30__extend_payment_models.sql`) permet à un modèle de paiement de viser plusieurs classes et des élèves nommés, ajoute la description des frais (obligatoire pour « Autres ») et limite l’unicité du nom d’un frais individuel à son élève. La classe des modèles existants est reprise.
 
 À la création d’un établissement, les classes et les matières du contexte camerounais correspondant aux cycles déclarés sont amorcées dans la même transaction, de façon synchrone : un établissement n’est jamais visible sans son catalogue. Le contenu de référence est dans `schoolclasses/domain/CameroonEducationCatalog.java` et reste entièrement modifiable ensuite par l’administrateur de l’école.
 

@@ -7,7 +7,10 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -45,22 +48,36 @@ public class JdbcPaymentScheduleRepository implements PaymentScheduleRepository 
             throw new TuitionNotFoundException();
         }
     }
-    private final RowMapper<Plan> planMapper = (rs, row) -> new Plan(uuid(rs,"id"), uuid(rs,"establishment_id"),
-        uuid(rs,"fee_type_id"), uuid(rs,"fee_id"), uuid(rs,"academic_year_id"), uuid(rs,"school_class_id"),
+    /** Portées des modèles d'un établissement, lues en une requête pour éviter une lecture par modèle. */
+    private Map<UUID, List<UUID>> targets(String table, String column, UUID school) {
+        Map<UUID, List<UUID>> result = new HashMap<>();
+        jdbc.query("SELECT plan_id," + column + " FROM " + table + " WHERE establishment_id=? ORDER BY " + column,
+            rs -> { result.computeIfAbsent(uuid(rs,"plan_id"), key -> new ArrayList<>()).add(uuid(rs,column)); }, school);
+        return result;
+    }
+    private RowMapper<Plan> planMapper(UUID school) {
+        var classes = targets("tuition_payment_plan_classes","school_class_id",school);
+        var students = targets("tuition_payment_plan_students","student_id",school);
+        return (rs, row) -> new Plan(uuid(rs,"id"), uuid(rs,"establishment_id"),
+        uuid(rs,"fee_type_id"), uuid(rs,"fee_id"), uuid(rs,"academic_year_id"),
+        classes.getOrDefault(uuid(rs,"id"),List.of()), students.getOrDefault(uuid(rs,"id"),List.of()),
         rs.getString("enrollment_type"), rs.getString("name"), rs.getInt("version"), uuid(rs,"replaces_plan_id"),
         rs.getBoolean("is_default"), rs.getBoolean("enabled"), read(rs.getString("terms_json"), PaymentPlanTerms.class),
         instant(rs,"created_at"), rs.getString("created_by"));
+    }
     @Override public List<Plan> plans(UUID school) {
-        return jdbc.query("SELECT * FROM tuition_payment_plans WHERE establishment_id=? ORDER BY created_at DESC, id", planMapper, school);
+        return jdbc.query("SELECT * FROM tuition_payment_plans WHERE establishment_id=? ORDER BY created_at DESC, id", planMapper(school), school);
     }
     @Override public Optional<Plan> plan(UUID school, UUID plan) {
-        return first(jdbc.query("SELECT * FROM tuition_payment_plans WHERE establishment_id=? AND id=?", planMapper, school, plan));
+        return first(jdbc.query("SELECT * FROM tuition_payment_plans WHERE establishment_id=? AND id=?", planMapper(school), school, plan));
     }
     @Override public void savePlan(Plan plan) {
         update("INSERT INTO tuition_payment_plans(id,establishment_id,fee_type_id,fee_id,academic_year_id,school_class_id,enrollment_type,name,version,replaces_plan_id,is_default,enabled,terms_json,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             plan.id(), plan.establishmentId(), plan.feeTypeId(), plan.feeId(), plan.academicYearId(), plan.schoolClassId(),
             plan.enrollmentType(), plan.name(), plan.version(), plan.replacesPlanId(), plan.defaultPlan(), plan.enabled(),
             write(plan.terms()), plan.createdAt(), plan.createdBy());
+        for (UUID id : plan.schoolClassIds()) { update("INSERT INTO tuition_payment_plan_classes(plan_id,establishment_id,school_class_id) VALUES(?,?,?)", plan.id(), plan.establishmentId(), id); }
+        for (UUID id : plan.studentIds()) { update("INSERT INTO tuition_payment_plan_students(plan_id,establishment_id,student_id) VALUES(?,?,?)", plan.id(), plan.establishmentId(), id); }
     }
     @Override public void disablePlan(UUID school, UUID plan) {
         update("UPDATE tuition_payment_plans SET enabled=FALSE WHERE establishment_id=? AND id=?", school, plan);

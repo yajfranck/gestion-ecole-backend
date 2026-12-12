@@ -9,14 +9,15 @@ import com.galactique.gestionecole.enrollments.application.EnrollmentFinancialSe
 
 public final class PaymentScheduleCommands {
     private PaymentScheduleCommands() { }
-    public record Plan(UUID feeTypeId,UUID feeId,UUID academicYearId,UUID schoolClassId,String enrollmentType,
+    public record Plan(UUID feeTypeId,UUID feeId,UUID academicYearId,List<UUID> schoolClassIds,List<UUID> studentIds,String enrollmentType,
         String name,boolean defaultPlan,UUID replacesPlanId,PaymentPlanTerms terms) { }
     public record Preview(UUID studentId,UUID schoolClassId,List<EnrollmentFinancialSelection> financialSelections) { }
     public record Allocation(UUID installmentId,BigDecimal amount) { }
     public record Batch(BigDecimal amount,String currency,String paymentMethodCode,String reference,
-        boolean acceptOverpayment,boolean useCredit,List<Allocation> allocations, @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String description) {
+        boolean acceptOverpayment,boolean useCredit,List<Allocation> allocations, @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String description,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String derogationReason) {
         public Batch(BigDecimal amount,String currency,String paymentMethodCode,String reference,boolean acceptOverpayment,boolean useCredit,List<Allocation> allocations) {
-            this(amount,currency,paymentMethodCode,reference,acceptOverpayment,useCredit,allocations,null);
+            this(amount,currency,paymentMethodCode,reference,acceptOverpayment,useCredit,allocations,null,null);
         }
     }
     public record Adjustment(AdjustmentKind kind,UUID installmentId,LocalDate dueOn,Integer graceDays,

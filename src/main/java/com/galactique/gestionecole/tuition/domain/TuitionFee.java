@@ -9,7 +9,7 @@ import java.util.List;
 public record TuitionFee(UUID id, UUID establishmentId, UUID academicYearId, UUID feeTypeId,
 	String feeTypeCode, String feeTypeName, String name,
 	BigDecimal amount, String currency, LocalDate dueDate, List<UUID> schoolClassIds, UUID studentId,
-	boolean enabled, Instant createdAt) {
+	boolean enabled, Instant createdAt, String description) {
 	public TuitionFee {
 		schoolClassIds = List.copyOf(schoolClassIds);
 	}
