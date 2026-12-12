@@ -293,7 +293,7 @@ L’API des emplois du temps est exposée sous `/api/v1/establishments/{establis
 - Reçu numéroté, historique des opérations et solde restant dû. Le reçu PDF est généré par JasperReports depuis les montants historiques du paiement ; le modèle `src/main/resources/reports/payment-receipt.jrxml` est compilé en `.jasper` pendant `compile` et embarqué dans l’application.
 - Liste des impayés et relances.
 - Exports de suivi comptable.
-- Rapports élèves et paiements dans Finance > Rapports élèves : filtres classe/salle, élève, motif/type de frais, moyen, description/référence, période et état. Soldes nets après corrections, totaux par devise, pagination et export CSV jusqu’à 10 000 lignes. Permission `can_student_report_read` avec les lectures élèves et frais ; contrats dans `doc-api.md`.
+- Rapports élèves et paiements dans Finance > Rapports élèves : filtres classe/salle, élève, motif/type de frais, moyen, description/référence, période et état. Soldes nets après corrections, totaux par devise, pagination et export CSV ou PDF jusqu’à 10 000 lignes. Le PDF est généré par JasperReports depuis `src/main/resources/reports/student-report.jrxml`, compilé en `.jasper` pendant `compile` et embarqué dans l’application, comme le reçu de paiement ; il porte l’en-tête de l’établissement, les filtres appliqués, des en-têtes de colonnes répétés à chaque page et les totaux par devise. Permission `can_student_report_read` avec les lectures élèves et frais ; contrats dans `doc-api.md`.
 - Annulation ou correction par opération tracée, sans effacer l’historique.
 
 L’intégration directe à un opérateur de mobile money ou à une banque dépend du pays et du fournisseur choisi. Pour le MVP, une saisie manuelle contrôlée suffit ; l’intégration pourra venir ensuite.

@@ -147,4 +147,39 @@ class StudentDetailsAndReportsTests {
         mvc.perform(get(f.reports()).with(admin()).param("size","101")).andExpect(status().isBadRequest());
         mvc.perform(get(f.reports()).with(admin()).param("paymentStatus","INVALID")).andExpect(status().isBadRequest());
     }
+    @Test void reportsDownloadAsPdfWithTheSameScopeTotalsAndPermissionsAsTheCsv() throws Exception {
+        var f=fixture();pay(f,"CASH",null,null).andExpect(status().isCreated());pay(f,"CASH",null,null).andExpect(status().isCreated());
+        var response=mvc.perform(get(f.reports()+"/export/pdf").with(admin())).andExpect(status().isOk())
+            .andExpect(content().contentType(org.springframework.http.MediaType.APPLICATION_PDF))
+            .andExpect(header().string("Cache-Control",containsString("no-store")))
+            .andExpect(header().string("Content-Disposition",containsString("attachment")))
+            .andExpect(header().string("Content-Disposition",containsString(".pdf")))
+            .andReturn().getResponse();
+        byte[] pdf=response.getContentAsByteArray();
+        assertTrue(pdf.length>1000,"PDF anormalement petit : "+pdf.length+" octets");
+        var reader=new org.openpdf.text.pdf.PdfReader(pdf);
+        try {
+            String text=new org.openpdf.text.pdf.parser.PdfTextExtractor(reader).getTextFromPage(1)
+                .replace('\u202f',' ').replace('\u00a0',' ').replaceAll("\\s+"," ");
+            assertTrue(text.contains("RAPPORT ÉLÈVES"),()->text);
+            assertTrue(text.contains(f.student().studentNumber()),()->text);
+            assertTrue(text.contains("admin-tech"),()->text);
+            // Les totaux imprimés doivent reproduire ceux du JSON : ils sont agrégés
+            // depuis les lignes exportées, pas relus par une seconde requête.
+            assertTrue(text.contains("100,00"),()->"Total facturé absent\n"+text);
+            assertTrue(text.contains("60,00"),()->"Total payé absent\n"+text);
+            // Un rapport imprimé doit dire ce qu'il montre.
+            assertTrue(text.contains("Aucun filtre"),()->text);
+            // Aucune donnée personnelle hors contrat ne doit apparaître.
+            assertFalse(text.contains("healthNotes"),()->text);
+        } finally { reader.close(); }
+        // Mêmes contrôles que le CSV : permission, périmètre établissement, filtres.
+        mvc.perform(get(f.reports()+"/export/pdf").with(admin("can_student_read","can_tuition_read"))).andExpect(status().isForbidden());
+        var other=fixture();
+        mvc.perform(get(other.reports()+"/export/pdf").with(admin()).param("studentId",f.student().id().toString()))
+            .andExpect(status().isOk());
+        mvc.perform(get(f.reports()+"/export/pdf").with(admin()).param("paymentStatus","INVALID")).andExpect(status().isBadRequest());
+        mvc.perform(get(f.base()+"/school-years/"+UUID.randomUUID()+"/reports/students/export/pdf").with(admin()))
+            .andExpect(status().isNotFound());
+    }
 }

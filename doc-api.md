@@ -1912,4 +1912,17 @@ Exemple : `GET .../reports/students?schoolClassId=...&paymentMethodCode=OTHER&pa
 
 `GET .../reports/students/export` utilise les mêmes droits et filtres et renvoie `200 text/csv; charset=UTF-8`, en pièce jointe `students-finance.csv`. Le CSV utilise un BOM UTF-8, le séparateur `;`, des cellules citées et une protection contre les formules de tableur dans les textes. Les paramètres de pagination n’en limitent pas les lignes : l’export couvre l’ensemble filtré. Au-delà de 10 000 lignes, `400` exige de préciser les filtres ; aucune troncature silencieuse. Les notes de santé et les coordonnées des tuteurs ne sont pas exportées.
 
-Erreurs des deux routes de rapport : `400` type/longueur/enum/date/pagination invalide, début après fin ou export trop volumineux ; `401` authentification absente ; `403` droit, licence ou périmètre refusé ; `404` établissement ou année absente du périmètre. Les permissions nouvelles sont attribuées explicitement au rôle `ESTABLISHMENT_ADMIN` par V25 ; les rôles personnalisés peuvent les recevoir via la gestion habituelle des droits.
+`GET .../reports/students/export/pdf` utilise les mêmes droits, filtres, licence `TUITION`, périmètre et plafond de 10 000 lignes que l'export CSV ; seule la mise en forme change. Renvoie `200 application/pdf`, en pièce jointe `rapport-eleves-<code>-<annee>.pdf`, avec `Cache-Control: no-store`. Les paramètres de pagination n'en limitent pas les lignes.
+
+Le document est produit par JasperReports depuis `src/main/resources/reports/student-report.jrxml`, compilé en `.jasper` pendant la phase `compile` et embarqué dans l'application, comme le reçu de paiement. Il comporte, en A4 paysage :
+
+- un en-tête de première page avec le nom et le code de l'établissement, l'année scolaire, la date d'édition dans le fuseau de l'établissement, l'opérateur, le périmètre (`N élève(s) — M ligne(s)`) et les filtres appliqués ;
+- un tableau de 14 colonnes — matricule, élève, classe, salle, type de frais, frais, devise, facturé, payé, restant, exigible, payé filtré, état, retard — dont les en-têtes se répètent à chaque page ;
+- les totaux par devise, agrégés depuis les lignes imprimées selon la même règle que la route paginée (`SUM` par devise, lignes sans devise écartées), si bien que le PDF, le JSON et le CSV concordent ;
+- un pied de page rappelant la définition des colonnes, le numéro de page et que le document ne vaut pas reçu.
+
+Les montants suivent le format français (`120 000,00`) et les codes d'état sont traduits ; un code d'état inconnu est imprimé tel quel plutôt que masqué. Un résultat vide reste un document lisible portant son en-tête et ses filtres, sans aucune ligne. Comme pour le CSV, les notes de santé et les coordonnées des tuteurs ne sont pas exportées.
+
+`500` si le rendu échoue ; la réponse ne divulgue ni trace technique ni chemin de gabarit.
+
+Erreurs des trois routes de rapport : `400` type/longueur/enum/date/pagination invalide, début après fin ou export trop volumineux ; `401` authentification absente ; `403` droit, licence ou périmètre refusé ; `404` établissement ou année absente du périmètre. Les permissions nouvelles sont attribuées explicitement au rôle `ESTABLISHMENT_ADMIN` par V25 ; les rôles personnalisés peuvent les recevoir via la gestion habituelle des droits.

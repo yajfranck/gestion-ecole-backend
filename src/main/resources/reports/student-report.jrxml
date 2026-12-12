@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Rapport élèves : compilé en .jasper pendant la phase compile par
+     jasperreports-maven-plugin, qui traite tout src/main/resources/reports. -->
+<jasperReport name="student_report" language="java" pageWidth="842" pageHeight="595" orientation="Landscape" columnWidth="802" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20" whenNoDataType="AllSectionsNoDetail">
+  <style name="Base" fontName="DejaVu Sans" fontSize="7.0" forecolor="#263C33"/>
+  <style name="Mono" fontName="DejaVu Sans Mono" fontSize="7.5" forecolor="#263C33"/>
+  <parameter name="SchoolName" class="java.lang.String"/>
+  <parameter name="SchoolCode" class="java.lang.String"/>
+  <parameter name="AcademicYear" class="java.lang.String"/>
+  <parameter name="GeneratedAt" class="java.lang.String"/>
+  <parameter name="GeneratedBy" class="java.lang.String"/>
+  <parameter name="FiltersText" class="java.lang.String"/>
+  <parameter name="ScopeText" class="java.lang.String"/>
+  <parameter name="TotalsText" class="java.lang.String"/>
+  <field name="studentNumber" class="java.lang.String"/>
+  <field name="studentName" class="java.lang.String"/>
+  <field name="className" class="java.lang.String"/>
+  <field name="classroomName" class="java.lang.String"/>
+  <field name="feeTypeName" class="java.lang.String"/>
+  <field name="feeName" class="java.lang.String"/>
+  <field name="currency" class="java.lang.String"/>
+  <field name="amount" class="java.lang.String"/>
+  <field name="paid" class="java.lang.String"/>
+  <field name="remaining" class="java.lang.String"/>
+  <field name="currentlyDue" class="java.lang.String"/>
+  <field name="filteredPaid" class="java.lang.String"/>
+  <field name="paymentStatus" class="java.lang.String"/>
+  <field name="overdue" class="java.lang.String"/>
+  <title height="96">
+    <element kind="rectangle" uuid="37820e49-fc9a-4c4d-a095-f5de92255a0b" x="0" y="0" width="802" height="3" mode="Opaque" backcolor="#1F4D3D" forecolor="#1F4D3D"><pen lineWidth="0.0"/></element>
+    <element kind="textField" uuid="c0d860f3-dd0a-44bf-b33b-f22423df29b4" x="0" y="13" width="520" height="24" style="Base" fontSize="15.0" bold="true" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA[$P{SchoolName}]]></expression></element>
+    <element kind="textField" uuid="98a3a523-77ee-4d1b-b979-1df29aa95a4b" x="540" y="15" width="262" height="22" style="Base" fontSize="17.0" bold="true" forecolor="#1F4D3D" hTextAlign="Right" textAdjust="ScaleFont"><expression><![CDATA["RAPPORT ÉLÈVES"]]></expression></element>
+    <element kind="textField" uuid="d1f6f495-8ac6-4916-85d5-b7cbe7e17f4a" x="0" y="40" width="520" height="11" style="Base" fontSize="7.5" forecolor="#63756C" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA["Établissement " + $P{SchoolCode} + "  |  Année " + $P{AcademicYear}]]></expression></element>
+    <element kind="textField" uuid="6700ccd5-972e-444a-8f87-12db4fe7676f" x="540" y="40" width="262" height="11" style="Base" fontSize="7.5" forecolor="#63756C" hTextAlign="Right" textAdjust="ScaleFont"><expression><![CDATA["Édité le " + $P{GeneratedAt} + " par " + $P{GeneratedBy}]]></expression></element>
+    <element kind="rectangle" uuid="a82f626b-b555-4211-8092-69cb518b8522" x="0" y="57" width="802" height="1" mode="Opaque" backcolor="#DCE5DF" forecolor="#DCE5DF"><pen lineWidth="0.0"/></element>
+    <element kind="textField" uuid="8ea36e26-00be-48e7-a178-c93e2e32952e" x="0" y="64" width="70" height="10" style="Base" fontSize="6.5" forecolor="#63756C" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA["PÉRIMÈTRE"]]></expression></element>
+    <element kind="textField" uuid="be8617e6-5548-447a-b6d4-5bd5fc82552e" x="72" y="64" width="730" height="10" style="Base" fontSize="7.0" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA[$P{ScopeText}]]></expression></element>
+    <element kind="textField" uuid="0a2545d8-60c2-47af-9279-d35ccb9881ad" x="0" y="78" width="70" height="10" style="Base" fontSize="6.5" forecolor="#63756C" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA["FILTRES"]]></expression></element>
+    <element kind="textField" uuid="a541a4ba-faff-484b-9ba6-cea9e8f96266" x="72" y="78" width="730" height="10" style="Base" fontSize="7.0" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA[$P{FiltersText}]]></expression></element>
+  </title>
+  <columnHeader height="18">
+    <element kind="rectangle" uuid="c7676d2f-da99-4de6-b28c-97bd1621a74a" x="0" y="0" width="802" height="14" mode="Opaque" backcolor="#EAF2ED" forecolor="#EAF2ED"><pen lineWidth="0.0"/></element>
+    <element kind="textField" uuid="debb52d1-99de-42b3-86d5-d671d0e8918a" x="2" y="2" width="52" height="10" style="Base" fontSize="6.5" bold="true" forecolor="#1F4D3D" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA["Matricule"]]></expression></element>
+    <element kind="textField" uuid="f5d524e3-a0d0-4984-bae6-e82211bb8c8f" x="58" y="2" width="94" height="10" style="Base" fontSize="6.5" bold="true" forecolor="#1F4D3D" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA["Élève"]]></expression></element>
+    <element kind="textField" uuid="aec5211d-30b5-4f89-af21-26992cc3f348" x="156" y="2" width="56" height="10" style="Base" fontSize="6.5" bold="true" forecolor="#1F4D3D" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA["Classe"]]></expression></element>
+    <element kind="textField" uuid="8b52edd4-6afd-4756-b4f3-644b4134e1df" x="216" y="2" width="44" height="10" style="Base" fontSize="6.5" bold="true" forecolor="#1F4D3D" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA["Salle"]]></expression></element>
+    <element kind="textField" uuid="4c0e867b-9c90-4af9-900d-84db7dd91c56" x="264" y="2" width="64" height="10" style="Base" fontSize="6.5" bold="true" forecolor="#1F4D3D" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA["Type"]]></expression></element>
+    <element kind="textField" uuid="1dc40f28-3ca1-4a49-8516-e19b1b736b3d" x="332" y="2" width="86" height="10" style="Base" fontSize="6.5" bold="true" forecolor="#1F4D3D" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA["Frais"]]></expression></element>
+    <element kind="textField" uuid="a83aaf66-3201-4795-8a73-c080a3a9385c" x="422" y="2" width="26" height="10" style="Base" fontSize="6.5" bold="true" forecolor="#1F4D3D" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA["Dev."]]></expression></element>
+    <element kind="textField" uuid="89411592-8cfa-4fb9-9f03-939fae1f90b8" x="452" y="2" width="49" height="10" style="Base" fontSize="6.5" bold="true" forecolor="#1F4D3D" hTextAlign="Right" textAdjust="ScaleFont"><expression><![CDATA["Facturé"]]></expression></element>
+    <element kind="textField" uuid="9d9dab60-1641-4242-a457-2ba14b15edfc" x="508" y="2" width="49" height="10" style="Base" fontSize="6.5" bold="true" forecolor="#1F4D3D" hTextAlign="Right" textAdjust="ScaleFont"><expression><![CDATA["Payé"]]></expression></element>
+    <element kind="textField" uuid="b1dabe2a-0ef6-48a9-bc54-81e29de0e13e" x="564" y="2" width="49" height="10" style="Base" fontSize="6.5" bold="true" forecolor="#1F4D3D" hTextAlign="Right" textAdjust="ScaleFont"><expression><![CDATA["Restant"]]></expression></element>
+    <element kind="textField" uuid="bda20821-3e71-4be7-8a15-1622d77f9efc" x="620" y="2" width="45" height="10" style="Base" fontSize="6.5" bold="true" forecolor="#1F4D3D" hTextAlign="Right" textAdjust="ScaleFont"><expression><![CDATA["Exigible"]]></expression></element>
+    <element kind="textField" uuid="a50f9c34-cf73-4d09-ad4c-8282085d223d" x="672" y="2" width="45" height="10" style="Base" fontSize="6.5" bold="true" forecolor="#1F4D3D" hTextAlign="Right" textAdjust="ScaleFont"><expression><![CDATA["Payé filtré"]]></expression></element>
+    <element kind="textField" uuid="add2c07f-5b94-4d86-8628-6015201c98c9" x="724" y="2" width="42" height="10" style="Base" fontSize="6.5" bold="true" forecolor="#1F4D3D" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA["État"]]></expression></element>
+    <element kind="textField" uuid="48e94152-9f62-45fa-a040-682c575962b2" x="770" y="2" width="30" height="10" style="Base" fontSize="6.5" bold="true" forecolor="#1F4D3D" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA["Retard"]]></expression></element>
+    <element kind="rectangle" uuid="9ce63897-f9bf-4a14-a61c-4ed6c2281890" x="0" y="14" width="802" height="1" mode="Opaque" backcolor="#DCE5DF" forecolor="#DCE5DF"><pen lineWidth="0.0"/></element>
+  </columnHeader>
+  <detail><band height="13">
+    <element kind="rectangle" uuid="c52bf4f8-a9b3-4b18-ad0f-c435530ad330" x="0" y="0" width="802" height="13" mode="Opaque" backcolor="#F7FAF8" forecolor="#F7FAF8" printWhenExpression="new Boolean($V{REPORT_COUNT}.intValue() % 2 == 0)"><pen lineWidth="0.0"/></element>
+    <element kind="textField" uuid="4ff52d1d-b22f-4769-97ba-8c0a62172158" x="2" y="1" width="52" height="11" style="Base" fontSize="6.5" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA[$F{studentNumber}]]></expression></element>
+    <element kind="textField" uuid="728c1304-1fd9-4abe-87d0-d7685c7c8633" x="58" y="1" width="94" height="11" style="Base" fontSize="6.5" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA[$F{studentName}]]></expression></element>
+    <element kind="textField" uuid="74eaa2bf-fb95-4edb-8c39-40d002c882ab" x="156" y="1" width="56" height="11" style="Base" fontSize="6.5" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA[$F{className}]]></expression></element>
+    <element kind="textField" uuid="bce8c276-95d4-4bef-bfe7-031c152526ae" x="216" y="1" width="44" height="11" style="Base" fontSize="6.5" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA[$F{classroomName}]]></expression></element>
+    <element kind="textField" uuid="26afdea6-2180-4450-ac7f-0bd9d202ffa6" x="264" y="1" width="64" height="11" style="Base" fontSize="6.5" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA[$F{feeTypeName}]]></expression></element>
+    <element kind="textField" uuid="2fd56e05-813c-4691-8641-a826d18f1354" x="332" y="1" width="86" height="11" style="Base" fontSize="6.5" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA[$F{feeName}]]></expression></element>
+    <element kind="textField" uuid="df251b04-94e7-45d3-9861-4603a9cf74bd" x="422" y="1" width="26" height="11" style="Base" fontSize="6.5" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA[$F{currency}]]></expression></element>
+    <element kind="textField" uuid="7042dae2-743c-4b34-abe0-d5de1d36e052" x="452" y="1" width="49" height="11" style="Base" fontSize="6.5" hTextAlign="Right" textAdjust="ScaleFont"><expression><![CDATA[$F{amount}]]></expression></element>
+    <element kind="textField" uuid="c8ef65a6-1ae6-48d9-98e4-0e269765ae34" x="508" y="1" width="49" height="11" style="Base" fontSize="6.5" hTextAlign="Right" textAdjust="ScaleFont"><expression><![CDATA[$F{paid}]]></expression></element>
+    <element kind="textField" uuid="e580afd2-6b44-44f2-9164-01fb395ed08e" x="564" y="1" width="49" height="11" style="Base" fontSize="6.5" hTextAlign="Right" textAdjust="ScaleFont"><expression><![CDATA[$F{remaining}]]></expression></element>
+    <element kind="textField" uuid="c9eab6ab-4b9c-4632-9b6d-4a5279ed1578" x="620" y="1" width="45" height="11" style="Base" fontSize="6.5" hTextAlign="Right" textAdjust="ScaleFont"><expression><![CDATA[$F{currentlyDue}]]></expression></element>
+    <element kind="textField" uuid="e237a3f7-5639-4a72-b0a5-8a7d0a0afded" x="672" y="1" width="45" height="11" style="Base" fontSize="6.5" hTextAlign="Right" textAdjust="ScaleFont"><expression><![CDATA[$F{filteredPaid}]]></expression></element>
+    <element kind="textField" uuid="eeb93cc2-c79c-4986-833a-c04180410125" x="724" y="1" width="42" height="11" style="Base" fontSize="6.5" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA[$F{paymentStatus}]]></expression></element>
+    <element kind="textField" uuid="59f89822-743e-4d31-afcc-2a849fcaefb1" x="770" y="1" width="30" height="11" style="Base" fontSize="6.5" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA[$F{overdue}]]></expression></element>
+  </band></detail>
+  <summary height="86">
+    <element kind="rectangle" uuid="ec771362-de3a-47b2-b458-376136ead74a" x="0" y="6" width="802" height="1" mode="Opaque" backcolor="#DCE5DF" forecolor="#DCE5DF"><pen lineWidth="0.0"/></element>
+    <element kind="textField" uuid="2384f8da-2c77-4c23-9129-05e31c23a54e" x="0" y="14" width="200" height="11" style="Base" fontSize="6.5" bold="true" forecolor="#63756C" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA["TOTAUX PAR DEVISE"]]></expression></element>
+    <element kind="textField" uuid="a2c1ba04-ace2-40da-9c13-d30e4c0a2314" x="0" y="28" width="802" height="44" style="Mono" fontSize="7.5" hTextAlign="Left" textAdjust="StretchHeight"><expression><![CDATA[$P{TotalsText}]]></expression></element>
+  </summary>
+  <pageFooter height="26">
+    <element kind="rectangle" uuid="f56f1866-6de2-466a-8d99-e4d830cb2734" x="0" y="0" width="802" height="1" mode="Opaque" backcolor="#DCE5DF" forecolor="#DCE5DF"><pen lineWidth="0.0"/></element>
+    <element kind="textField" uuid="434d3d27-90a3-45ad-9346-65a40f746836" x="0" y="5" width="640" height="9" style="Base" fontSize="6.0" forecolor="#63756C" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA["Facturé et Payé sont nets des corrections. Exigible : échéances actives déjà échues. Payé filtré : versements retenus par les filtres."]]></expression></element>
+    <element kind="textField" uuid="afc4fc2a-dd3c-44c5-9980-a550f2d1b0f9" x="0" y="16" width="640" height="9" style="Base" fontSize="6.0" forecolor="#63756C" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA["Document interne ; il ne vaut pas reçu de paiement."]]></expression></element>
+    <element kind="textField" uuid="55cc2535-c16f-4207-8bac-e4a55f75147f" x="640" y="10" width="134" height="10" style="Base" fontSize="6.5" forecolor="#63756C" hTextAlign="Right" textAdjust="ScaleFont"><expression><![CDATA["Page " + $V{PAGE_NUMBER} + " / "]]></expression></element>
+    <element kind="textField" uuid="8fbe02db-aff3-47d7-800e-e4e56d6b6a54" x="776" y="10" width="26" height="10" style="Base" fontSize="6.5" forecolor="#63756C" hTextAlign="Left" textAdjust="ScaleFont" evaluationTime="Report"><expression><![CDATA[$V{PAGE_NUMBER}]]></expression></element>
+  </pageFooter>
+</jasperReport>

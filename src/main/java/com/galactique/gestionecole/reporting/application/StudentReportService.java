@@ -37,10 +37,24 @@ public class StudentReportService {
     public StudentReport.Page find(UUID school,UUID year,StudentReport.Filter f,EmployeeActor actor) {
         var zone=validate(school,year,f,actor);return repository.find(school,year,f,LocalDate.now(clock.withZone(zone)),zone);
     }
+    /** Lignes exportables plafonnées, avec le fuseau de l'établissement. */
+    public record ExportRows(List<StudentReport.Row> rows,ZoneId zoneId) { }
+
+    /** Point d'entrée des exports : mêmes contrôles d'accès, de filtres et de plafond que le CSV. */
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
-    public byte[] export(UUID school,UUID year,StudentReport.Filter f,EmployeeActor actor) {
+    public ExportRows exportRows(UUID school,UUID year,StudentReport.Filter f,EmployeeActor actor) {
+        return fetch(school,year,f,actor);
+    }
+
+    private ExportRows fetch(UUID school,UUID year,StudentReport.Filter f,EmployeeActor actor) {
         var zone=validate(school,year,f,actor);var rows=repository.export(school,year,f,LocalDate.now(clock.withZone(zone)),zone);
         if(rows.size()>10000) { throw new TuitionValidationException("Narrow the report filters to export at most 10000 rows"); }
+        return new ExportRows(rows,zone);
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public byte[] export(UUID school,UUID year,StudentReport.Filter f,EmployeeActor actor) {
+        var rows=fetch(school,year,f,actor).rows();
         var csv=new StringBuilder("\ufeffMatricule;Prénom;Nom;Classe;Salle;Type de frais;Frais;Devise;Net facturé;Net payé;Restant;Exigible;Payé selon filtres;État;Retard\r\n");
         for(var row:rows) {
             var cells=Arrays.asList(row.studentNumber(),row.firstName(),row.lastName(),row.className(),row.classroomName(),row.feeTypeName(),row.feeName(),row.currency(),row.amount(),row.paid(),row.remaining(),row.currentlyDue(),row.filteredPaid(),row.paymentStatus(),row.overdue());
