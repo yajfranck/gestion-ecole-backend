@@ -58,3 +58,4 @@ Lancer les tests pertinents après une implémentation. Ne jamais désactiver ou
 Sous-agents disponibles : `backend-developer`, `security-reviewer`, `database-reviewer`, `test-engineer`, `api-documenter`. Déléguer quand la tâche le justifie, avec un objectif et des fichiers précis. Une petite modification peut rester dans la conversation principale. Éviter les écritures concurrentes sur les mêmes fichiers ; les agents de revue restent en lecture seule. L'agent principal intègre les résultats et vérifie le résultat final.
 
 Les règles ciblées sont dans `.claude/rules/`. Le fonctionnement des hooks et des commandes est décrit dans `.claude/README.md`.
+- connexion ssh au serveur: ssh claude-admin@77.216.209.118
