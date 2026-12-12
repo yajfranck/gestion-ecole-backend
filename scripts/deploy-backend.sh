@@ -22,7 +22,15 @@ ARCHIVE_DIR=${ARCHIVE_DIR:-/opt/gestion-ecole/images/backend}
 IMAGE_NAME=${IMAGE_NAME:-gestion-ecole-api}
 SERVICE_NAME=${SERVICE_NAME:-backend}
 ENV_KEY=${ENV_KEY:-BACKEND_IMAGE_TAG}
-KEEP_IMAGES=${KEEP_IMAGES:-10}
+# Nombre d'images locales conservees, les plus recentes d'abord. La valeur 2
+# garde l'image en service et la precedente, cible d'un retour arriere, et
+# rien de plus : une archive pesant ~180 Mo, l'hote ne sert pas d'historique.
+KEEP_IMAGES=${KEEP_IMAGES:-2}
+# Nombre d'archives conservees dans ARCHIVE_DIR, les plus recentes d'abord. La
+# valeur 1 ne garde que le dernier depot du pipeline : l'hote n'accumule plus
+# ~180 Mo par build. Un retour arriere passe alors par l'image precedente,
+# conservee par KEEP_IMAGES, et non plus par une ancienne archive.
+KEEP_ARCHIVES=${KEEP_ARCHIVES:-1}
 HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-240}
 LOCK_FILE=${LOCK_FILE:-/var/lock/gestion-ecole-deploy.lock}
 
@@ -73,6 +81,12 @@ case $KEEP_IMAGES in
     ''|*[!0-9]*) die "KEEP_IMAGES doit etre un entier ; valeur lue : $KEEP_IMAGES" ;;
 esac
 [ "$KEEP_IMAGES" -ge 1 ] || die "KEEP_IMAGES doit valoir au moins 1 pour conserver l'image deployee."
+[ "$KEEP_IMAGES" -ge 2 ] || warn "KEEP_IMAGES=1 : aucune image precedente ne sera conservee pour un retour arriere."
+
+case $KEEP_ARCHIVES in
+    ''|*[!0-9]*) die "KEEP_ARCHIVES doit etre un entier ; valeur lue : $KEEP_ARCHIVES" ;;
+esac
+[ "$KEEP_ARCHIVES" -ge 1 ] || die "KEEP_ARCHIVES doit valoir au moins 1 pour conserver l'archive deployee."
 
 # --- Verrou : empeche deux deploiements simultanes ---------------------------
 
@@ -124,11 +138,89 @@ container_healthy() {
     [ "$status" = "healthy" ] || [ "$status" = "none" ]
 }
 
+# --- Purge des images locales ------------------------------------------------
+# On conserve les KEEP_IMAGES plus recentes, soit
+# par defaut l'image en service et la precedente. L'image en service et celle
+# qui l'etait avant ce deploiement ne sont jamais candidates, quelle que soit
+# la valeur de KEEP_IMAGES.
+#
+# Appelee aussi quand il n'y a rien a deployer : sinon une image de trop
+# subsisterait jusqu'au prochain build, apres un retour arriere manuel ou un
+# abaissement de KEEP_IMAGES.
+
+purge_images() {
+    local stale_tags tag
+    # « docker images » liste de la plus recente a la plus ancienne.
+    stale_tags=$(docker images --filter "reference=$IMAGE_NAME" --format '{{.Tag}}' \
+        | grep -v '^<none>$' | tail -n +$((KEEP_IMAGES + 1)) || true)
+
+    if [ -z "$stale_tags" ]; then
+        log "Aucune image a purger : au plus $KEEP_IMAGES presentes."
+        return 0
+    fi
+
+    log "Purge des images au-dela des $KEEP_IMAGES plus recentes :"
+    while IFS= read -r tag; do
+        [ -n "$tag" ] || continue
+        [ "$tag" != "$expected_tag" ] || continue
+        [ "$tag" != "$current_tag" ] || continue
+        if [ "$dry_run" = true ]; then
+            log "    [dry-run] docker image rm $IMAGE_NAME:$tag"
+        elif docker image rm "$IMAGE_NAME:$tag" >/dev/null 2>&1; then
+            log "    supprimee : $IMAGE_NAME:$tag"
+        else
+            log "    conservee (encore utilisee) : $IMAGE_NAME:$tag"
+        fi
+    done <<EOF
+$stale_tags
+EOF
+}
+
+# --- Purge des archives ------------------------------------------------------
+# Le pipeline purge deja ses propres depots, mais seulement lors d'un build et
+# selon sa propre configuration. La retention de l'hote est tranchee ici, pour
+# que le backend et le frontend suivent la meme regle meme quand le pipeline
+# du front est configure autrement.
+#
+# L'archive retenue pour ce deploiement n'est jamais candidate, y compris
+# lorsqu'elle a ete passee en --archive. Les noms viennent du pipeline (nom
+# d'image, sha hexadecimal, numero de build) : sans espace ni retour a la
+# ligne, « ls -1t » est sur ici. Le motif ne prend que « .tar.gz », donc jamais
+# un transfert « .part » en cours.
+
+purge_archives() {
+    local stale_archives stale
+    stale_archives=$(ls -1t "$ARCHIVE_DIR/$IMAGE_NAME"-*.tar.gz 2>/dev/null \
+        | tail -n +$((KEEP_ARCHIVES + 1)) || true)
+
+    if [ -z "$stale_archives" ]; then
+        log "Aucune archive a purger : au plus $KEEP_ARCHIVES dans $ARCHIVE_DIR."
+        return 0
+    fi
+
+    log "Purge des archives au-dela des $KEEP_ARCHIVES plus recentes :"
+    while IFS= read -r stale; do
+        [ -n "$stale" ] || continue
+        [ "$(basename "$stale")" != "$archive_name" ] || continue
+        if [ "$dry_run" = true ]; then
+            log "    [dry-run] rm -f $stale"
+        elif rm -f -- "$stale" 2>/dev/null; then
+            log "    supprimee : $stale"
+        else
+            log "    conservee (suppression impossible) : $stale"
+        fi
+    done <<EOF
+$stale_archives
+EOF
+}
+
 cd "$COMPOSE_PROJECT_DIR"
 
 if [ "$expected_tag" = "$current_tag" ] && [ "$force" = false ]; then
     if container_healthy; then
         log "Deja deploye en $expected_tag et conteneur sain ; rien a faire."
+        purge_images
+        purge_archives
         exit 0
     fi
     log "Tag deja en service mais conteneur non sain : redemarrage."
@@ -238,30 +330,7 @@ fi
 
 log "Service $SERVICE_NAME sain en $expected_tag."
 
-# --- Purge des images locales ------------------------------------------------
-# Les archives sont purgees par le pipeline Jenkins ; ici on ne purge que les
-# images chargees sur l'hote. L'image en service et la precedente, cible d'un
-# retour arriere, ne sont jamais candidates.
-
-stale_tags=$(docker images --filter "reference=$IMAGE_NAME" --format '{{.Tag}}' \
-    | grep -v '^<none>$' | tail -n +$((KEEP_IMAGES + 1)) || true)
-
-if [ -n "$stale_tags" ]; then
-    log "Purge des images au-dela des $KEEP_IMAGES plus recentes :"
-    while IFS= read -r tag; do
-        [ -n "$tag" ] || continue
-        [ "$tag" != "$expected_tag" ] || continue
-        [ "$tag" != "$current_tag" ] || continue
-        if docker image rm "$IMAGE_NAME:$tag" >/dev/null 2>&1; then
-            log "    supprimee : $IMAGE_NAME:$tag"
-        else
-            log "    conservee (encore utilisee) : $IMAGE_NAME:$tag"
-        fi
-    done <<EOF
-$stale_tags
-EOF
-else
-    log "Aucune image a purger : au plus $KEEP_IMAGES presentes."
-fi
+purge_images
+purge_archives
 
 log "Deploiement termine : $IMAGE_NAME:$expected_tag"

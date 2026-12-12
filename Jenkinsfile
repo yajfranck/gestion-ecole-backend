@@ -28,8 +28,10 @@ pipeline {
         IMAGE_NAME = 'gestion-ecole-api'
         DEPLOY_HOST = '77.216.209.118'
         DEPLOY_PATH = '/opt/gestion-ecole/images/backend'
-        // Nombre d'archives conservées sur le serveur, aligné sur buildDiscarder.
-        KEEP_ARCHIVES = '10'
+        // Nombre d'archives conservées sur le serveur : la dernière publiée suffit,
+        // le retour arrière reposant sur l'image précédente conservée par
+        // deploy-backend.sh, qui applique la même règle à chaque déploiement.
+        KEEP_ARCHIVES = '2'
     }
 
     stages {

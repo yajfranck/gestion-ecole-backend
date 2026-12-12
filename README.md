@@ -194,9 +194,15 @@ L'unité `.path` déclenche le déploiement dès qu'une archive apparaît ; le `
 
 Vérifier avant d'activer : `deploy-backend.sh --dry-run`. Autres options : `--force` (redéployer le même tag), `--archive CHEMIN` (revenir à une version précise), `--help`.
 
-Réglages par variables d'environnement : `COMPOSE_PROJECT_DIR` (défaut `/opt/projects/school_maangeemnt`), `ARCHIVE_DIR`, `IMAGE_NAME`, `SERVICE_NAME`, `KEEP_IMAGES` (défaut `10`), `HEALTH_TIMEOUT` (défaut `240` s), `LOCK_FILE`.
+Réglages par variables d'environnement : `COMPOSE_PROJECT_DIR` (défaut `/opt/projects/school_maangeemnt`), `ARCHIVE_DIR`, `IMAGE_NAME`, `SERVICE_NAME`, `KEEP_IMAGES` (défaut `2`), `KEEP_ARCHIVES` (défaut `1`), `HEALTH_TIMEOUT` (défaut `240` s), `LOCK_FILE`.
 
-Le script exige `flock` (paquet `util-linux`) et refuse de démarrer sans, plutôt que de laisser croire qu'un déploiement concurrent est en cours. Il purge les images chargées au-delà des `KEEP_IMAGES` plus récentes, sans jamais toucher à celle en service ni à la précédente ; les archives, elles, restent purgées par le pipeline.
+Le script exige `flock` (paquet `util-linux`) et refuse de démarrer sans, plutôt que de laisser croire qu'un déploiement concurrent est en cours.
+
+**Rétention des images sur l'hôte.** Le script ne garde que les `KEEP_IMAGES` images les plus récentes, soit par défaut l'image en service et la précédente : de quoi revenir en arrière, et rien de plus (~180 Mo par image backend). L'image en service et celle qui l'était avant le déploiement ne sont jamais candidates, quelle que soit la valeur de `KEEP_IMAGES`. La purge tourne aussi lorsqu'il n'y a rien à déployer — déclenchement du `.timer`, retour arrière manuel, abaissement de `KEEP_IMAGES` — pour que la limite tienne sans attendre le build suivant. `deploy-frontend.sh` applique la même valeur à `gestion-ecole-front`.
+
+**Rétention des archives sur l'hôte.** Le script ne garde que les `KEEP_ARCHIVES` archives les plus récentes de `ARCHIVE_DIR`, soit par défaut le seul dernier dépôt du pipeline. L'archive retenue pour le déploiement en cours n'est jamais supprimée, y compris passée en `--archive` ; les transferts `.part` et les fichiers étrangers au motif `<IMAGE_NAME>-*.tar.gz` sont hors de portée. Comme pour les images, la purge tourne aussi quand il n'y a rien à déployer, et `deploy-frontend.sh` applique la même valeur. Le pipeline backend purge de son côté avec la même limite (`KEEP_ARCHIVES`, 1 dans le `Jenkinsfile`), ce qui libère l'espace dès la publication, sans attendre le déploiement.
+
+**Conséquence sur le retour arrière.** Une seule archive subsistant sur l'hôte, `--archive CHEMIN` ne permet plus de remonter au-delà de l'image précédente : le retour arrière repose désormais sur les `KEEP_IMAGES` images chargées. Pour revenir plus loin, il faut relancer le build correspondant dans Jenkins. Les archives déposées hors de `ARCHIVE_DIR` ne sont purgées par personne : elles sont à retirer à la main.
 
 **Limite du retour arrière** : si le démarrage échoue *après* que Flyway a appliqué de nouvelles migrations, l'image précédente échouera sur `ddl-auto: validate`, le schéma ayant déjà avancé. Le script tente le retour, l'annonce explicitement comme non garanti et sort en erreur. Un échec de déploiement demande donc de vérifier l'état du schéma, pas seulement de relancer.
 

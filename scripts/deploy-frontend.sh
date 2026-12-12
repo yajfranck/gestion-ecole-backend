@@ -25,6 +25,12 @@ export ARCHIVE_DIR=${ARCHIVE_DIR:-/opt/gestion-ecole/images/frontend}
 export IMAGE_NAME=${IMAGE_NAME:-gestion-ecole-front}
 export SERVICE_NAME=${SERVICE_NAME:-gestion-ecole-front}
 export ENV_KEY=${ENV_KEY:-FRONTEND_IMAGE_TAG}
+# Retention des images locales du front, heritee du moteur si elle n'est pas
+# fournie : image en service et precedente, cible d'un retour arriere.
+export KEEP_IMAGES=${KEEP_IMAGES:-2}
+# Retention des archives du front : seul le dernier depot du pipeline reste sur
+# l'hote, comme pour le backend.
+export KEEP_ARCHIVES=${KEEP_ARCHIVES:-1}
 # Le backend et le front modifient le meme .env : conserver le meme verrou.
 export LOCK_FILE=${LOCK_FILE:-/var/lock/gestion-ecole-deploy.lock}
 
