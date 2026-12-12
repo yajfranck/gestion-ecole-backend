@@ -3075,6 +3075,68 @@ paths:
       x-permission-expression: hasAuthority('can_student_import')
       security:
       - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/enrollment-certificate/pdf":
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [Élèves]
+      summary: Télécharger le certificat de scolarité d'un élève
+      description: Requiert une inscription active dans l'année, STUDENT_RECORDS et SCHOOL_MANAGEMENT.
+      operationId: downloadEnrollmentCertificatePdf
+      x-permission-expression: hasAuthority('can_enrollment_certificate_read')
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Certificat PDF, en pièce jointe.
+          headers:
+            Content-Disposition:
+              schema: {type: string}
+            Cache-Control:
+              schema: {type: string}
+              description: no-store.
+          content:
+            application/pdf:
+              schema: {type: string, format: binary}
+        '400': {description: UUID invalide.}
+        '401': {description: Authentification requise.}
+        '403': {description: "Permission, périmètre ou licence refusé."}
+        '404': {description: "Établissement, année, élève ou inscription introuvable."}
+        '409': {description: "Inscription annulée ; code ENROLLMENT_NOT_ACTIVE."}
+        '500': {description: Échec de génération du PDF.}
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/enrollment-certificate/email":
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [Élèves]
+      summary: Envoyer le certificat de scolarité aux tuteurs liés
+      description: Sans corps ou avec une liste vide, envoie à tous les tuteurs liés à l'élève. Envoi synchrone, un message par tuteur.
+      operationId: sendEnrollmentCertificate
+      x-permission-expression: hasAuthority('can_enrollment_certificate_send')
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SendEnrollmentCertificateRequest'}
+      responses:
+        '200':
+          description: Au moins un message accepté par le serveur d'envoi.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EnrollmentCertificateDeliveryResponse'}
+        '400': {description: Identifiant invalide ou liste trop longue.}
+        '401': {description: Authentification requise.}
+        '403': {description: "Permission, périmètre ou licence refusé."}
+        '404': {description: "Ressource introuvable, élève archivé ou tuteur non lié."}
+        '409': {description: "Code GUARDIAN_EMAIL_MISSING ou ENROLLMENT_NOT_ACTIVE."}
+        '500': {description: Échec de génération du PDF.}
+        '502': {description: Aucun message n'a pu être envoyé.}
   "/api/v1/establishments/{establishmentId}/students":
     get:
       tags:
@@ -8205,6 +8267,9 @@ components:
           type: string
           minLength: 1
           maxLength: 200
+        city:
+          type: [string, 'null']
+          maxLength: 100
         types:
           type: array
           minItems: 1
@@ -8273,6 +8338,10 @@ components:
           type: string
         name:
           type: string
+        city:
+          type: [string, 'null']
+          description: Ville, imprimée sur le certificat envoyé par e-mail; null si
+            non renseignée.
         types:
           type: array
           uniqueItems: true
@@ -8315,6 +8384,13 @@ components:
           pattern: ".*\\S.*"
           description: Nettoyé par trim. Absent signifie inchangé; null, vide ou blanc
             sont refusés.
+        city:
+          type: string
+          minLength: 1
+          maxLength: 100
+          pattern: ".*\\S.*"
+          description: Nettoyée par trim. Absent signifie inchangé; null, vide ou
+            blanc sont refusés.
         types:
           type: array
           minItems: 1
@@ -8506,8 +8582,9 @@ components:
           type: string
           format: uuid
         classroomId:
-          type: string
+          type: [string, 'null']
           format: uuid
+          description: null pour un élève importé qui n'a pas encore de salle.
         advanceAccepted:
           type: boolean
           description: Autorisation d'avance décidée à la création, conservée après
@@ -9309,9 +9386,28 @@ components:
           type: string
           format: email
           maxLength: 254
+    SendEnrollmentCertificateRequest:
+      type: object
+      properties:
+        guardianIds:
+          type: [array, "null"]
+          maxItems: 20
+          items: {type: string, format: uuid}
+    EnrollmentCertificateDeliveryResponse:
+      type: object
+      required: [deliveries]
+      properties:
+        deliveries:
+          type: array
+          items:
+            type: object
+            required: [guardianId, status]
+            properties:
+              guardianId: {type: string, format: uuid}
+              status: {type: string, enum: [SENT, FAILED, NO_EMAIL]}
     StudentImportResponse:
       type: object
-      required: [id, establishmentId, academicYearId, status, totalRows, importedCount, invitationCount, failedInvitationCount, failureCode, requestedBy, createdAt, startedAt, finishedAt, errors]
+      required: [id, establishmentId, academicYearId, status, totalRows, importedCount, withoutClassroomCount, invitationCount, failedInvitationCount, failureCode, requestedBy, createdAt, startedAt, finishedAt, errors]
       properties:
         id: {type: string, format: uuid}
         establishmentId: {type: string, format: uuid}
@@ -9319,6 +9415,7 @@ components:
         status: {type: string, enum: [PENDING, PROCESSING, COMPLETED, FAILED]}
         totalRows: {type: integer, minimum: 1, maximum: 500}
         importedCount: {type: integer, minimum: 0, description: "0 tant que l'import n'est pas terminé ou s'il a échoué."}
+        withoutClassroomCount: {type: integer, minimum: 0, description: "Élèves importés dans leur classe, à affecter ensuite à une salle."}
         invitationCount: {type: integer, minimum: 0}
         failedInvitationCount: {type: integer, minimum: 0, description: "Peut évoluer juste après COMPLETED."}
         failureCode: {type: [string, "null"], enum: [INVALID_ROWS, ACCESS_DENIED, INTERRUPTED, INTERNAL_ERROR, null]}
@@ -9338,6 +9435,7 @@ components:
         column: {type: [string, "null"], description: "null si l'erreur concerne toute la ligne."}
         code:
           type: string
+          description: CLASSROOM_REQUIRED, CLASS_WITHOUT_CLASSROOM et CLASSROOM_FULL ne figurent que dans d'anciens imports.
           enum: [REQUIRED, INVALID_VALUE, TOO_MANY_COLUMNS, UNKNOWN_CLASS, AMBIGUOUS_CLASS, CLASSROOM_REQUIRED, CLASS_WITHOUT_CLASSROOM, CLASSROOM_FULL, DUPLICATE_IN_FILE, STUDENT_ALREADY_EXISTS, GUARDIAN_CONFLICT, PAYMENT_PLAN_CONFLICT]
         message: {type: string}
     GuardianResponse:

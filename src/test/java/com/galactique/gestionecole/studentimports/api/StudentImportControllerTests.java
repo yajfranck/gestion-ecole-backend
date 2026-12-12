@@ -13,6 +13,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -30,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.SimpleMailMessage;
@@ -126,24 +128,60 @@ class StudentImportControllerTests {
 			.andExpect(jsonPath("$.failureCode").value("INVALID_ROWS")).andExpect(jsonPath("$.importedCount").value(0))
 			.andExpect(jsonPath("$.errors[?(@.line == 2)]", hasSize(0)))
 			.andExpect(jsonPath("$.errors[?(@.line == 3)].column", containsInAnyOrder("nom_eleve", "date_naissance", "classe", "type_tuteur", "email_tuteur")))
-			.andExpect(jsonPath("$.errors[?(@.line == 4)].code", containsInAnyOrder("INVALID_VALUE", "GUARDIAN_CONFLICT", "CLASSROOM_REQUIRED")))
+			.andExpect(jsonPath("$.errors[?(@.line == 4)].code", containsInAnyOrder("INVALID_VALUE", "GUARDIAN_CONFLICT")))
 			.andExpect(jsonPath("$.errors[?(@.line == 5)].code", contains("DUPLICATE_IN_FILE")))
-			.andExpect(jsonPath("$.errors[?(@.line == 6)].code", containsInAnyOrder("TOO_MANY_COLUMNS", "CLASS_WITHOUT_CLASSROOM")));
+			.andExpect(jsonPath("$.errors[?(@.line == 6)].code", contains("TOO_MANY_COLUMNS")));
 		assertNothingSaved(fixture);
 		verifyNoInteractions(mailSender);
 	}
 
 	@Test
-	void refusesToExceedTheClassroomCapacityOrToImportTheSameFileTwice() throws Exception {
+	void leavesStudentsBeyondTheClassroomCapacityUnassignedAndRefusesTheSameFileTwice() throws Exception {
 		var fixture = fixture();
 		String first = HEADER + "Un;Eleve;;Cinquième;Tuteur;T;;\nDeux;Eleve;;Cinquième;Tuteur;T;;\n";
 		awaitFinished(fixture, submit(fixture, first + "Trois;Eleve;;Cinquième;Tuteur;T;;\n"))
-			.andExpect(jsonPath("$.errors[*].code", contains("CLASSROOM_FULL"))).andExpect(jsonPath("$.errors[0].line").value(4));
-		assertNothingSaved(fixture);
+			.andExpect(jsonPath("$.status").value("COMPLETED")).andExpect(jsonPath("$.importedCount").value(3))
+			.andExpect(jsonPath("$.withoutClassroomCount").value(1));
+		assertEquals(List.of("Trois"), unassigned(fixture));
 
-		awaitFinished(fixture, submit(fixture, first)).andExpect(jsonPath("$.status").value("COMPLETED"));
 		awaitFinished(fixture, submit(fixture, first.replace("Cinquième", "6A"))).andExpect(jsonPath("$.status").value("FAILED"))
 			.andExpect(jsonPath("$.errors[*].code", contains("STUDENT_ALREADY_EXISTS", "STUDENT_ALREADY_EXISTS")));
+	}
+
+	@Test
+	void importsStudentsWithoutClassroomThenAssignsThemOnceItExists() throws Exception {
+		var fixture = fixture();
+		awaitFinished(fixture, submit(fixture, HEADER
+			+ "SansSalle;Eleve;;Quatrième;Tuteur;T;;\n"
+			+ "SalleFuture;Eleve;;Quatrième C;Tuteur;T;;\n"
+			+ "APreciser;Eleve;;Sixième;Tuteur;T;;\n"
+			+ "Affecte;Eleve;;Sixième A;Tuteur;T;;\n"))
+			.andExpect(jsonPath("$.status").value("COMPLETED")).andExpect(jsonPath("$.importedCount").value(4))
+			.andExpect(jsonPath("$.withoutClassroomCount").value(3)).andExpect(jsonPath("$.errors", hasSize(0)));
+		assertEquals(List.of("APreciser", "SalleFuture", "SansSalle"), unassigned(fixture));
+
+		String school = "/api/v1/establishments/" + fixture.schoolId();
+		String year = school + "/school-years/" + fixture.yearId();
+		UUID fourth = jdbc.queryForObject("SELECT id FROM school_classes WHERE establishment_id = ? AND code = '4'", UUID.class, fixture.schoolId());
+		mvc.perform(get(school + "/classes?academicYearId=" + fixture.yearId()).with(admin("can_school_class_read")))
+			.andExpect(status().isOk()).andExpect(jsonPath("$[?(@.code == '4')].enrolledStudentCount", contains(2)))
+			.andExpect(jsonPath("$[?(@.code == '4')].classroomCount", contains(0)))
+			.andExpect(jsonPath("$[?(@.code == '6')].enrolledStudentCount", contains(2)));
+
+		var room = catalog.createClassroom(fixture.schoolId(), fixture.yearId(), fourth, "C", "Quatrième C", 30, ACTOR);
+		String roster = year + "/classes/" + fourth + "/students";
+		mvc.perform(get(roster).with(admin("can_enrollment_read"))).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(2)));
+		mvc.perform(get(roster + "?classroomId=" + room.id()).with(admin("can_enrollment_read")))
+			.andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(0)));
+
+		UUID enrollment = jdbc.queryForObject("SELECT e.id FROM enrollments e JOIN students s ON s.id = e.student_id WHERE s.establishment_id = ? AND s.last_name = 'SalleFuture'", UUID.class, fixture.schoolId());
+		mvc.perform(get(year + "/enrollments").with(admin("can_enrollment_read"))).andExpect(status().isOk())
+			.andExpect(jsonPath("$[?(@.id == '" + enrollment + "')].classroomId", contains(org.hamcrest.Matchers.nullValue())));
+		mvc.perform(patch(year + "/enrollments/" + enrollment).with(admin("can_enrollment_update"))
+			.contentType(MediaType.APPLICATION_JSON).content("{\"classroomId\":\"" + room.id() + "\"}"))
+			.andExpect(status().isOk()).andExpect(jsonPath("$.classroomId").value(room.id().toString()));
+		mvc.perform(get(roster + "?classroomId=" + room.id()).with(admin("can_enrollment_read")))
+			.andExpect(status().isOk()).andExpect(jsonPath("$[*].lastName", contains("SalleFuture")));
 	}
 
 	@Test
@@ -290,6 +328,12 @@ class StudentImportControllerTests {
 			Thread.sleep(100);
 		}
 		return fail("The import did not finish");
+	}
+
+	private List<String> unassigned(Fixture fixture) {
+		return jdbc.queryForList("""
+			SELECT s.last_name FROM enrollments e JOIN students s ON s.id = e.student_id
+			WHERE e.establishment_id = ? AND e.classroom_id IS NULL ORDER BY s.last_name""", String.class, fixture.schoolId());
 	}
 
 	private void assertNothingSaved(Fixture fixture) {

@@ -59,11 +59,13 @@ public class JdbcStudentImportRepository implements StudentImportRepository {
 
 	@Override
 	@Transactional
-	public void markCompleted(UUID importId, int importedCount, int invitationCount, Instant at) {
+	public void markCompleted(UUID importId, int importedCount, int withoutClassroomCount, int invitationCount,
+		Instant at) {
 		jdbc.update("""
-			UPDATE student_imports SET status = 'COMPLETED', imported_count = ?, invitation_count = ?, finished_at = ?
+			UPDATE student_imports SET status = 'COMPLETED', imported_count = ?, without_classroom_count = ?,
+				invitation_count = ?, finished_at = ?
 			WHERE id = ?
-			""", importedCount, invitationCount, Timestamp.from(at), importId);
+			""", importedCount, withoutClassroomCount, invitationCount, Timestamp.from(at), importId);
 	}
 
 	@Override
@@ -100,7 +102,8 @@ public class JdbcStudentImportRepository implements StudentImportRepository {
 		String failure = row.getString("failure_code");
 		return new StudentImport(row.getObject("id", UUID.class), row.getObject("establishment_id", UUID.class),
 			row.getObject("academic_year_id", UUID.class), StudentImportStatus.valueOf(row.getString("status")),
-			row.getInt("total_rows"), row.getInt("imported_count"), row.getInt("invitation_count"),
+			row.getInt("total_rows"), row.getInt("imported_count"),
+			row.getInt("without_classroom_count"), row.getInt("invitation_count"),
 			row.getInt("failed_invitation_count"), failure == null ? null : StudentImportFailure.valueOf(failure),
 			row.getString("requested_by"), instant(row, "created_at"), instant(row, "started_at"),
 			instant(row, "finished_at"), errors);

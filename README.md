@@ -279,10 +279,11 @@ L’API des emplois du temps est exposée sous `/api/v1/establishments/{establis
 - Toute personne peut être tuteur, sans condition de parenté ni restriction liée à son rôle : nouveau contact, tuteur existant, membre du personnel ou administrateur d’établissement. Un compte existant est réutilisé avec ses rôles et son mot de passe conservés ; l’accès tuteur s’ajoute à ses fonctions dans l’établissement.
 - Inscription à une année, une classe et une salle unique de cette classe.
 - L’inscription inclut le règlement des frais actifs applicables à l’élève (année, classe ou frais individuels). Le règlement intégral est exigé par défaut ; l’opérateur peut accepter explicitement une avance avec `acceptAdvance: true`, mais un paiement positif reste obligatoire. Sans frais applicables, aucun paiement n’est requis. L’endpoint existant d’inscription accepte `payments` (frais, montant, moyen de paiement, référence) et enregistre l’inscription, ses créances et les paiements dans une seule transaction. La réponse contient les paiements et leurs numéros de reçu. L’acceptation d’une avance et son auteur sont conservés. Encaisser lors de l’inscription exige aussi `can_payment_record` et la fonctionnalité `TUITION`.
+- Certificat de scolarité en PDF (JasperReports, `src/main/resources/reports/enrollment-certificate.jrxml`) pour une inscription active, téléchargeable ou envoyé par e-mail aux seuls tuteurs liés à l’élève. Contrats dans `doc-api.md`.
 - Historique des inscriptions et changements de classe. Une annulation administrative tracée conserve les paiements, ferme les soldes non réglés et libère la capacité ; les remboursements restent explicites.
 - Consultation par les parents/tuteurs de toutes les années scolaires actives des établissements de leurs enfants liés, via la route existante de liste des années scolaires.
 - Statut du dossier : préinscrit, actif, transféré, sorti ou archivé.
-- Import CSV asynchrone d’élèves avec leur classe et leur tuteur (500 par fichier, tout ou rien, rapport d’erreurs par ligne) : les frais applicables restent dus sans paiement immédiat, contrairement à l’inscription manuelle. Format, règles et suivi dans `doc-api.md`. Export autorisé.
+- Import CSV asynchrone d’élèves avec leur classe et leur tuteur (500 par fichier, tout ou rien, rapport d’erreurs par ligne). Une salle inexistante, non précisée ou pleine ne bloque pas l’import : l’élève est inscrit dans sa classe et affecté plus tard à une salle. Les frais applicables restent dus sans paiement immédiat, contrairement à l’inscription manuelle. Format, règles et suivi dans `doc-api.md`. Export autorisé.
 
 ### 4.3 Frais scolaires et encaissements
 
@@ -523,6 +524,12 @@ Les migrations initiales sont regroupées avant le premier déploiement :
 V25 (`db/migration/V25__extend_student_guardian_and_payment_details.sql`) ajoute les notes de santé, les contacts/relations des liens tuteur–élève, la description des paiements, le moyen AUTRE manquant dans les établissements existants et les permissions explicites de modification des contacts et de reporting. Aucune valeur médicale, parenté ou description historique n’est inventée.
 
 V26 (`db/migration/V26__support_student_csv_import.sql`) rend facultatif l’e-mail des tuteurs (toujours unique s’il est renseigné), ajoute le suivi des imports d’élèves et de leurs erreurs, et attribue `can_student_import` à `ESTABLISHMENT_ADMIN`. Le fichier importé n’est pas conservé ; un import interrompu par un arrêt est clos au démarrage, ce qui suppose une seule instance du backend.
+
+V27 (`db/migration/V27__add_enrollment_certificate_permissions.sql`) ajoute `can_enrollment_certificate_read` et `can_enrollment_certificate_send`, attribuées à `ESTABLISHMENT_ADMIN`.
+
+V28 (`db/migration/V28__add_establishment_city.sql`) ajoute la ville facultative de l’établissement, imprimée dans la mention « Fait le … à … » du certificat envoyé par e-mail. Elle reste vide pour les établissements existants.
+
+V29 (`db/migration/V29__allow_enrollment_without_classroom.sql`) rend facultative la salle d’une inscription, pour les seuls élèves importés avant la création des salles, et ajoute à l’import le nombre d’élèves à affecter. L’inscription manuelle exige toujours une salle.
 
 À la création d’un établissement, les classes et les matières du contexte camerounais correspondant aux cycles déclarés sont amorcées dans la même transaction, de façon synchrone : un établissement n’est jamais visible sans son catalogue. Le contenu de référence est dans `schoolclasses/domain/CameroonEducationCatalog.java` et reste entièrement modifiable ensuite par l’administrateur de l’école.
 

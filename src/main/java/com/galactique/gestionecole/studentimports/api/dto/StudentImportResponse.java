@@ -9,11 +9,11 @@ import com.galactique.gestionecole.studentimports.domain.StudentImportFailure;
 import com.galactique.gestionecole.studentimports.domain.StudentImportStatus;
 
 public record StudentImportResponse(UUID id, UUID establishmentId, UUID academicYearId, StudentImportStatus status,
-	int totalRows, int importedCount, int invitationCount, int failedInvitationCount, StudentImportFailure failureCode,
+	int totalRows, int importedCount, int withoutClassroomCount, int invitationCount, int failedInvitationCount, StudentImportFailure failureCode,
 	String requestedBy, Instant createdAt, Instant startedAt, Instant finishedAt, List<StudentImportErrorResponse> errors) {
 	public static StudentImportResponse from(StudentImport item) {
 		return new StudentImportResponse(item.id(), item.establishmentId(), item.academicYearId(), item.status(),
-			item.totalRows(), item.importedCount(), item.invitationCount(), item.failedInvitationCount(), item.failure(),
+			item.totalRows(), item.importedCount(), item.withoutClassroomCount(), item.invitationCount(), item.failedInvitationCount(), item.failure(),
 			item.requestedBy(), item.createdAt(), item.startedAt(), item.finishedAt(),
 			item.errors().stream().map(StudentImportErrorResponse::from).toList());
 	}

@@ -12,7 +12,7 @@ public interface StudentImportRepository {
 
 	void markProcessing(UUID importId, Instant at);
 
-	void markCompleted(UUID importId, int importedCount, int invitationCount, Instant at);
+	void markCompleted(UUID importId, int importedCount, int withoutClassroomCount, int invitationCount, Instant at);
 
 	void markFailed(UUID importId, StudentImportFailure failure, List<StudentImportError> errors, Instant at);
 

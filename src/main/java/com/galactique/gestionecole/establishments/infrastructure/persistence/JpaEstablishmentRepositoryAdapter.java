@@ -23,16 +23,16 @@ public class JpaEstablishmentRepositoryAdapter implements EstablishmentRepositor
 
 	@Override
 	@Transactional
-	public Establishment save(String code, String name, Set<EstablishmentType> types) {
+	public Establishment save(String code, String name, String city, Set<EstablishmentType> types) {
 		return toDomain(jpaRepository.saveAndFlush(new EstablishmentEntity(
-			code.strip().toUpperCase(Locale.ROOT), name.strip(), types)));
+			code.strip().toUpperCase(Locale.ROOT), name.strip(), city, types)));
 	}
 
 	@Override
 	@Transactional
-	public Establishment update(UUID establishmentId, String code, String name, Set<EstablishmentType> types) {
+	public Establishment update(UUID establishmentId, String code, String name, String city, Set<EstablishmentType> types) {
 		EstablishmentEntity entity = jpaRepository.findById(establishmentId).orElseThrow();
-		entity.update(code, name, types);
+		entity.update(code, name, city, types);
 		jpaRepository.flush();
 		return toDomain(entity);
 	}
@@ -64,7 +64,7 @@ public class JpaEstablishmentRepositoryAdapter implements EstablishmentRepositor
 	}
 
 	private Establishment toDomain(EstablishmentEntity entity) {
-		return new Establishment(entity.getId(), entity.getCode(), entity.getName(), entity.getTypes(),
+		return new Establishment(entity.getId(), entity.getCode(), entity.getName(), entity.getCity(), entity.getTypes(),
 			entity.isEnabled(), entity.getCreatedAt(), entity.getUpdatedAt());
 	}
 }

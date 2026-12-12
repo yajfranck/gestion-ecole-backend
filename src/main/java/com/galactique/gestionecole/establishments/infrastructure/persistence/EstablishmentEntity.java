@@ -36,6 +36,9 @@ public class EstablishmentEntity {
 	@Column(nullable = false, length = 200)
 	private String name;
 
+	@Column(length = 100)
+	private String city;
+
 	// Table de liaison sans donnée propre : une collection d’éléments suffit et évite une entité dédiée.
 	@ElementCollection(fetch = FetchType.EAGER)
 	@CollectionTable(name = "establishment_types",
@@ -56,9 +59,10 @@ public class EstablishmentEntity {
 	protected EstablishmentEntity() {
 	}
 
-	public EstablishmentEntity(String code, String name, Set<EstablishmentType> types) {
+	public EstablishmentEntity(String code, String name, String city, Set<EstablishmentType> types) {
 		this.code = code;
 		this.name = name;
+		this.city = city;
 		this.types = copyOf(types);
 	}
 
@@ -86,6 +90,10 @@ public class EstablishmentEntity {
 		return name;
 	}
 
+	public String getCity() {
+		return city;
+	}
+
 	public Set<EstablishmentType> getTypes() {
 		return types;
 	}
@@ -106,9 +114,10 @@ public class EstablishmentEntity {
 		this.enabled = false;
 	}
 
-	public void update(String code, String name, Set<EstablishmentType> types) {
+	public void update(String code, String name, String city, Set<EstablishmentType> types) {
 		this.code = code;
 		this.name = name;
+		this.city = city;
 		// Vider puis recharger la collection gérée par Hibernate plutôt que remplacer sa référence.
 		this.types.clear();
 		this.types.addAll(types);

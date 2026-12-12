@@ -8,21 +8,24 @@ import tools.jackson.databind.node.MissingNode;
 import com.galactique.gestionecole.establishments.application.UpdateEstablishmentCommand;
 import com.galactique.gestionecole.establishments.domain.EstablishmentType;
 
-public record UpdateEstablishmentRequest(JsonNode code, JsonNode name, JsonNode types) {
+public record UpdateEstablishmentRequest(JsonNode code, JsonNode name, JsonNode city, JsonNode types) {
 	public UpdateEstablishmentRequest {
 		code = code == null ? MissingNode.getInstance() : code;
 		name = name == null ? MissingNode.getInstance() : name;
+		city = city == null ? MissingNode.getInstance() : city;
 		types = types == null ? MissingNode.getInstance() : types;
 	}
 
 	public UpdateEstablishmentCommand toCommand() {
 		String normalizedCode = readOptionalText(code, "code", 40);
 		String normalizedName = readOptionalText(name, "name", 200);
+		String normalizedCity = readOptionalText(city, "city", 100);
 		Set<EstablishmentType> normalizedTypes = readOptionalTypes();
-		if (normalizedCode == null && normalizedName == null && normalizedTypes == null) {
+		if (normalizedCode == null && normalizedName == null && normalizedCity == null
+			&& normalizedTypes == null) {
 			throw new IllegalArgumentException("At least one establishment field must be provided");
 		}
-		return new UpdateEstablishmentCommand(normalizedCode, normalizedName, normalizedTypes);
+		return new UpdateEstablishmentCommand(normalizedCode, normalizedName, normalizedCity, normalizedTypes);
 	}
 
 	private Set<EstablishmentType> readOptionalTypes() {

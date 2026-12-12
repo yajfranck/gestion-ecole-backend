@@ -64,7 +64,7 @@ public class EstablishmentController {
 			establishmentOnboardingApplicationService.onboard(request, authentication.getName()));
 	}
 
-	/** Modifie le code et/ou le nom d’un établissement actif. */
+	/** Modifie le code, le nom, la ville ou les cycles d’un établissement actif. */
 	@PatchMapping("/{establishmentId}")
 	@PreAuthorize("hasAuthority('can_establishment_update')")
 	public EstablishmentResponse updateEstablishment(@PathVariable UUID establishmentId,

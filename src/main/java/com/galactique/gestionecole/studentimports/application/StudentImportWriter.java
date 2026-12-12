@@ -59,7 +59,11 @@ class StudentImportWriter {
 	private record EmailValue(@Email String value) {
 	}
 
-	private record PreparedRow(int line, CreateStudentCommand student, Classroom classroom, String guardianFirstName,
+	/** {@code classroomId} est null si l’élève reste à affecter à une salle. */
+	private record Placement(UUID schoolClassId, UUID classroomId) {
+	}
+
+	private record PreparedRow(int line, CreateStudentCommand student, Placement placement, String guardianFirstName,
 		String guardianLastName, String guardianEmail, GuardianRelationship relationship) {
 	}
 
@@ -111,7 +115,8 @@ class StudentImportWriter {
 				persistenceContext.flushAndClear();
 			}
 		}
-		imports.markCompleted(studentImport.id(), prepared.size(), invitations.size(), clock.instant());
+		int withoutClassroom = (int) prepared.stream().filter(row -> row.placement().classroomId() == null).count();
+		imports.markCompleted(studentImport.id(), prepared.size(), withoutClassroom, invitations.size(), clock.instant());
 		return invitations.values();
 	}
 
@@ -119,8 +124,8 @@ class StudentImportWriter {
 		Map<UUID, PendingGuardianInvitation> invitations, EmployeeActor actor) {
 		UUID studentId = students.create(establishmentId, row.student(), actor).id();
 		try {
-			enrollments.createImported(establishmentId, academicYearId, studentId, row.classroom().schoolClassId(),
-				row.classroom().id(), actor);
+			enrollments.createImported(establishmentId, academicYearId, studentId, row.placement().schoolClassId(),
+				row.placement().classroomId(), actor);
 		} catch (EnrollmentPaymentValidationException | EnrollmentPaymentConflictException exception) {
 			throw invalid(row.line(), StudentImportColumn.SCHOOL_CLASS, Code.PAYMENT_PLAN_CONFLICT,
 				"Les modalités de paiement des frais de cette classe exigent un choix ou un accord individuel : "
@@ -158,7 +163,7 @@ class StudentImportWriter {
 			LocalDate dateOfBirth = dateOfBirth(row, errors);
 			GuardianRelationship relationship = relationship(row, errors);
 			String email = email(row, guardianNames, errors);
-			Classroom classroom = classroom(row, resolver, occupancy, errors);
+			Placement placement = placement(row, resolver, occupancy, errors);
 			// Doublon recherché seulement si l’identité de l’élève est elle-même valide.
 			if (errors.size() == errorsBefore) {
 				checkDuplicate(row, dateOfBirth, existingStudents, studentLines, errors);
@@ -166,7 +171,7 @@ class StudentImportWriter {
 			if (errors.isEmpty()) {
 				prepared.add(new PreparedRow(row.line(), new CreateStudentCommand(
 					row.get(StudentImportColumn.STUDENT_FIRST_NAME), row.get(StudentImportColumn.STUDENT_LAST_NAME), dateOfBirth),
-					classroom, row.get(StudentImportColumn.GUARDIAN_FIRST_NAME),
+					placement, row.get(StudentImportColumn.GUARDIAN_FIRST_NAME),
 					row.get(StudentImportColumn.GUARDIAN_LAST_NAME), email, relationship));
 			}
 		}
@@ -250,7 +255,7 @@ class StudentImportWriter {
 		return email;
 	}
 
-	private Classroom classroom(StudentImportRow row, ClassroomResolver resolver, Map<UUID, Long> occupancy,
+	private Placement placement(StudentImportRow row, ClassroomResolver resolver, Map<UUID, Long> occupancy,
 		List<StudentImportError> errors) {
 		String value = usable(row, StudentImportColumn.SCHOOL_CLASS);
 		if (value == null) {
@@ -258,22 +263,23 @@ class StudentImportWriter {
 		}
 		var resolution = resolver.resolve(value);
 		if (resolution.error() != null) {
-			errors.add(error(row, StudentImportColumn.SCHOOL_CLASS, resolution.error(), switch (resolution.error()) {
-				case CLASSROOM_REQUIRED -> "Cette classe possède plusieurs salles ; indiquez la salle, par exemple « Sixième A »";
-				case CLASS_WITHOUT_CLASSROOM -> "Cette classe n’a aucune salle active pour l’année scolaire";
-				case AMBIGUOUS_CLASS -> "Plusieurs classes ou salles correspondent ; précisez la classe et la salle";
-				default -> "Classe ou salle introuvable dans l’établissement pour cette année scolaire";
-			}));
+			errors.add(error(row, StudentImportColumn.SCHOOL_CLASS, resolution.error(),
+				resolution.error() == Code.AMBIGUOUS_CLASS
+					? "Plusieurs classes correspondent ; précisez la classe"
+					: "Classe introuvable dans l’établissement"));
 			return null;
 		}
 		Classroom classroom = resolution.classroom();
-		long occupied = occupancy.computeIfAbsent(classroom.id(), enrollmentRepository::countByClassroomId);
-		occupancy.put(classroom.id(), occupied + 1);
-		if (occupied >= classroom.maxStudents()) {
-			errors.add(error(row, StudentImportColumn.SCHOOL_CLASS, Code.CLASSROOM_FULL,
-				"La capacité maximale de la salle (" + classroom.maxStudents() + ") est dépassée"));
+		if (classroom == null) {
+			return new Placement(resolution.schoolClassId(), null);
 		}
-		return classroom;
+		long occupied = occupancy.computeIfAbsent(classroom.id(), enrollmentRepository::countByClassroomId);
+		if (occupied >= classroom.maxStudents()) {
+			// Salle pleine : l’élève garde sa classe et sera affecté plus tard.
+			return new Placement(resolution.schoolClassId(), null);
+		}
+		occupancy.put(classroom.id(), occupied + 1);
+		return new Placement(resolution.schoolClassId(), classroom.id());
 	}
 
 	private static void checkDuplicate(StudentImportRow row, LocalDate dateOfBirth, Set<String> existingStudents,

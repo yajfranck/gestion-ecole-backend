@@ -35,7 +35,6 @@ public class EnrollmentEntity {
 	@Column(nullable = false)
 	private UUID schoolClassId;
 
-	@Column(nullable = false)
 	private UUID classroomId;
 
 	@Column(nullable = false, updatable = false)

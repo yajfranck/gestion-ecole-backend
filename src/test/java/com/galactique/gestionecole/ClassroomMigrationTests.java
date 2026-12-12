@@ -13,7 +13,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 class ClassroomMigrationTests {
 	@Test
-	void preservesExistingEnrollmentsAndEnforcesOneClassroomInTheSameClassScope() throws Exception {
+	void preservesExistingEnrollmentsAndOnlyAllowsAClassroomOfTheSameClass() throws Exception {
 		String url = "jdbc:h2:mem:classroom_upgrade_" + UUID.randomUUID()
 			+ ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE";
 		try (var anchor = DriverManager.getConnection(url, "sa", "")) {
@@ -60,9 +60,9 @@ class ClassroomMigrationTests {
 			assertEquals(createdAt, jdbc.queryForObject("SELECT created_at FROM enrollments WHERE id = ?",
 				java.time.OffsetDateTime.class, enrollment));
 			assertThrows(DataIntegrityViolationException.class, () -> jdbc.update(
-				"UPDATE enrollments SET classroom_id = NULL WHERE id = ?", enrollment));
-			assertThrows(DataIntegrityViolationException.class, () -> jdbc.update(
 				"UPDATE enrollments SET classroom_id = ? WHERE id = ?", archivedClass, enrollment));
+			// Depuis V29, un élève importé peut attendre sa salle.
+			assertEquals(1, jdbc.update("UPDATE enrollments SET classroom_id = NULL WHERE id = ?", enrollment));
 		}
 	}
 }

@@ -79,7 +79,7 @@ public class EnrollmentApplicationService {
 			if (!enrollment.active() || !enrollment.schoolClassId().equals(schoolClassId)) {
 				continue;
 			}
-			if (classroomId != null && !enrollment.classroomId().equals(classroomId)) {
+			if (classroomId != null && !classroomId.equals(enrollment.classroomId())) {
 				continue;
 			}
 			try {
@@ -132,29 +132,36 @@ public class EnrollmentApplicationService {
 	@Transactional
 	public EnrollmentCreationResult create(UUID establishmentId, UUID academicYearId, CreateEnrollmentCommand command,
 		EmployeeActor actor) {
-		return create(establishmentId, academicYearId, command, true, actor);
+		return create(establishmentId, academicYearId, command, false, actor);
 	}
 
 	/**
 	 * Inscription issue d’un import : les frais applicables deviennent des créances impayées.
 	 * Dérogation réservée à l’import, tracée par {@code advanceAccepted} et son auteur.
+	 *
+	 * @param classroomId null pour inscrire l’élève dans sa classe sans salle, à affecter plus tard
 	 */
 	@Transactional
 	public Enrollment createImported(UUID establishmentId, UUID academicYearId, UUID studentId, UUID schoolClassId,
 		UUID classroomId, EmployeeActor actor) {
 		return create(establishmentId, academicYearId,
-			new CreateEnrollmentCommand(studentId, schoolClassId, classroomId, true, List.of()), false, actor).enrollment();
+			new CreateEnrollmentCommand(studentId, schoolClassId, classroomId, true, List.of()), true, actor).enrollment();
 	}
 
 	private EnrollmentCreationResult create(UUID establishmentId, UUID academicYearId, CreateEnrollmentCommand command,
-		boolean paymentRequired, EmployeeActor actor) {
+		boolean imported, EmployeeActor actor) {
 		validateAcademicYear(establishmentId, academicYearId, actor);
 		Classroom classroom;
 		try {
 			schoolCalendarApplicationService.lockYearForEnrollment(establishmentId, academicYearId, actor);
 			studentApplicationService.findById(establishmentId, command.studentId(), actor);
-			classroom = schoolCatalogApplicationService.resolveEnrollmentClassroom(establishmentId, academicYearId,
-				command.schoolClassId(), command.classroomId(), actor);
+			if (imported && command.classroomId() == null) {
+				schoolCatalogApplicationService.findClassInYear(establishmentId, academicYearId, command.schoolClassId(), actor);
+				classroom = null;
+			} else {
+				classroom = schoolCatalogApplicationService.resolveEnrollmentClassroom(establishmentId, academicYearId,
+					command.schoolClassId(), command.classroomId(), actor);
+			}
 		} catch (StudentNotFoundException | AcademicCalendarNotFoundException | SchoolCatalogNotFoundException exception) {
 			throw new EnrollmentNotFoundException();
 		} catch (StudentAccessDeniedException | AcademicCalendarAccessDeniedException
@@ -164,11 +171,13 @@ public class EnrollmentApplicationService {
 		if (enrollmentRepository.existsByStudentIdAndAcademicYearId(command.studentId(), academicYearId)) {
 			throw new EnrollmentConflictException();
 		}
-		ensureClassroomCapacity(classroom);
+		if (classroom != null) {
+			ensureClassroomCapacity(classroom);
+		}
 		try {
 			Enrollment enrollment = enrollmentRepository.save(establishmentId, command.studentId(), academicYearId,
-				command.schoolClassId(), classroom.id(), command.acceptAdvance(), actor.username());
-			if (!paymentRequired) {
+				command.schoolClassId(), classroom == null ? null : classroom.id(), command.acceptAdvance(), actor.username());
+			if (imported) {
 				enrollmentFeeChargeGateway.applyFeesLeavingBalanceDue(enrollment, actor);
 				return new EnrollmentCreationResult(enrollment, List.of());
 			}

@@ -33,7 +33,7 @@ class EstablishmentPaymentMethodTests {
 
 	private Establishment create() {
 		return establishments.create("PAY-" + UUID.randomUUID().toString().substring(0, 8),
-			"Payment Methods School", Set.of(EstablishmentType.PRIMAIRE));
+			"Payment Methods School", null, Set.of(EstablishmentType.PRIMAIRE));
 	}
 
 	@Test

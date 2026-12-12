@@ -6,9 +6,13 @@ import java.util.Set;
 import java.util.UUID;
 
 public interface EstablishmentRepository {
-	Establishment save(String code, String name, Set<EstablishmentType> types);
+	default Establishment save(String code, String name, Set<EstablishmentType> types) {
+		return save(code, name, null, types);
+	}
 
-	Establishment update(UUID establishmentId, String code, String name, Set<EstablishmentType> types);
+	Establishment save(String code, String name, String city, Set<EstablishmentType> types);
+
+	Establishment update(UUID establishmentId, String code, String name, String city, Set<EstablishmentType> types);
 
 	Optional<Establishment> findById(UUID id);
 

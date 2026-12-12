@@ -1,0 +1,157 @@
+package com.galactique.gestionecole.certificates.application;
+
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.mail.MailException;
+import org.springframework.stereotype.Service;
+
+import com.galactique.gestionecole.employees.application.EmployeeActor;
+import com.galactique.gestionecole.enrollments.application.EnrollmentApplicationService;
+import com.galactique.gestionecole.enrollments.application.EnrollmentNotFoundException;
+import com.galactique.gestionecole.enrollments.domain.Enrollment;
+import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
+import com.galactique.gestionecole.guardians.application.GuardianApplicationService;
+import com.galactique.gestionecole.guardians.application.GuardianNotFoundException;
+import com.galactique.gestionecole.guardians.domain.Guardian;
+import com.galactique.gestionecole.certificates.application.CertificateDelivery.Status;
+import com.galactique.gestionecole.certificates.application.EnrollmentCertificateConflictException.Reason;
+import com.galactique.gestionecole.schoolclasses.domain.AcademicYearRepository;
+import com.galactique.gestionecole.schoolclasses.domain.Classroom;
+import com.galactique.gestionecole.schoolclasses.domain.ClassroomRepository;
+import com.galactique.gestionecole.schoolclasses.domain.SchoolClass;
+import com.galactique.gestionecole.schoolclasses.domain.SchoolClassRepository;
+import com.galactique.gestionecole.students.application.StudentApplicationService;
+import com.galactique.gestionecole.tuition.domain.PaymentScheduleRepository;
+
+/** Volontairement sans transaction : le rendu et les envois SMTP ne doivent pas retenir de connexion à la base. */
+@Service
+public class EnrollmentCertificateService {
+	private static final Logger logger = LoggerFactory.getLogger(EnrollmentCertificateService.class);
+
+	private final EnrollmentApplicationService enrollments;
+	private final StudentApplicationService students;
+	private final GuardianApplicationService guardians;
+	private final EstablishmentRepository establishments;
+	private final AcademicYearRepository years;
+	private final SchoolClassRepository schoolClasses;
+	private final ClassroomRepository classrooms;
+	private final PaymentScheduleRepository settings;
+	private final EnrollmentCertificatePdfRenderer renderer;
+	private final EnrollmentCertificateMailer mailer;
+	private final Clock clock;
+
+	public EnrollmentCertificateService(EnrollmentApplicationService enrollments, StudentApplicationService students,
+		GuardianApplicationService guardians, EstablishmentRepository establishments, AcademicYearRepository years,
+		SchoolClassRepository schoolClasses, ClassroomRepository classrooms, PaymentScheduleRepository settings,
+		EnrollmentCertificatePdfRenderer renderer, EnrollmentCertificateMailer mailer, Clock clock) {
+		this.enrollments = enrollments;
+		this.students = students;
+		this.guardians = guardians;
+		this.establishments = establishments;
+		this.years = years;
+		this.schoolClasses = schoolClasses;
+		this.classrooms = classrooms;
+		this.settings = settings;
+		this.renderer = renderer;
+		this.mailer = mailer;
+		this.clock = clock;
+	}
+
+	public EnrollmentCertificatePdf generate(UUID establishmentId, UUID academicYearId, UUID studentId,
+		EmployeeActor actor) {
+		return generate(establishmentId, academicYearId, studentId, false, actor);
+	}
+
+	private EnrollmentCertificatePdf generate(UUID establishmentId, UUID academicYearId, UUID studentId,
+		boolean issueMentionShown, EmployeeActor actor) {
+		// Contrôle le périmètre et les licences, et accepte un élève archivé : un ancien élève peut demander
+		// le certificat d’une année passée, tant que cette année n’est pas désactivée.
+		Enrollment enrollment = enrollments.findEnrollmentForAttendanceHistory(establishmentId, academicYearId,
+			studentId, actor);
+		if (!enrollment.active()) {
+			throw new EnrollmentCertificateConflictException(Reason.ENROLLMENT_NOT_ACTIVE);
+		}
+		var student = students.findIncludingArchived(establishmentId, studentId, actor);
+		var establishment = establishments.findById(establishmentId).orElseThrow(EnrollmentNotFoundException::new);
+		var year = years.findByIdAndEstablishmentId(academicYearId, establishmentId)
+			.orElseThrow(EnrollmentNotFoundException::new);
+		var schoolClass = schoolClasses.findIncludingArchivedByIdAndEstablishmentId(enrollment.schoolClassId(),
+			establishmentId).orElseThrow(EnrollmentNotFoundException::new);
+		String classroom = enrollment.classroomId() == null ? null : classrooms.findInYear(establishmentId, academicYearId, enrollment.classroomId())
+			.map(Classroom::name).orElse(null);
+		ZoneId zone = ZoneId.of(settings.reminderSettings(establishmentId).zoneId());
+		var document = new EnrollmentCertificateDocument(establishment.name(), establishment.code(),
+			establishment.city(), year.name(),
+			year.startsOn(), year.endsOn(), student.firstName(), student.lastName(), student.studentNumber(),
+			student.dateOfBirth(), className(schoolClass), classroom, LocalDate.now(clock.withZone(zone)),
+			issueMentionShown);
+		String fileName = "certificat-scolarite-" + slug(student.studentNumber()) + "-" + slug(year.name()) + ".pdf";
+		return new EnrollmentCertificatePdf(fileName, renderer.render(document), document);
+	}
+
+	/**
+	 * Envoie le certificat aux seuls tuteurs liés à l’élève, jamais à une adresse libre.
+	 *
+	 * @param guardianIds tuteurs choisis ; liste vide pour tous les tuteurs de l’élève
+	 */
+	public List<CertificateDelivery> send(UUID establishmentId, UUID academicYearId, UUID studentId,
+		List<UUID> guardianIds, EmployeeActor actor) {
+		List<Guardian> recipients = recipients(guardians.findByStudent(establishmentId, studentId, actor), guardianIds);
+		if (recipients.stream().allMatch(guardian -> guardian.email() == null)) {
+			throw new EnrollmentCertificateConflictException(Reason.GUARDIAN_EMAIL_MISSING);
+		}
+		EnrollmentCertificatePdf certificate = generate(establishmentId, academicYearId, studentId, true, actor);
+		List<CertificateDelivery> deliveries = new ArrayList<>();
+		for (Guardian guardian : recipients) {
+			deliveries.add(new CertificateDelivery(guardian.id(), send(guardian, certificate, studentId)));
+		}
+		if (deliveries.stream().noneMatch(delivery -> delivery.status() == Status.SENT)) {
+			throw new EnrollmentCertificateNotSentException();
+		}
+		return deliveries;
+	}
+
+	private Status send(Guardian guardian, EnrollmentCertificatePdf certificate, UUID studentId) {
+		if (guardian.email() == null) {
+			return Status.NO_EMAIL;
+		}
+		try {
+			mailer.send(guardian, certificate);
+			logger.info("Certificat de scolarité envoyé studentId={} guardianId={}", studentId, guardian.id());
+			return Status.SENT;
+		} catch (MailException exception) {
+			// Le message SMTP peut citer l’adresse du tuteur : seul le type d’erreur est journalisé.
+			logger.warn("Certificat de scolarité non envoyé studentId={} guardianId={} cause={}", studentId,
+				guardian.id(), exception.getClass().getName());
+			return Status.FAILED;
+		}
+	}
+
+	private static List<Guardian> recipients(List<Guardian> linked, List<UUID> guardianIds) {
+		if (guardianIds.isEmpty()) {
+			return linked;
+		}
+		var selected = new LinkedHashSet<>(guardianIds);
+		List<Guardian> recipients = linked.stream().filter(guardian -> selected.contains(guardian.id())).toList();
+		if (recipients.size() != selected.size()) {
+			throw new GuardianNotFoundException();
+		}
+		return recipients;
+	}
+
+	private static String className(SchoolClass schoolClass) {
+		return schoolClass.series() == null ? schoolClass.name() : schoolClass.name() + " " + schoolClass.series();
+	}
+
+	private static String slug(String value) {
+		return value.replaceAll("[^A-Za-z0-9._-]", "_");
+	}
+}

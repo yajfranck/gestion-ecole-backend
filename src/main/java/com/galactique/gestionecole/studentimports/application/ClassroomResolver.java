@@ -2,23 +2,36 @@ package com.galactique.gestionecole.studentimports.application;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 import com.galactique.gestionecole.studentimports.domain.StudentImportError.Code;
 import com.galactique.gestionecole.schoolclasses.domain.Classroom;
 import com.galactique.gestionecole.schoolclasses.domain.SchoolClass;
 
 /**
- * Retrouve la salle désignée par la colonne « classe » : d’abord une salle (« Sixième A »), puis une classe ne
- * possédant qu’une salle active (« Sixième »), enfin un code de salle seul. Une désignation ambiguë est refusée.
+ * Retrouve la classe, et si possible la salle, désignées par la colonne « classe » : d’abord une salle
+ * (« Sixième A »), puis une classe (« Sixième »), un code de salle seul, enfin une classe suivie d’un groupe dont la
+ * salle n’existe pas encore. L’absence de salle n’est pas une erreur ; seule une classe inconnue ou ambiguë l’est.
  */
 final class ClassroomResolver {
 	record ClassWithRooms(SchoolClass schoolClass, List<Classroom> classrooms) {
 	}
 
-	/** Soit {@code classroom}, soit {@code error} est renseigné. */
-	record Resolution(Classroom classroom, Code error) {
+	/** Soit {@code schoolClassId}, soit {@code error} est renseigné ; {@code classroom} est null si elle reste à affecter. */
+	record Resolution(UUID schoolClassId, Classroom classroom, Code error) {
+		private static Resolution withoutClassroom(UUID schoolClassId) {
+			return new Resolution(schoolClassId, null, null);
+		}
+
+		private static Resolution failed(Code error) {
+			return new Resolution(null, null, error);
+		}
 	}
+
+	/** Groupe court (« A », « B2 ») : un libellé plus long désignerait sans doute une autre classe. */
+	private static final Pattern GROUP = Pattern.compile("[a-z0-9]{1,3}");
 
 	private final List<ClassWithRooms> classes;
 
@@ -33,28 +46,40 @@ final class ClassroomResolver {
 			rooms.addAll(matching(item, room -> matchesRoomLabel(item.schoolClass(), room, key)));
 		}
 		if (!rooms.isEmpty()) {
-			return unique(rooms);
+			return fromRooms(rooms);
 		}
 		List<ClassWithRooms> sameClass = classes.stream().filter(item -> matchesClass(item.schoolClass(), key)).toList();
 		if (sameClass.size() > 1) {
-			return new Resolution(null, Code.AMBIGUOUS_CLASS);
+			return Resolution.failed(Code.AMBIGUOUS_CLASS);
 		}
 		if (sameClass.size() == 1) {
 			List<Classroom> classrooms = sameClass.getFirst().classrooms();
-			return switch (classrooms.size()) {
-				case 0 -> new Resolution(null, Code.CLASS_WITHOUT_CLASSROOM);
-				case 1 -> new Resolution(classrooms.getFirst(), null);
-				default -> new Resolution(null, Code.CLASSROOM_REQUIRED);
-			};
+			return classrooms.size() == 1 ? fromRooms(classrooms)
+				: Resolution.withoutClassroom(sameClass.getFirst().schoolClass().id());
 		}
 		for (ClassWithRooms item : classes) {
 			rooms.addAll(matching(item, room -> ImportText.normalize(room.code()).equals(key)));
 		}
-		return rooms.isEmpty() ? new Resolution(null, Code.UNKNOWN_CLASS) : unique(rooms);
+		return rooms.isEmpty() ? fromMissingRoom(key) : fromRooms(rooms);
 	}
 
-	private static Resolution unique(List<Classroom> rooms) {
-		return rooms.size() == 1 ? new Resolution(rooms.getFirst(), null) : new Resolution(null, Code.AMBIGUOUS_CLASS);
+	private Resolution fromMissingRoom(String key) {
+		List<ClassWithRooms> candidates = classes.stream().filter(item -> matchesClassWithGroup(item.schoolClass(), key))
+			.toList();
+		return switch (candidates.size()) {
+			case 0 -> Resolution.failed(Code.UNKNOWN_CLASS);
+			case 1 -> Resolution.withoutClassroom(candidates.getFirst().schoolClass().id());
+			default -> Resolution.failed(Code.AMBIGUOUS_CLASS);
+		};
+	}
+
+	private static Resolution fromRooms(List<Classroom> rooms) {
+		UUID schoolClassId = rooms.getFirst().schoolClassId();
+		if (rooms.size() == 1) {
+			return new Resolution(schoolClassId, rooms.getFirst(), null);
+		}
+		return rooms.stream().allMatch(room -> room.schoolClassId().equals(schoolClassId))
+			? Resolution.withoutClassroom(schoolClassId) : Resolution.failed(Code.AMBIGUOUS_CLASS);
 	}
 
 	private static List<Classroom> matching(ClassWithRooms item, Predicate<Classroom> filter) {
@@ -72,6 +97,14 @@ final class ClassroomResolver {
 
 	private static boolean matchesClass(SchoolClass schoolClass, String key) {
 		return classLabels(schoolClass).stream().anyMatch(label -> ImportText.normalize(label).equals(key));
+	}
+
+	private static boolean matchesClassWithGroup(SchoolClass schoolClass, String key) {
+		// « Première D » ne doit pas désigner la Première C : une classe à série n’est reconnue qu’avec sa série.
+		List<String> labels = schoolClass.series() == null ? classLabels(schoolClass)
+			: List.of(schoolClass.name() + " " + schoolClass.series());
+		return labels.stream().map(label -> ImportText.normalize(label) + " ").anyMatch(prefix ->
+			key.startsWith(prefix) && GROUP.matcher(key.substring(prefix.length())).matches());
 	}
 
 	private static List<String> classLabels(SchoolClass schoolClass) {

@@ -13,6 +13,7 @@ import jakarta.validation.constraints.Size;
 public record OnboardEstablishmentRequest(
 	@NotBlank @Size(max = 40) String code,
 	@NotBlank @Size(max = 200) String name,
+	@Size(max = 100) String city,
 	@NotEmpty Set<EstablishmentType> types,
 	@NotNull @Valid EstablishmentAdministratorRequest administrator) {
 }

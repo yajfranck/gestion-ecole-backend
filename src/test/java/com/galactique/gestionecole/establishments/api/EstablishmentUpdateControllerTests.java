@@ -101,6 +101,25 @@ class EstablishmentUpdateControllerTests {
 	}
 
 	@Test
+	void cityIsOptionalAndCanBePatchedWithoutChangingOtherFields() throws Exception {
+		Establishment establishment = createEstablishment("CITY");
+		var admin = new SecurityUserPrincipal(userAccountRepository.findByUsername("admin-tech").orElseThrow());
+
+		mockMvc.perform(patch(establishmentUrl(establishment.id())).with(user(admin))
+			.contentType(MediaType.APPLICATION_JSON).content("{\"city\":\" Douala \"}"))
+			.andExpect(status().isOk()).andExpect(jsonPath("$.city").value("Douala"))
+			.andExpect(jsonPath("$.name").value(establishment.name()));
+		mockMvc.perform(patch(establishmentUrl(establishment.id())).with(user(admin))
+			.contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Renamed\"}"))
+			.andExpect(status().isOk()).andExpect(jsonPath("$.city").value("Douala"));
+		for (String invalid : new String[] {"null", "\" \"", "\"" + "V".repeat(101) + "\""}) {
+			mockMvc.perform(patch(establishmentUrl(establishment.id())).with(user(admin))
+				.contentType(MediaType.APPLICATION_JSON).content("{\"city\":" + invalid + "}"))
+				.andExpect(status().isBadRequest());
+		}
+	}
+
+	@Test
 	void platformAdminCanPatchWithoutAnUpdatePermissionAndInvalidValuesAreRejected() throws Exception {
 		Establishment establishment = createEstablishment("PLATFORM");
 		var adminAccount = userAccountRepository.findByUsername("admin-tech").orElseThrow();

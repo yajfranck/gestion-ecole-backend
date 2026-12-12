@@ -15,13 +15,13 @@ public interface ClassroomJpaRepository extends JpaRepository<ClassroomEntity, U
 		UUID id, UUID establishmentId, UUID academicYearId, UUID schoolClassId);
 	@Query(value = "SELECT COUNT(*) FROM enrollments WHERE classroom_id = :classroomId AND status = 'ACTIVE'", nativeQuery = true)
 	long countEnrollments(UUID classroomId);
-	@Query(value = "SELECT c.school_class_id AS schoolClassId, COUNT(c.id) AS classroomCount, "
+	@Query(value = "SELECT s.id AS schoolClassId, COUNT(c.id) AS classroomCount, "
 		+ "COALESCE(SUM(c.max_students), 0) AS totalCapacity, "
-		+ "(SELECT COUNT(e.id) FROM enrollments e WHERE e.establishment_id = c.establishment_id "
-		+ "AND e.academic_year_id = c.academic_year_id AND e.school_class_id = c.school_class_id AND e.status = 'ACTIVE') "
-		+ "AS enrolledStudentCount FROM classrooms c WHERE c.establishment_id = :establishmentId "
-		+ "AND c.academic_year_id = :academicYearId AND c.enabled = TRUE "
-		+ "GROUP BY c.establishment_id, c.academic_year_id, c.school_class_id", nativeQuery = true)
+		+ "(SELECT COUNT(e.id) FROM enrollments e WHERE e.establishment_id = s.establishment_id "
+		+ "AND e.academic_year_id = :academicYearId AND e.school_class_id = s.id AND e.status = 'ACTIVE') "
+		+ "AS enrolledStudentCount FROM school_classes s LEFT JOIN classrooms c ON c.school_class_id = s.id "
+		+ "AND c.establishment_id = s.establishment_id AND c.academic_year_id = :academicYearId AND c.enabled = TRUE "
+		+ "WHERE s.establishment_id = :establishmentId GROUP BY s.id, s.establishment_id", nativeQuery = true)
 	List<ClassroomStatisticsProjection> findStatisticsByEstablishmentIdAndAcademicYearId(
 		@Param("establishmentId") UUID establishmentId, @Param("academicYearId") UUID academicYearId);
 	@Query(value = "SELECT COUNT(*) FROM timetable_entries WHERE classroom_id = :classroomId AND enabled = TRUE", nativeQuery = true)

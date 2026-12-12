@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport name="enrollment_certificate" language="java" pageWidth="595" pageHeight="842" columnWidth="483" leftMargin="56" rightMargin="56" topMargin="48" bottomMargin="40">
+  <style name="Base" fontName="DejaVu Sans" fontSize="10.0" forecolor="#263C33"/>
+  <parameter name="SchoolName" class="java.lang.String"/>
+  <parameter name="SchoolCode" class="java.lang.String"/>
+  <parameter name="Statement" class="java.lang.String"/>
+  <parameter name="StudentName" class="java.lang.String"/>
+  <parameter name="DateOfBirth" class="java.lang.String"/>
+  <parameter name="StudentNumber" class="java.lang.String"/>
+  <parameter name="ClassName" class="java.lang.String"/>
+  <parameter name="ClassroomName" class="java.lang.String"/>
+  <parameter name="AcademicYear" class="java.lang.String"/>
+  <parameter name="IssueMention" class="java.lang.String"/>
+  <detail><band height="720">
+    <element kind="rectangle" uuid="7ff233e3-5692-4acf-a5a8-cf505c365075" x="0" y="0" width="483" height="4" mode="Opaque" backcolor="#1F4D3D" forecolor="#1F4D3D"><pen lineWidth="0.0"/></element>
+    <element kind="textField" uuid="104077c7-ba60-4365-9789-fdaeaf045293" x="0" y="18" width="483" height="30" style="Base" fontSize="18.0" bold="true" forecolor="#263C33" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA[$P{SchoolName}]]></expression></element>
+    <element kind="textField" uuid="d8439e8d-0fba-4ab6-af76-d9a757f5fca1" x="0" y="50" width="483" height="16" style="Base" fontSize="9.0" bold="false" forecolor="#63756C" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA["Code établissement : " + $P{SchoolCode}]]></expression></element>
+    <element kind="rectangle" uuid="1f17849a-5053-476f-b245-690e0cf84b8a" x="0" y="78" width="483" height="1" mode="Opaque" backcolor="#DCE5DF" forecolor="#DCE5DF"><pen lineWidth="0.0"/></element>
+    <element kind="textField" uuid="497e1d25-2287-40e4-ac46-e3fde210379c" x="0" y="118" width="483" height="36" style="Base" fontSize="22.0" bold="true" forecolor="#1F4D3D" hTextAlign="Center" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA["CERTIFICAT DE SCOLARITÉ"]]></expression></element>
+    <element kind="rectangle" uuid="24124ba9-8aa5-4d50-bd04-26ae07d1891e" x="201" y="160" width="80" height="2" mode="Opaque" backcolor="#1F4D3D" forecolor="#1F4D3D"><pen lineWidth="0.0"/></element>
+    <element kind="textField" uuid="ebb07e31-b9b0-48bb-8794-75259b43bb0b" x="0" y="192" width="483" height="76" style="Base" fontSize="11.5" bold="false" forecolor="#263C33" hTextAlign="Justified" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA[$P{Statement}]]></expression></element>
+    <element kind="rectangle" uuid="884a228d-7df9-4afe-99fd-b9346670e6c6" x="0" y="284" width="483" height="198" mode="Opaque" backcolor="#F1F6F2" forecolor="#F1F6F2"><pen lineWidth="0.0"/></element>
+    <element kind="textField" uuid="3db75dcc-3d13-4476-9b64-012367e00ec8" x="16" y="288" width="135" height="25" style="Base" fontSize="9.5" bold="false" forecolor="#63756C" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA["Nom et prénom"]]></expression></element>
+    <element kind="textField" uuid="46086156-4bd5-41bb-9040-686266153c12" x="155" y="288" width="312" height="25" style="Base" fontSize="11.0" bold="true" forecolor="#263C33" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA[$P{StudentName}]]></expression></element>
+    <element kind="textField" uuid="50680997-dbd7-4744-be3c-d0fccb480ad1" x="16" y="321" width="135" height="25" style="Base" fontSize="9.5" bold="false" forecolor="#63756C" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA["Date de naissance"]]></expression></element>
+    <element kind="textField" uuid="948e5cab-5411-43af-b37b-c518bbd1eda0" x="155" y="321" width="312" height="25" style="Base" fontSize="11.0" bold="false" forecolor="#263C33" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA[$P{DateOfBirth}]]></expression></element>
+    <element kind="rectangle" uuid="e72b3a92-5a4b-492c-a9b3-493ddfc8395d" x="16" y="317" width="451" height="1" mode="Opaque" backcolor="#DCE5DF" forecolor="#DCE5DF"><pen lineWidth="0.0"/></element>
+    <element kind="textField" uuid="090be14e-a89a-467f-b68a-8ceb0d97f2f4" x="16" y="354" width="135" height="25" style="Base" fontSize="9.5" bold="false" forecolor="#63756C" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA["Matricule"]]></expression></element>
+    <element kind="textField" uuid="9624f359-399d-49d8-844d-fb9a9fa8344f" x="155" y="354" width="312" height="25" style="Base" fontSize="11.0" bold="false" forecolor="#263C33" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA[$P{StudentNumber}]]></expression></element>
+    <element kind="rectangle" uuid="73e061ca-6c86-4879-bb1c-58f764956d44" x="16" y="350" width="451" height="1" mode="Opaque" backcolor="#DCE5DF" forecolor="#DCE5DF"><pen lineWidth="0.0"/></element>
+    <element kind="textField" uuid="dd7851d7-0b35-4896-8060-4a8bd78b4d91" x="16" y="387" width="135" height="25" style="Base" fontSize="9.5" bold="false" forecolor="#63756C" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA["Classe"]]></expression></element>
+    <element kind="textField" uuid="11c0aeef-0a39-4bc8-9e09-bf3b627f828f" x="155" y="387" width="312" height="25" style="Base" fontSize="11.0" bold="false" forecolor="#263C33" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA[$P{ClassName}]]></expression></element>
+    <element kind="rectangle" uuid="356b5ff5-93e7-4b1b-b5ab-f7814995970f" x="16" y="383" width="451" height="1" mode="Opaque" backcolor="#DCE5DF" forecolor="#DCE5DF"><pen lineWidth="0.0"/></element>
+    <element kind="textField" uuid="63ec9e8a-ff2d-4ceb-ac94-a5cc4c14b121" x="16" y="420" width="135" height="25" style="Base" fontSize="9.5" bold="false" forecolor="#63756C" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA["Salle"]]></expression></element>
+    <element kind="textField" uuid="9caa6764-29a3-4f1d-b2a7-90cf2f7d4b82" x="155" y="420" width="312" height="25" style="Base" fontSize="11.0" bold="false" forecolor="#263C33" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA[$P{ClassroomName}]]></expression></element>
+    <element kind="rectangle" uuid="03859d73-a26a-4b29-9b8d-7b8d4d8f173e" x="16" y="416" width="451" height="1" mode="Opaque" backcolor="#DCE5DF" forecolor="#DCE5DF"><pen lineWidth="0.0"/></element>
+    <element kind="textField" uuid="c50e27fe-9768-4afc-8fa8-4cef503c2dc1" x="16" y="453" width="135" height="25" style="Base" fontSize="9.5" bold="false" forecolor="#63756C" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA["Année scolaire"]]></expression></element>
+    <element kind="textField" uuid="1f5e1ea0-5cc3-4307-bff1-64d88e716fc1" x="155" y="453" width="312" height="25" style="Base" fontSize="11.0" bold="false" forecolor="#263C33" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA[$P{AcademicYear}]]></expression></element>
+    <element kind="rectangle" uuid="dca89b9d-0258-4cb5-8ce7-f6d8a9522274" x="16" y="449" width="451" height="1" mode="Opaque" backcolor="#DCE5DF" forecolor="#DCE5DF"><pen lineWidth="0.0"/></element>
+    <element kind="textField" uuid="7378ba38-f5b4-4552-b84f-8104d718fb81" x="0" y="502" width="483" height="32" style="Base" fontSize="11.0" bold="false" forecolor="#263C33" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA["Le présent certificat est délivré pour servir et valoir ce que de droit."]]></expression></element>
+    <element kind="textField" uuid="9412fd1b-a48a-4dd5-aeff-5598af9e7436" x="243" y="544" width="240" height="36" style="Base" fontSize="10.5" bold="false" forecolor="#263C33" hTextAlign="Left" vTextAlign="Bottom" textAdjust="ScaleFont"><expression><![CDATA[$P{IssueMention}]]></expression></element>
+    <element kind="textField" uuid="c7dac536-a4aa-4d7d-b008-722cab902a23" x="243" y="584" width="240" height="18" style="Base" fontSize="10.5" bold="true" forecolor="#263C33" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA["Le chef d’établissement"]]></expression></element>
+    <element kind="textField" uuid="a0bc786a-378e-4d03-8434-fb1bce6ee343" x="243" y="604" width="240" height="16" style="Base" fontSize="8.5" bold="false" forecolor="#63756C" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA["(signature et cachet)"]]></expression></element>
+  </band></detail>
+  <pageFooter height="24">
+    <element kind="textField" uuid="6041c893-67de-467d-ab7f-0cf27084675d" x="0" y="6" width="483" height="14" style="Base" fontSize="7.5" bold="false" forecolor="#63756C" hTextAlign="Center" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA["Document établi à partir du registre des inscriptions de l’établissement."]]></expression></element>
+  </pageFooter>
+</jasperReport>

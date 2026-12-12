@@ -235,7 +235,7 @@ Retourne le catalogue des permissions.
 
 Requiert `can_establishment_read`. Retourne les établissements des rattachements actifs et des enfants liés du compte ; une habilitation PLATFORM explicite permet leur consultation globale. Cette permission ne modifie pas le périmètre de données.
 
-Chaque élément est un `EstablishmentResponse` : `id`, `code`, `name`, `types`, `subsystems`, `enabled`, `createdAt` et `updatedAt`. `types` est la liste des cycles scolaires couverts, toujours triée dans l’ordre `MATERNELLE`, `PRIMAIRE`, `COLLEGE`, `LYCEE`, `NURSERY`, `PRIMARY`, `SECONDARY`, `HIGH_SCHOOL`. `subsystems` est déduit de `types` et vaut `FRANCOPHONE`, `ANGLOPHONE` ou les deux pour un établissement bilingue ; il n’est jamais fourni en entrée. Les deux listes sont vides pour les établissements créés avant l’introduction des cycles : la migration ne leur en attribue aucun, un `PATCH` explicite est nécessaire.
+Chaque élément est un `EstablishmentResponse` : `id`, `code`, `name`, `city`, `types`, `subsystems`, `enabled`, `createdAt` et `updatedAt`. `city` est la ville de l’établissement, `null` si elle n’est pas renseignée ; elle figure sur les certificats de scolarité envoyés par e-mail. `types` est la liste des cycles scolaires couverts, toujours triée dans l’ordre `MATERNELLE`, `PRIMAIRE`, `COLLEGE`, `LYCEE`, `NURSERY`, `PRIMARY`, `SECONDARY`, `HIGH_SCHOOL`. `subsystems` est déduit de `types` et vaut `FRANCOPHONE`, `ANGLOPHONE` ou les deux pour un établissement bilingue ; il n’est jamais fourni en entrée. Les deux listes sont vides pour les établissements créés avant l’introduction des cycles : la migration ne leur en attribue aucun, un `PATCH` explicite est nécessaire.
 
 ### `POST /api/v1/establishments`
 
@@ -247,6 +247,7 @@ Le rôle global `ADMIN` par défaut reçoit `can_establishment_onboard` et le sc
 {
 	"code": "SCHOOL-001",
 	"name": "École Exemple",
+	"city": "Douala",
 	"types": ["PRIMAIRE", "COLLEGE"],
 	"administrator": {
 		"employeeNumber": "ADM-001",
@@ -257,7 +258,7 @@ Le rôle global `ADMIN` par défaut reçoit `can_establishment_onboard` et le sc
 }
 ```
 
-`types` est obligatoire et contient au moins un cycle scolaire du Cameroun. Les valeurs couvrent les deux sous-systèmes officiels :
+`city` est facultatif et limité à 100 caractères. `types` est obligatoire et contient au moins un cycle scolaire du Cameroun. Les valeurs couvrent les deux sous-systèmes officiels :
 
 | Sous-système | Cycles |
 |---|---|
@@ -300,10 +301,10 @@ Réponse `201 Created` avec l’établissement et `administratorInvitation` (`em
 Requiert `can_establishment_update` et un rattachement actif au même établissement ou une habilitation PLATFORM. Aucun rôle administrateur n’est exigé ni suffisant.
 
 ```json
-{"name":"École Exemple","types":["COLLEGE","LYCEE"]}
+{"name":"École Exemple","city":"Douala","types":["COLLEGE","LYCEE"]}
 ```
 
-`code`, `name` et `types` sont optionnels individuellement : un champ absent reste inchangé. `null`, vide ou blanc est refusé. Le code est nettoyé, converti en majuscules et limité à 40 caractères; le nom est nettoyé et limité à 200 caractères. `types` remplace l’ensemble des cycles au lieu de s’y ajouter : il doit être un tableau non vide de cycles connus (voir le tableau des sous-systèmes ci-dessus). `subsystems` suit automatiquement; un tableau vide, `null`, une chaîne simple ou une valeur inconnue renvoie `400` sans rien modifier. C’est aussi la route qui permet de typer un établissement créé avant l’introduction des cycles. La réponse `200 OK` est un `EstablishmentResponse`; `id`, `enabled` et `createdAt` ne changent pas, `updatedAt` est actualisé. Les dates de création et de modification sont générées en UTC à la microseconde, précision conservée lors de la relecture en base. Référence absente ou désactivée : `404`; identité locale hors établissement ou rôle effectif incorrect : `403`; entrée invalide : `400`; code déjà utilisé (y compris collision concurrente) : `409`.
+`code`, `name`, `city` et `types` sont optionnels individuellement : un champ absent reste inchangé. `null`, vide ou blanc est refusé. Le code est nettoyé, converti en majuscules et limité à 40 caractères; le nom est nettoyé et limité à 200 caractères; la ville est nettoyée et limitée à 100 caractères. `types` remplace l’ensemble des cycles au lieu de s’y ajouter : il doit être un tableau non vide de cycles connus (voir le tableau des sous-systèmes ci-dessus). `subsystems` suit automatiquement; un tableau vide, `null`, une chaîne simple ou une valeur inconnue renvoie `400` sans rien modifier. C’est aussi la route qui permet de typer un établissement créé avant l’introduction des cycles. La réponse `200 OK` est un `EstablishmentResponse`; `id`, `enabled` et `createdAt` ne changent pas, `updatedAt` est actualisé. Les dates de création et de modification sont générées en UTC à la microseconde, précision conservée lors de la relecture en base. Référence absente ou désactivée : `404`; identité locale hors établissement ou rôle effectif incorrect : `403`; entrée invalide : `400`; code déjà utilisé (y compris collision concurrente) : `409`.
 
 ### `DELETE /api/v1/establishments/{establishmentId}`
 
@@ -552,7 +553,7 @@ Les deux créations et la salle sont des opérations indépendantes. Pour créer
 
 Une classe représente le niveau/groupe pédagogique parent (exemple : « Sixième », avec sa série éventuelle). Elle peut contenir plusieurs salles/groupes d’élèves (« Sixième A », « Sixième B »). Une salle appartient à une seule classe, une seule année et un seul établissement. La série et les matières restent définies sur la classe ; les frais et contenus ciblant cette classe concernent ses salles. Il ne s’agit pas d’une réservation de locaux physiques.
 
-Une classe peut exister sans salle ; aucune salle `DEFAULT` ou salle principale n’est créée automatiquement. Les salles sont créées ou archivées indépendamment via les routes ci-dessous. Les opérations nécessitant une classe opérationnelle refusent une classe sans salle active avec `400 Bad Request` et le détail : « Cette opération est impossible : aucune salle de classe n'est associée à cette classe. Veuillez d'abord lui affecter au moins une salle. » Cela s’applique à la création ou au changement d’une inscription, à la consultation/enregistrement des présences de la classe, aux emplois du temps et à l’affectation d’enseignants à des salles. Le contenu pédagogique en ligne reste au niveau classe/matière et ne nécessite pas de salle. La simple création ou lecture d’une classe, l’affectation d’une matière sans enseignant, et les consultations guardian déjà autorisées ne nécessitent pas de salle.
+Une classe peut exister sans salle ; aucune salle `DEFAULT` ou salle principale n’est créée automatiquement. Les salles sont créées ou archivées indépendamment via les routes ci-dessous. Les opérations nécessitant une classe opérationnelle refusent une classe sans salle active avec `400 Bad Request` et le détail : « Cette opération est impossible : aucune salle de classe n'est associée à cette classe. Veuillez d'abord lui affecter au moins une salle. » Cela s’applique à la création manuelle ou au changement d’une inscription (pas à l’import CSV), à la consultation/enregistrement des présences de la classe, aux emplois du temps et à l’affectation d’enseignants à des salles. Le contenu pédagogique en ligne reste au niveau classe/matière et ne nécessite pas de salle. La simple création ou lecture d’une classe, l’affectation d’une matière sans enseignant, et les consultations guardian déjà autorisées ne nécessitent pas de salle.
 
 Base des routes : `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/classrooms`. Tous les paramètres de chemin sont des UUID ; la classe et l’année doivent être actives et appartenir à l’établissement accessible au compte. JWT valide et fonctionnalité `SCHOOL_MANAGEMENT` active requis. L’administrateur d’établissement reste limité à son école. Les salles réutilisent les permissions des classes :
 
@@ -779,7 +780,7 @@ Une inscription rattache un élève actif à une classe et à une seule salle po
 
 ### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollments`
 
-Requiert `can_enrollment_read`. Retourne les inscriptions de l’année, triées par date de création, avec leur `classroomId` unique. Réponse `200 OK` : tableau d’objets `id`, `establishmentId`, `studentId`, `academicYearId`, `schoolClassId`, `classroomId`, `advanceAccepted`, `paymentDecisionBy`, `createdAt`. `advanceAccepted` conserve l’autorisation donnée à la création ; il n’est pas recalculé lorsque le solde est réglé plus tard. Pour une inscription antérieure à V8, ce drapeau vaut `false` et l’auteur vaut `null`, sans attester d’un règlement intégral historique.
+Requiert `can_enrollment_read`. Retourne les inscriptions de l’année, triées par date de création, avec leur `classroomId` unique, `null` pour un élève importé qui n’a pas encore de salle. Réponse `200 OK` : tableau d’objets `id`, `establishmentId`, `studentId`, `academicYearId`, `schoolClassId`, `classroomId`, `advanceAccepted`, `paymentDecisionBy`, `createdAt`. `advanceAccepted` conserve l’autorisation donnée à la création ; il n’est pas recalculé lorsque le solde est réglé plus tard. Pour une inscription antérieure à V8, ce drapeau vaut `false` et l’auteur vaut `null`, sans attester d’un règlement intégral historique.
 
 ### `POST /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollments`
 
@@ -1190,7 +1191,7 @@ UTF-8 ou Windows-1252 (CSV d’un Excel français), séparateur `;`, `,` ou tabu
 | --- | --- | --- |
 | `nom_eleve`, `prenom_eleve` | oui | 100 caractères maximum |
 | `date_naissance` | non | `JJ/MM/AAAA` ou `AAAA-MM-JJ`, aujourd’hui ou dans le passé |
-| `classe` | oui | Salle (« Sixième A », « 6 A ») ou classe (« Sixième », code « 6 ») si elle ne possède qu’une salle active. Comparaison sans accents ni casse |
+| `classe` | oui | Classe (« Sixième », code « 6 ») ou salle (« Sixième A », « 6 A »). La classe doit exister ; la salle peut être créée plus tard. Une classe à salle unique y affecte l’élève. Comparaison sans accents ni casse |
 | `nom_tuteur`, `prenom_tuteur` | oui | 100 caractères maximum |
 | `type_tuteur` | non | `père`, `mère`, `oncle`, `tante`, `frère`, `sœur` ou `autre` |
 | `email_tuteur` | non | Adresse valide, 254 caractères maximum |
@@ -1204,6 +1205,7 @@ Modèle;Marc;;Cinquième;Modèle;Jean;Oncle;
 
 ### Règles métier
 
+- **Élèves sans salle** : une salle absente ne bloque pas l’import : l’élève est inscrit dans sa classe, sans salle (`classroomId: null`), dans ces cas : la classe n’a pas encore de salle, ou la salle indiquée n’existe pas encore (« Sixième C ») ; la classe a plusieurs salles et la ligne n’indique que la classe ; la salle indiquée est pleine. `withoutClassroomCount` donne le nombre d’élèves concernés. Pour les affecter ensuite : créer la salle, repérer les inscriptions dont `classroomId` vaut `null` avec `GET .../school-years/{academicYearId}/enrollments`, puis appeler `PATCH .../school-years/{academicYearId}/enrollments/{enrollmentId}` avec `{"classroomId": "<uuid-salle>"}` (permission `can_enrollment_update`). Tant qu’un élève n’a pas de salle, l’appel des présences ne peut pas être enregistré pour lui. Une classe inconnue reste une erreur, car elle détermine les frais de l’élève. Après le nom de la classe, seul un groupe de 3 caractères au plus est considéré comme une salle future : « Sixième bilingue » est refusé si cette classe n’existe pas.
 - **Frais** : par dérogation à l’inscription manuelle, aucun paiement n’est exigé. Les frais applicables deviennent des créances impayées, à encaisser ensuite normalement. L’inscription porte `advanceAccepted: true` et l’auteur de l’import dans `paymentDecisionBy`.
 - **Tuteur avec e-mail** : mêmes règles que l’ajout manuel (fiche ou compte existant réutilisé, sinon invitation valable 48 heures). Un tuteur présent sur plusieurs lignes ne reçoit qu’une invitation. Une même adresse portant deux noms différents dans le fichier est refusée.
 - **Tuteur sans e-mail** : une nouvelle fiche est créée pour chaque ligne, sans accès au portail et sans rapprochement par nom, afin de ne pas confondre des homonymes. Son `email` vaut `null`. Pour lui donner accès, renseigner son adresse avec `PATCH .../students/{studentId}/guardians/{guardianId}`.
@@ -1243,6 +1245,7 @@ Retourne l’avancement ou le résultat. Requiert `can_student_import`, avec le 
 	"status": "FAILED",
 	"totalRows": 3,
 	"importedCount": 0,
+	"withoutClassroomCount": 0,
 	"invitationCount": 0,
 	"failedInvitationCount": 0,
 	"failureCode": "INVALID_ROWS",
@@ -1251,7 +1254,7 @@ Retourne l’avancement ou le résultat. Requiert `can_student_import`, avec le 
 	"startedAt": "2026-12-12T09:00:00.020Z",
 	"finishedAt": "2026-12-12T09:00:00.310Z",
 	"errors": [
-		{"line": 3, "column": "classe", "code": "UNKNOWN_CLASS", "message": "Classe ou salle introuvable dans l’établissement pour cette année scolaire"}
+		{"line": 3, "column": "classe", "code": "UNKNOWN_CLASS", "message": "Classe introuvable dans l’établissement"}
 	]
 }
 ```
@@ -1260,9 +1263,72 @@ Retourne l’avancement ou le résultat. Requiert `can_student_import`, avec le 
 - `failureCode`, `null` sauf en cas d’échec : `INVALID_ROWS` (voir `errors`), `ACCESS_DENIED` (accès, licence ou ressource manquants à l’exécution, par exemple `TUITION` alors que des frais s’appliquent), `INTERRUPTED` ou `INTERNAL_ERROR`.
 - `invitationCount` : invitations à envoyer. Les e-mails partent après l’enregistrement des élèves ; `failedInvitationCount` compte les envois refusés et peut encore évoluer juste après `COMPLETED`. Ces échecs n’annulent pas l’import.
 - `errors[].line` : numéro de ligne dans le fichier, en-tête compris. `column` vaut `null` si l’erreur concerne toute la ligne.
-- `errors[].code` : `REQUIRED`, `INVALID_VALUE`, `TOO_MANY_COLUMNS`, `UNKNOWN_CLASS`, `AMBIGUOUS_CLASS`, `CLASSROOM_REQUIRED` (classe à plusieurs salles), `CLASS_WITHOUT_CLASSROOM`, `CLASSROOM_FULL`, `DUPLICATE_IN_FILE`, `STUDENT_ALREADY_EXISTS`, `GUARDIAN_CONFLICT` ou `PAYMENT_PLAN_CONFLICT` (plusieurs modalités de paiement sans choix par défaut, ou report soumis à accord).
+- `errors[].code` : `REQUIRED`, `INVALID_VALUE`, `TOO_MANY_COLUMNS`, `UNKNOWN_CLASS`, `AMBIGUOUS_CLASS`, `DUPLICATE_IN_FILE`, `STUDENT_ALREADY_EXISTS`, `GUARDIAN_CONFLICT` ou `PAYMENT_PLAN_CONFLICT` (plusieurs modalités de paiement sans choix par défaut, ou report soumis à accord). `CLASSROOM_REQUIRED`, `CLASS_WITHOUT_CLASSROOM` et `CLASSROOM_FULL` ne sont plus produits mais restent lisibles dans les anciens imports.
 
 Erreurs : `401`, `403`, et `404` si l’import n’existe pas dans cet établissement et cette année.
+
+## Certificat de scolarité (V27)
+
+Les permissions `can_enrollment_certificate_read` et `can_enrollment_certificate_send` sont distinctes et attribuées à `ESTABLISHMENT_ADMIN` ; les autres rôles doivent les recevoir explicitement. Le modèle Jasper est `src/main/resources/reports/enrollment-certificate.jrxml`. Les deux routes renvoient aussi `401` sans jeton valide et `403` si la permission, le périmètre ou la licence manque. Aucun certificat n’est conservé ni numéroté.
+
+### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/enrollment-certificate/pdf`
+
+Permission : `can_enrollment_certificate_read`. Licences : `STUDENT_RECORDS` et `SCHOOL_MANAGEMENT`. Aucun corps ni paramètre.
+
+Réponse `200 OK` : contenu binaire `application/pdf` d'une page A4, nommé `certificat-scolarite-<matricule>-<annee>.pdf`, avec `Cache-Control: no-store`.
+
+Le PDF contient le nom et le code de l'établissement, le nom et le prénom de l'élève, sa date de naissance, son matricule, sa classe, sa salle, l'année scolaire et un emplacement vide pour la signature et le cachet. Une date de naissance ou une salle inconnue est imprimée « Non renseignée ». Ce PDF téléchargé ne porte ni ville ni date d'édition : la mention « Fait le … à … » est réservée au certificat envoyé par e-mail.
+
+- L'élève doit avoir une inscription active dans l'année indiquée.
+- Une année terminée est attestée au passé (« a été inscrit(e) »). Une année désactivée renvoie `404`.
+- Un élève archivé peut encore obtenir son certificat.
+
+| Erreur | Cause |
+|---|---|
+| `404` | Établissement, année, élève ou inscription introuvable |
+| `409`, `code: "ENROLLMENT_NOT_ACTIVE"` | L'inscription de cette année a été annulée |
+| `500` | Échec de génération du PDF |
+
+### `POST /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/enrollment-certificate/email`
+
+Permission : `can_enrollment_certificate_send`. Mêmes licences que le téléchargement.
+
+Le corps est facultatif. Sans corps, ou avec une liste vide, le certificat part à **tous les tuteurs liés** à l'élève. Pour choisir les destinataires (20 maximum) :
+
+```json
+{ "guardianIds": ["55555555-5555-4555-8555-555555555555"] }
+```
+
+Les identifiants viennent de `GET .../students/{studentId}/guardians`. Il n'est pas possible d'envoyer le certificat à une adresse libre. Chaque tuteur reçoit un message séparé, avec le PDF en pièce jointe.
+
+Le PDF envoyé porte en plus la mention « Fait le 12 décembre 2026 à Douala ». La date est celle du jour dans le fuseau de l'établissement ; la ville est le champ `city` de l'établissement. Tant que la ville n'est pas renseignée, la mention se limite à « Fait le 12 décembre 2026 » et l'envoi reste possible.
+
+Réponse `200 OK` si au moins un message est parti :
+
+```json
+{
+  "deliveries": [
+    { "guardianId": "55555555-5555-4555-8555-555555555555", "status": "SENT" },
+    { "guardianId": "66666666-6666-4666-8666-666666666666", "status": "NO_EMAIL" }
+  ]
+}
+```
+
+| `status` | Signification |
+|---|---|
+| `SENT` | Message accepté par le serveur d'envoi ; la réception n'est pas garantie |
+| `FAILED` | Envoi refusé ; réessayer pour ce seul tuteur |
+| `NO_EMAIL` | Le tuteur n'a pas d'adresse ; la renseigner avec le `PATCH` du tuteur |
+
+| Erreur | Cause |
+|---|---|
+| `400` | Identifiant invalide ou liste trop longue |
+| `404` | Ressource introuvable, élève archivé ou tuteur non lié à cet élève |
+| `409`, `code: "GUARDIAN_EMAIL_MISSING"` | Aucun tuteur choisi n'a d'adresse, ou l'élève n'a pas de tuteur |
+| `409`, `code: "ENROLLMENT_NOT_ACTIVE"` | L'inscription de cette année a été annulée |
+| `502` | Aucun message n'a pu partir ; réessayer plus tard |
+
+L'envoi est synchrone : désactiver le bouton pendant l'appel, car chaque nouvel appel renvoie un message.
 
 ## Parents et tuteurs
 
@@ -1657,6 +1723,8 @@ Ce tableau décrit le contrôle fonctionnel de chaque méthode. Les sections pr�
 | GET | `/api/v1/permission` | `hasAuthority('can_permission_read')` |
 | GET | `/api/v1/establishments/{establishmentId}/students` | `hasAuthority('can_student_read')` |
 | POST | `/api/v1/establishments/{establishmentId}/students` | `hasAuthority('can_student_create')` |
+| GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/enrollment-certificate/pdf` | `hasAuthority('can_enrollment_certificate_read')` |
+| POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/enrollment-certificate/email` | `hasAuthority('can_enrollment_certificate_send')` |
 | POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/student-imports` | `hasAuthority('can_student_import') and hasAuthority('can_student_create') and hasAuthority('can_enrollment_create') and hasAuthority('can_guardian_link')` |
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/student-imports/{importId}` | `hasAuthority('can_student_import')` |
 | GET | `/api/v1/establishments/{establishmentId}/students/{studentId}` | `hasAuthority('can_student_read')` |

@@ -34,7 +34,7 @@ public class EstablishmentOnboardingApplicationService {
 
 	@Transactional
 	public OnboardedEstablishment onboard(OnboardEstablishmentRequest request, String initiatedBy) {
-		var establishment = establishmentApplicationService.create(request.code(), request.name(), request.types());
+		var establishment = establishmentApplicationService.create(request.code(), request.name(), request.city(), request.types());
 		// Classes et matières du Cameroun amorcées dans la même transaction que l'établissement.
 		schoolCatalogProvisioningService.provision(establishment.id(), request.types());
 		EmployeeActor onboardingActor = new EmployeeActor(initiatedBy);

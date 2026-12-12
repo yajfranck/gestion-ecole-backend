@@ -33,9 +33,10 @@ public class EstablishmentApplicationService {
 	}
 
 	@Transactional
-	public Establishment create(String code, String name, Set<EstablishmentType> types) {
+	public Establishment create(String code, String name, String city, Set<EstablishmentType> types) {
 		requireAtLeastOneType(types);
-		Establishment establishment = establishmentRepository.save(code.strip().toUpperCase(Locale.ROOT), name.strip(), types);
+		Establishment establishment = establishmentRepository.save(code.strip().toUpperCase(Locale.ROOT), name.strip(),
+			city == null || city.isBlank() ? null : city.strip(), types);
 		paymentMethodProvisioning.provision(establishment.id());
 		return establishment;
 	}
@@ -65,10 +66,11 @@ public class EstablishmentApplicationService {
 		Establishment updated = new Establishment(current.id(),
 			command.code() == null ? current.code() : command.code(),
 			command.name() == null ? current.name() : command.name(),
+			command.city() == null ? current.city() : command.city(),
 			command.types() == null ? current.types() : command.types(),
 			current.enabled(), current.createdAt(), current.updatedAt());
 		try {
-			return establishmentRepository.update(establishmentId, updated.code(), updated.name(), updated.types());
+			return establishmentRepository.update(establishmentId, updated.code(), updated.name(), updated.city(), updated.types());
 		} catch (DataIntegrityViolationException exception) {
 			throw new EstablishmentConflictException();
 		}

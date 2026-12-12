@@ -8,7 +8,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
-public record Establishment(UUID id, String code, String name, Set<EstablishmentType> types, boolean enabled,
+/** {@code city} est null tant que la ville n’a pas été renseignée. */
+public record Establishment(UUID id, String code, String name, String city, Set<EstablishmentType> types, boolean enabled,
 	Instant createdAt, Instant updatedAt) {
 	public Establishment {
 		Objects.requireNonNull(id, "id must not be null");
@@ -21,6 +22,10 @@ public record Establishment(UUID id, String code, String name, Set<Establishment
 		name = name.strip();
 		if (name.isBlank() || name.length() > 200) {
 			throw new IllegalArgumentException("Name must contain between 1 and 200 characters");
+		}
+		city = city == null || city.isBlank() ? null : city.strip();
+		if (city != null && city.length() > 100) {
+			throw new IllegalArgumentException("City must contain at most 100 characters");
 		}
 		Objects.requireNonNull(types, "types must not be null");
 		// Ensemble vide toléré pour les établissements antérieurs à l’introduction des cycles : la

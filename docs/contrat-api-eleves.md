@@ -1,4 +1,4 @@
-# Contrat API : élèves, tuteurs, import CSV et rapport PDF
+# Contrat API : élèves, tuteurs, import CSV, rapport PDF et certificat de scolarité
 
 ## Sommaire
 
@@ -6,7 +6,8 @@
 2. [Importer des élèves par CSV](#2-importer-des-élèves-par-csv)
 3. [Modifier un élève et son tuteur](#3-modifier-un-élève-et-son-tuteur)
 4. [Télécharger le rapport PDF](#4-télécharger-le-rapport-pdf)
-5. [Points d'attention CORS](#5-points-dattention-cors)
+5. [Certificat de scolarité](#5-certificat-de-scolarité)
+6. [Points d'attention CORS](#6-points-dattention-cors)
 
 ## Règles communes
 
@@ -83,7 +84,7 @@ Modèle;Marc;;Cinquième;Modèle;Jean;Oncle;
 |---|---|---|
 | `nom_eleve`, `prenom_eleve` | oui | 100 caractères maximum |
 | `date_naissance` | non | `JJ/MM/AAAA` ou `AAAA-MM-JJ`, aujourd'hui ou dans le passé |
-| `classe` | oui | Salle (« Sixième A »), ou classe (« Cinquième ») si elle n'a qu'une salle active |
+| `classe` | oui | Classe (« Cinquième ») ou salle (« Sixième A »). La classe doit exister ; la salle peut être créée plus tard |
 | `nom_tuteur`, `prenom_tuteur` | oui | 100 caractères maximum |
 | `type_tuteur` | non | père, mère, oncle, tante, frère, sœur ou autre |
 | `email_tuteur` | non | Adresse valide, 254 caractères maximum ; sans elle, pas d'accès au portail |
@@ -104,6 +105,20 @@ Effets d'un import réussi :
 
 Un élève déjà enregistré avec les mêmes nom, prénom et date de naissance est refusé.
 
+#### Élèves sans salle
+
+Une salle absente ne bloque pas l'import : l'élève est inscrit dans sa classe, sans salle (`classroomId: null`), dans ces cas :
+
+- la classe n'a pas encore de salle, ou la salle indiquée n'existe pas encore (« Sixième C ») ;
+- la classe a plusieurs salles et la ligne n'indique que la classe ;
+- la salle indiquée est pleine.
+
+`withoutClassroomCount` donne le nombre d'élèves concernés.
+
+Pour les affecter ensuite : créer la salle, repérer les inscriptions dont `classroomId` vaut `null` avec `GET {E}/school-years/{academicYearId}/enrollments`, puis appeler `PATCH {E}/school-years/{academicYearId}/enrollments/{enrollmentId}` avec `{"classroomId": "<uuid-salle>"}` (permission `can_enrollment_update`). Tant qu'un élève n'a pas de salle, l'appel des présences ne peut pas être enregistré pour lui.
+
+Une classe inconnue reste une erreur, car elle détermine les frais de l'élève. Après le nom de la classe, seul un groupe de 3 caractères au plus est considéré comme une salle future : « Sixième bilingue » est refusé si cette classe n'existe pas.
+
 ### 2.2 Suivre l'import
 
 `GET {E}/school-years/{academicYearId}/student-imports/{importId}`
@@ -120,6 +135,7 @@ Permission : `can_student_import`
   "status": "FAILED",
   "totalRows": 2,
   "importedCount": 0,
+  "withoutClassroomCount": 0,
   "invitationCount": 0,
   "failedInvitationCount": 0,
   "failureCode": "INVALID_ROWS",
@@ -132,7 +148,7 @@ Permission : `can_student_import`
       "line": 3,
       "column": "classe",
       "code": "UNKNOWN_CLASS",
-      "message": "Classe ou salle introuvable dans l’établissement pour cette année scolaire"
+      "message": "Classe introuvable dans l’établissement"
     }
   ]
 }
@@ -159,15 +175,14 @@ Permission : `can_student_import`
 | `REQUIRED` | Valeur obligatoire absente |
 | `INVALID_VALUE` | Date, e-mail, type de tuteur ou longueur invalide |
 | `TOO_MANY_COLUMNS` | Plus de valeurs que de colonnes |
-| `UNKNOWN_CLASS` | Classe ou salle introuvable |
-| `AMBIGUOUS_CLASS` | Plusieurs classes ou salles correspondent |
-| `CLASSROOM_REQUIRED` | Classe à plusieurs salles : préciser la salle |
-| `CLASS_WITHOUT_CLASSROOM` | Classe sans salle active |
-| `CLASSROOM_FULL` | Capacité de la salle dépassée |
+| `UNKNOWN_CLASS` | Classe introuvable |
+| `AMBIGUOUS_CLASS` | Plusieurs classes correspondent |
 | `DUPLICATE_IN_FILE` | Élève présent deux fois dans le fichier |
 | `STUDENT_ALREADY_EXISTS` | Élève déjà enregistré dans l'établissement |
 | `GUARDIAN_CONFLICT` | E-mail du tuteur en conflit avec un autre tuteur ou compte |
 | `PAYMENT_PLAN_CONFLICT` | Modalité de paiement à choisir ou à approuver manuellement |
+
+`CLASSROOM_REQUIRED`, `CLASS_WITHOUT_CLASSROOM` et `CLASSROOM_FULL` ne sont plus produits ; ils peuvent encore apparaître dans d'anciens imports.
 
 `failedInvitationCount` peut encore évoluer juste après `COMPLETED`, car les e-mails partent une fois les élèves enregistrés.
 
@@ -322,6 +337,73 @@ Les mêmes filtres et permissions s'appliquent aux autres formats :
 - `GET {E}/school-years/{academicYearId}/reports/students` : JSON paginé (`page` à partir de 0, `size` de 1 à 100, 25 par défaut)
 - `GET {E}/school-years/{academicYearId}/reports/students/export` : CSV
 
-## 5. Points d'attention CORS
+## 5. Certificat de scolarité
 
-Si le client web est sur une autre origine que l'API, le navigateur ne peut pas lire les en-têtes `Location` (section 2.1) et `Content-Disposition` (section 4), car le backend ne les expose pas. Utiliser l'`id` du corps pour suivre l'import et choisir le nom du PDF côté client.
+### 5.1 Télécharger le PDF
+
+`GET {E}/school-years/{academicYearId}/students/{studentId}/enrollment-certificate/pdf`
+
+Permission : `can_enrollment_certificate_read`. Licences : `STUDENT_RECORDS` et `SCHOOL_MANAGEMENT`. Aucun corps ni paramètre.
+
+Réponse `200 OK` : contenu binaire `application/pdf` d'une page A4, nommé `certificat-scolarite-<matricule>-<annee>.pdf`, avec `Cache-Control: no-store`.
+
+Le PDF contient le nom et le code de l'établissement, le nom et le prénom de l'élève, sa date de naissance, son matricule, sa classe, sa salle, l'année scolaire et un emplacement vide pour la signature et le cachet. Une date de naissance ou une salle inconnue est imprimée « Non renseignée ». Ce PDF téléchargé ne porte ni ville ni date d'édition : la mention « Fait le … à … » est réservée au certificat envoyé par e-mail.
+
+- L'élève doit avoir une inscription active dans l'année indiquée.
+- Une année terminée est attestée au passé (« a été inscrit(e) »). Une année désactivée renvoie `404`.
+- Un élève archivé peut encore obtenir son certificat.
+
+| Erreur | Cause |
+|---|---|
+| `404` | Établissement, année, élève ou inscription introuvable |
+| `409`, `code: "ENROLLMENT_NOT_ACTIVE"` | L'inscription de cette année a été annulée |
+| `500` | Échec de génération du PDF |
+
+Comme pour le rapport PDF, utiliser `responseType: 'blob'`.
+
+### 5.2 Envoyer par e-mail au tuteur
+
+`POST {E}/school-years/{academicYearId}/students/{studentId}/enrollment-certificate/email`
+
+Permission : `can_enrollment_certificate_send`. Mêmes licences que le téléchargement.
+
+Le corps est facultatif. Sans corps, ou avec une liste vide, le certificat part à **tous les tuteurs liés** à l'élève. Pour choisir les destinataires (20 maximum) :
+
+```json
+{ "guardianIds": ["55555555-5555-4555-8555-555555555555"] }
+```
+
+Les identifiants viennent de `GET .../students/{studentId}/guardians`. Il n'est pas possible d'envoyer le certificat à une adresse libre. Chaque tuteur reçoit un message séparé, avec le PDF en pièce jointe.
+
+Le PDF envoyé porte en plus la mention « Fait le 12 décembre 2026 à Douala ». La date est celle du jour dans le fuseau de l'établissement ; la ville est le champ `city` de l'établissement. Tant que la ville n'est pas renseignée, la mention se limite à « Fait le 12 décembre 2026 » et l'envoi reste possible. La renseigner avec `PATCH /api/v1/establishments/{establishmentId}` et `{"city": "Douala"}` (permission `can_establishment_update`, 1 à 100 caractères).
+
+Réponse `200 OK` si au moins un message est parti :
+
+```json
+{
+  "deliveries": [
+    { "guardianId": "55555555-5555-4555-8555-555555555555", "status": "SENT" },
+    { "guardianId": "66666666-6666-4666-8666-666666666666", "status": "NO_EMAIL" }
+  ]
+}
+```
+
+| `status` | Signification |
+|---|---|
+| `SENT` | Message accepté par le serveur d'envoi ; la réception n'est pas garantie |
+| `FAILED` | Envoi refusé ; réessayer pour ce seul tuteur |
+| `NO_EMAIL` | Le tuteur n'a pas d'adresse ; la renseigner avec le `PATCH` du tuteur |
+
+| Erreur | Cause |
+|---|---|
+| `400` | Identifiant invalide ou liste trop longue |
+| `404` | Ressource introuvable, élève archivé ou tuteur non lié à cet élève |
+| `409`, `code: "GUARDIAN_EMAIL_MISSING"` | Aucun tuteur choisi n'a d'adresse, ou l'élève n'a pas de tuteur |
+| `409`, `code: "ENROLLMENT_NOT_ACTIVE"` | L'inscription de cette année a été annulée |
+| `502` | Aucun message n'a pu partir ; réessayer plus tard |
+
+L'envoi est synchrone : désactiver le bouton pendant l'appel, car chaque nouvel appel renvoie un message.
+
+## 6. Points d'attention CORS
+
+Si le client web est sur une autre origine que l'API, le navigateur ne peut pas lire les en-têtes `Location` (section 2.1) et `Content-Disposition` (sections 4 et 5.1), car le backend ne les expose pas. Utiliser l'`id` du corps pour suivre l'import et choisir le nom des PDF côté client.

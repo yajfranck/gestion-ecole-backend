@@ -16,7 +16,7 @@ class EstablishmentTests {
 	void exposesCyclesInDeclarationOrderWhateverTheInsertionOrder() {
 		Instant now = Instant.now();
 
-		Establishment establishment = new Establishment(UUID.randomUUID(), "SCH-1", "School",
+		Establishment establishment = new Establishment(UUID.randomUUID(), "SCH-1", "School", null,
 			Set.of(EstablishmentType.LYCEE, EstablishmentType.MATERNELLE, EstablishmentType.COLLEGE),
 			true, now, now);
 
@@ -29,7 +29,7 @@ class EstablishmentTests {
 		Instant now = Instant.now();
 		Set<EstablishmentType> mutable = EnumSet.of(EstablishmentType.PRIMAIRE);
 
-		Establishment establishment = new Establishment(UUID.randomUUID(), "SCH-2", "School", mutable,
+		Establishment establishment = new Establishment(UUID.randomUUID(), "SCH-2", "School", null, mutable,
 			true, now, now);
 		mutable.add(EstablishmentType.LYCEE);
 
@@ -42,11 +42,11 @@ class EstablishmentTests {
 	void derivesTheSubsystemFromTheDeclaredCycles() {
 		Instant now = Instant.now();
 
-		Establishment francophone = new Establishment(UUID.randomUUID(), "SCH-FR", "School",
+		Establishment francophone = new Establishment(UUID.randomUUID(), "SCH-FR", "School", null,
 			Set.of(EstablishmentType.COLLEGE, EstablishmentType.LYCEE), true, now, now);
-		Establishment bilingue = new Establishment(UUID.randomUUID(), "SCH-BI", "School",
+		Establishment bilingue = new Establishment(UUID.randomUUID(), "SCH-BI", "School", null,
 			Set.of(EstablishmentType.COLLEGE, EstablishmentType.SECONDARY), true, now, now);
-		Establishment anglophone = new Establishment(UUID.randomUUID(), "SCH-EN", "School",
+		Establishment anglophone = new Establishment(UUID.randomUUID(), "SCH-EN", "School", null,
 			Set.of(EstablishmentType.NURSERY, EstablishmentType.PRIMARY), true, now, now);
 
 		assertEquals(Set.of(EducationSubsystem.FRANCOPHONE), francophone.subsystems());
@@ -59,7 +59,7 @@ class EstablishmentTests {
 	void reportsNoSubsystemWhenNoCycleIsDeclared() {
 		Instant now = Instant.now();
 
-		Establishment establishment = new Establishment(UUID.randomUUID(), "SCH-4", "School", Set.of(),
+		Establishment establishment = new Establishment(UUID.randomUUID(), "SCH-4", "School", null, Set.of(),
 			true, now, now);
 
 		assertEquals(Set.of(), establishment.subsystems());
@@ -69,7 +69,7 @@ class EstablishmentTests {
 	void acceptsNoCycleForEstablishmentsCreatedBeforeCyclesExisted() {
 		Instant now = Instant.now();
 
-		Establishment establishment = new Establishment(UUID.randomUUID(), "SCH-3", "School", Set.of(),
+		Establishment establishment = new Establishment(UUID.randomUUID(), "SCH-3", "School", null, Set.of(),
 			true, now, now);
 
 		assertEquals(Set.of(), establishment.types());
