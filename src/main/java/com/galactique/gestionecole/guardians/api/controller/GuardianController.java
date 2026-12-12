@@ -8,6 +8,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -20,7 +21,9 @@ import com.galactique.gestionecole.guardians.api.dto.GuardianChildResponse;
 import com.galactique.gestionecole.guardians.api.dto.GuardianLinkResponse;
 import com.galactique.gestionecole.guardians.api.dto.GuardianResponse;
 import com.galactique.gestionecole.guardians.api.dto.LinkGuardianRequest;
+import com.galactique.gestionecole.guardians.api.dto.UpdateGuardianRequest;
 import com.galactique.gestionecole.guardians.application.GuardianApplicationService;
+import com.galactique.gestionecole.guardians.application.UpdateGuardianCommand;
 
 import jakarta.validation.Valid;
 
@@ -55,6 +58,17 @@ public class GuardianController {
         @Valid @RequestBody com.galactique.gestionecole.guardians.api.dto.UpdateGuardianContactRequest request,Authentication authentication) {
         return GuardianResponse.from(guardianApplicationService.updateContact(establishmentId,studentId,guardianId,request.phone(),request.postalAddress(),request.relationship(),toActor(authentication)));
     }
+
+	/** Modifie partiellement l’identité et les coordonnées d’un tuteur lié à l’élève. */
+	@PatchMapping("/api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}")
+	@PreAuthorize("hasAuthority('can_guardian_update')")
+	public GuardianResponse updateGuardian(@PathVariable UUID establishmentId, @PathVariable UUID studentId,
+		@PathVariable UUID guardianId, @Valid @RequestBody UpdateGuardianRequest request, Authentication authentication) {
+		return GuardianResponse.from(guardianApplicationService.update(establishmentId, studentId, guardianId,
+			new UpdateGuardianCommand(request.firstName(), request.lastName(), request.email(), request.phone(),
+				request.postalAddress(), request.relationship()), toActor(authentication)));
+	}
+
 	@DeleteMapping("/api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}")
 	@PreAuthorize("hasAuthority('can_guardian_unlink')")
 	@ResponseStatus(HttpStatus.NO_CONTENT)

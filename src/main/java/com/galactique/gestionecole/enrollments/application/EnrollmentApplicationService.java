@@ -132,6 +132,22 @@ public class EnrollmentApplicationService {
 	@Transactional
 	public EnrollmentCreationResult create(UUID establishmentId, UUID academicYearId, CreateEnrollmentCommand command,
 		EmployeeActor actor) {
+		return create(establishmentId, academicYearId, command, true, actor);
+	}
+
+	/**
+	 * Inscription issue d’un import : les frais applicables deviennent des créances impayées.
+	 * Dérogation réservée à l’import, tracée par {@code advanceAccepted} et son auteur.
+	 */
+	@Transactional
+	public Enrollment createImported(UUID establishmentId, UUID academicYearId, UUID studentId, UUID schoolClassId,
+		UUID classroomId, EmployeeActor actor) {
+		return create(establishmentId, academicYearId,
+			new CreateEnrollmentCommand(studentId, schoolClassId, classroomId, true, List.of()), false, actor).enrollment();
+	}
+
+	private EnrollmentCreationResult create(UUID establishmentId, UUID academicYearId, CreateEnrollmentCommand command,
+		boolean paymentRequired, EmployeeActor actor) {
 		validateAcademicYear(establishmentId, academicYearId, actor);
 		Classroom classroom;
 		try {
@@ -152,6 +168,10 @@ public class EnrollmentApplicationService {
 		try {
 			Enrollment enrollment = enrollmentRepository.save(establishmentId, command.studentId(), academicYearId,
 				command.schoolClassId(), classroom.id(), command.acceptAdvance(), actor.username());
+			if (!paymentRequired) {
+				enrollmentFeeChargeGateway.applyFeesLeavingBalanceDue(enrollment, actor);
+				return new EnrollmentCreationResult(enrollment, List.of());
+			}
 			var payments = enrollmentFeeChargeGateway.applyFeesAndRecordPayments(enrollment, command.payments(), command.financialSelections(), actor);
 			return new EnrollmentCreationResult(enrollment, payments);
 		} catch (DataIntegrityViolationException exception) {

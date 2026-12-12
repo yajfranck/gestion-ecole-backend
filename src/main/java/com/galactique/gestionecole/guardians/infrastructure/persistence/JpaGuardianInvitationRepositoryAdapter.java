@@ -1,6 +1,7 @@
 package com.galactique.gestionecole.guardians.infrastructure.persistence;
 
 import java.util.Optional;
+import java.util.UUID;
 
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,6 +27,12 @@ public class JpaGuardianInvitationRepositoryAdapter implements GuardianInvitatio
 	@Transactional
 	public Optional<GuardianInvitation> findByTokenHashForUpdate(String tokenHash) {
 		return jpaRepository.findByTokenHashForUpdate(tokenHash).map(invitation -> invitation.toDomain());
+	}
+
+	@Override
+	@Transactional
+	public void revokePendingIfEmailChanges(UUID guardianId, String newEmail) {
+		jpaRepository.deletePendingIfEmailChanges(guardianId, newEmail);
 	}
 
 	@Override

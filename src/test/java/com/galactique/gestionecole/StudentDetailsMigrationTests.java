@@ -14,7 +14,7 @@ class StudentDetailsMigrationTests {
         UUID first=UUID.randomUUID(),second=UUID.randomUUID();
         for(var id:java.util.List.of(first,second))jdbc.update("INSERT INTO establishments(id,code,name,created_at,updated_at) VALUES(?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",id,id.toString().substring(0,8),"School");
         jdbc.update("INSERT INTO school_payment_methods(id,establishment_id,code,name,enabled) VALUES(?,?,'OTHER','Libellé conservé',false)",UUID.randomUUID(),first);
-        var migration=Flyway.configure().dataSource(source).locations("classpath:db/migration").load();assertEquals(1,migration.migrate().migrationsExecuted);
+        var migration=Flyway.configure().dataSource(source).locations("classpath:db/migration").target("25").load();assertEquals(1,migration.migrate().migrationsExecuted);
         assertEquals("Libellé conservé",jdbc.queryForObject("SELECT name FROM school_payment_methods WHERE establishment_id=? AND code='OTHER'",String.class,first));
         assertFalse(jdbc.queryForObject("SELECT enabled FROM school_payment_methods WHERE establishment_id=? AND code='OTHER'",Boolean.class,first));
         assertEquals("AUTRE",jdbc.queryForObject("SELECT name FROM school_payment_methods WHERE establishment_id=? AND code='OTHER'",String.class,second));

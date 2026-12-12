@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import com.galactique.gestionecole.guardians.application.GuardianAccessDeniedException;
 import com.galactique.gestionecole.guardians.application.GuardianConflictException;
+import com.galactique.gestionecole.guardians.application.GuardianIdentityConflictException;
 import com.galactique.gestionecole.guardians.application.GuardianInvitationConflictException;
 import com.galactique.gestionecole.guardians.application.GuardianNotFoundException;
 import com.galactique.gestionecole.guardians.application.GuardianPortalValidationException;
@@ -37,6 +38,13 @@ public class GuardianExceptionHandler {
 		DataIntegrityViolationException.class})
 	ResponseEntity<ProblemDetail> handleConflict() {
 		return problem(HttpStatus.CONFLICT, "Guardian already exists or is already linked to this student");
+	}
+
+	@ExceptionHandler(GuardianIdentityConflictException.class)
+	ResponseEntity<ProblemDetail> handleIdentityConflict(GuardianIdentityConflictException exception) {
+		var detail = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
+		detail.setProperty("code", exception.reason().name());
+		return ResponseEntity.status(HttpStatus.CONFLICT).body(detail);
 	}
 
 	@ExceptionHandler(InvalidGuardianInvitationException.class)

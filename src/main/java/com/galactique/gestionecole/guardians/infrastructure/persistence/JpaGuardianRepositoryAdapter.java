@@ -47,6 +47,21 @@ public class JpaGuardianRepositoryAdapter implements GuardianRepository {
 	}
 
 	@Override
+	@Transactional
+	public Guardian updateIdentity(UUID guardianId, String firstName, String lastName, String email) {
+		GuardianEntity guardian = guardianJpaRepository.findByIdForUpdate(guardianId).orElseThrow();
+		guardian.updateIdentity(firstName, lastName, email);
+		// L’unicité de l’e-mail doit être vérifiée avant l’envoi d’une invitation.
+		return guardianJpaRepository.saveAndFlush(guardian).toDomain();
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public boolean hasStudentOutside(UUID guardianId, UUID establishmentId) {
+		return linkJpaRepository.existsOutsideEstablishment(guardianId, establishmentId);
+	}
+
+	@Override
 	@Transactional(readOnly = true)
 	public boolean existsLink(UUID guardianId, UUID studentId) {
 		return linkJpaRepository.existsByGuardianIdAndStudentId(guardianId, studentId);

@@ -105,6 +105,50 @@ class StudentControllerTests {
 	}
 
 	@Test
+	void dateOfBirthIsStoredAtCreationAndPreservedByPartialUpdates() throws Exception {
+		var establishment = createEstablishment();
+		String createResponse = mockMvc.perform(post(studentUrl(establishment.id()))
+			.with(administrator("can_student_create"))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"firstName\":\"Ada\",\"lastName\":\"Lovelace\",\"dateOfBirth\":\"2016-02-29\"}"))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.dateOfBirth").value("2016-02-29"))
+			.andReturn().getResponse().getContentAsString();
+		String url = studentUrl(establishment.id()) + "/" + JsonPath.read(createResponse, "$.id");
+
+		mockMvc.perform(patch(url)
+			.with(administrator("can_student_update"))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"firstName\":\"Augusta\"}"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.dateOfBirth").value("2016-02-29"));
+
+		mockMvc.perform(patch(url)
+			.with(administrator("can_student_update"))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"dateOfBirth\":\"2015-03-01\"}"))
+			.andExpect(status().isOk());
+
+		mockMvc.perform(get(url).with(administrator("can_student_read")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.firstName").value("Augusta"))
+			.andExpect(jsonPath("$.dateOfBirth").value("2015-03-01"));
+	}
+
+	@Test
+	void futureOrMalformedDateOfBirthIsRejectedAtCreation() throws Exception {
+		var establishment = createEstablishment();
+
+		for (String dateOfBirth : new String[] {"9999-12-31", "2015-02-30", "29/02/2016"}) {
+			mockMvc.perform(post(studentUrl(establishment.id()))
+				.with(administrator("can_student_create"))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"firstName\":\"Ada\",\"lastName\":\"Lovelace\",\"dateOfBirth\":\"" + dateOfBirth + "\"}"))
+				.andExpect(status().isBadRequest());
+		}
+	}
+
+	@Test
 	void studentListIsPaginatedInAlphabeticalOrder() throws Exception {
 		var establishment = createEstablishment();
 		for (String lastName : new String[] {"Charlie", "Alpha", "Bravo"}) {

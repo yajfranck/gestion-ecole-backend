@@ -281,6 +281,116 @@ class GuardianControllerTests {
 			"FAM-" + UUID.randomUUID().toString().substring(0, 8), "Family Test School");
 	}
 
+	@Test
+	void updatesIdentityAndContactsPartiallyForEveryChildOfTheGuardian() throws Exception {
+		Establishment school = newSchool();
+		String first = createStudent(school, "First");
+		String second = createStudent(school, "Second");
+		String email = "guardian-" + UUID.randomUUID() + "@example.org";
+		String guardianId = link(school, first, email);
+		link(school, second, email);
+		String url = studentGuardiansUrl(school.id(), first) + "/" + guardianId;
+
+		patchGuardian(url, "{\"firstName\":\" Grace \",\"lastName\":\"Hopper\",\"phone\":\"+237 600\",\"relationship\":\"MOTHER\"}")
+			.andExpect(status().isOk()).andExpect(jsonPath("$.firstName").value("Grace"))
+			.andExpect(jsonPath("$.email").value(email)).andExpect(jsonPath("$.relationship").value("MOTHER"));
+		// Formulaire renvoyé avec l’adresse inchangée : ni nouvelle invitation, ni coordonnées perdues.
+		org.mockito.Mockito.clearInvocations(mailSender);
+		patchGuardian(url, "{\"email\":\"" + email.toUpperCase() + "\",\"postalAddress\":\"BP 1\"}")
+			.andExpect(status().isOk()).andExpect(jsonPath("$.phone").value("+237 600"))
+			.andExpect(jsonPath("$.postalAddress").value("BP 1"));
+		verifyNoInteractions(mailSender);
+		patchGuardian(url, "{\"phone\":\" \"}").andExpect(status().isOk()).andExpect(jsonPath("$.phone").isEmpty());
+
+		mockMvc.perform(get(studentGuardiansUrl(school.id(), second)).with(admin("can_guardian_read")))
+			.andExpect(jsonPath("$[0].lastName").value("Hopper")).andExpect(jsonPath("$[0].relationship").isEmpty());
+	}
+
+	@Test
+	void correctingTheEmailRevokesTheFirstInvitationAndInvitesTheNewAddress() throws Exception {
+		Establishment school = newSchool();
+		String student = createStudent(school, "Child");
+		String guardianId = link(school, student, "wrong-" + UUID.randomUUID() + "@example.org");
+		String url = studentGuardiansUrl(school.id(), student) + "/" + guardianId;
+		String oldToken = lastInvitationToken();
+		String email = "right-" + UUID.randomUUID() + "@example.org";
+
+		patchGuardian(url, "{\"email\":\"" + email + "\"}").andExpect(status().isOk()).andExpect(jsonPath("$.email").value(email));
+
+		String newToken = lastInvitationToken();
+		accept(oldToken).andExpect(status().isUnauthorized());
+		accept(newToken).andExpect(status().isNoContent());
+		login(email, "parent-password-21");
+
+		patchGuardian(url, "{\"email\":\"other-" + email + "\"}").andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("GUARDIAN_EMAIL_LOCKED"));
+		patchGuardian(url, "{\"lastName\":\"Renamed\"}").andExpect(status().isOk());
+	}
+
+	@Test
+	void refusesUnsafeOrInvalidGuardianIdentityChanges() throws Exception {
+		Establishment school = newSchool();
+		Establishment otherSchool = newSchool();
+		String student = createStudent(school, "Child");
+		String otherStudent = createStudent(otherSchool, "Other");
+		String email = "shared-" + UUID.randomUUID() + "@example.org";
+		String usedEmail = "used-" + UUID.randomUUID() + "@example.org";
+		String guardianId = link(school, student, email);
+		String usedGuardianId = link(school, student, usedEmail);
+		String url = studentGuardiansUrl(school.id(), student) + "/" + guardianId;
+
+		for (String taken : new String[] {usedEmail, "admin-tech@"}) {
+			patchGuardian(url, "{\"email\":\"" + taken + "\"}")
+				.andExpect(taken.equals(usedEmail) ? status().isConflict() : status().isBadRequest());
+		}
+		patchGuardian(url, "{\"email\":\"" + usedEmail + "\"}").andExpect(jsonPath("$.code").value("GUARDIAN_EMAIL_IN_USE"));
+		for (String invalid : new String[] {"{}", "{\"firstName\":\" \"}", "{\"email\":\"\"}", "{\"relationship\":\"COUSIN\"}"}) {
+			patchGuardian(url, invalid).andExpect(status().isBadRequest());
+		}
+		mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch(url)
+			.with(admin("can_guardian_read")).contentType(MediaType.APPLICATION_JSON).content("{\"phone\":\"1\"}"))
+			.andExpect(status().isForbidden());
+		patchGuardian(studentGuardiansUrl(otherSchool.id(), otherStudent) + "/" + usedGuardianId, "{\"phone\":\"1\"}")
+			.andExpect(status().isNotFound());
+		patchGuardian(studentGuardiansUrl(otherSchool.id(), student) + "/" + guardianId, "{\"phone\":\"1\"}")
+			.andExpect(status().isNotFound());
+
+		link(otherSchool, otherStudent, email);
+		patchGuardian(url, "{\"lastName\":\"Changed\",\"phone\":\"1\"}").andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("GUARDIAN_SHARED"));
+		patchGuardian(url, "{\"phone\":\"1\"}").andExpect(status().isOk()).andExpect(jsonPath("$.lastName").value("Guardian"));
+	}
+
+	private Establishment newSchool() {
+		return LicensedEstablishmentFixture.create(establishmentRepository, licenseApplicationService,
+			"UPD-" + UUID.randomUUID().toString().substring(0, 8), "Guardian Update School");
+	}
+
+	private String link(Establishment school, String studentId, String email) throws Exception {
+		String response = mockMvc.perform(post(studentGuardiansUrl(school.id(), studentId)).with(admin("can_guardian_link"))
+			.contentType(MediaType.APPLICATION_JSON).content(guardianRequest(email)))
+			.andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+		return JsonPath.read(response, "$.guardian.id");
+	}
+
+	private org.springframework.test.web.servlet.ResultActions patchGuardian(String url, String body) throws Exception {
+		return mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch(url)
+			.with(admin("can_guardian_update")).contentType(MediaType.APPLICATION_JSON).content(body));
+	}
+
+	private org.springframework.test.web.servlet.ResultActions accept(String token) throws Exception {
+		return mockMvc.perform(post("/api/v1/guardians/invitations/accept").contentType(MediaType.APPLICATION_JSON)
+			.content("{\"token\":\"" + token + "\",\"password\":\"parent-password-21\"}"));
+	}
+
+	private String lastInvitationToken() {
+		var captor = org.mockito.ArgumentCaptor.forClass(SimpleMailMessage.class);
+		verify(mailSender, org.mockito.Mockito.atLeastOnce()).send(captor.capture());
+		Matcher matcher = INVITATION_TOKEN.matcher(captor.getValue().getText());
+		assertTrue(matcher.find());
+		return matcher.group(1);
+	}
+
 	private String login(String email, String password) throws Exception {
 		MvcResult result = mockMvc.perform(post("/api/v1/login")
 			.contentType(MediaType.APPLICATION_JSON)

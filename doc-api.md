@@ -799,7 +799,7 @@ Requiert `can_enrollment_create`. Si le corps contient au moins un paiement, `ca
 
 `studentId` et `schoolClassId` sont obligatoires. `classroomId` peut être omis ou `null` uniquement si la classe possède exactement une salle active : celle-ci est alors sélectionnée. Avec plusieurs salles actives, le choix explicite est obligatoire (`400` sinon) ; sans salle active, l’inscription est refusée (`400`). Une salle inactive ou d’une autre classe, année ou école renvoie `404`.
 
-`acceptAdvance` est facultatif : absent, `null` ou `false`, tous les frais applicables doivent être soldés. Avec `true`, l’opérateur accepte une avance : au moins un versement strictement positif sur un frais applicable est exigé ; les autres soldes, y compris ceux de frais non couverts par l’avance, restent suivis. Cette option ne permet jamais une inscription gratuite si des frais s’appliquent. La décision et l’utilisateur authentifié sont enregistrés dans `advanceAccepted` et `paymentDecisionBy`, et restent conservés lors d’un changement de salle.
+`acceptAdvance` est facultatif : absent, `null` ou `false`, tous les frais applicables doivent être soldés. Avec `true`, l’opérateur accepte une avance : au moins un versement strictement positif sur un frais applicable est exigé ; les autres soldes, y compris ceux de frais non couverts par l’avance, restent suivis. Cette option ne permet jamais une inscription gratuite si des frais s’appliquent ; seul l’[import CSV](#import-délèves-par-fichier-csv-v26) inscrit en laissant les frais dus. La décision et l’utilisateur authentifié sont enregistrés dans `advanceAccepted` et `paymentDecisionBy`, et restent conservés lors d’un changement de salle.
 
 Les frais applicables sont les définitions actives du même établissement et de la même année, de portée annuelle, de portée classe (y compris les sélections multiples contenant la classe choisie) ou visant cet élève. Les frais d’une autre classe, année ou personne et les définitions désactivées sont exclus. Une échéance future n’exclut pas un frais : utiliser l’acceptation d’une avance pour un versement initial partiel. Des créances déjà payées pour ces mêmes frais/élève/année sont réutilisées sans nouvel encaissement ni doublon.
 
@@ -1147,11 +1147,18 @@ Requiert `can_student_create`.
 ```json
 {
 	"firstName": "Ada",
-	"lastName": "Lovelace"
+	"lastName": "Lovelace",
+	"dateOfBirth": "2016-02-29"
 }
 ```
 
-Réponse `201 Created` avec la fiche créée et son `studentNumber` généré. Le numéro n’est pas fourni par le client. Établissement absent, désactivé ou hors périmètre renvoie `404`.
+| Champ | Obligatoire | Règles |
+|---|---|---|
+| `firstName`, `lastName` | oui | 1 à 100 caractères, non blancs |
+| `dateOfBirth` | non | Date ISO `AAAA-MM-JJ`, aujourd’hui ou dans le passé ; absente ou `null` : non renseignée |
+| `healthNotes` | non | 4 000 caractères maximum, voir « Champ Santé de l’élève » |
+
+Réponse `201 Created` avec la fiche créée, sa `dateOfBirth` (ou `null`) et son `studentNumber` généré. Une date de naissance future ou invalide renvoie `400`. Le numéro n’est pas fourni par le client. Établissement absent, désactivé ou hors périmètre renvoie `404`.
 
 ### `GET /api/v1/establishments/{establishmentId}/students/{studentId}`
 
@@ -1159,7 +1166,7 @@ Requiert `can_student_read`. Retourne la fiche; une fiche absente, archivée ou 
 
 ### `PATCH /api/v1/establishments/{establishmentId}/students/{studentId}`
 
-Requiert `can_student_update`. Modifie partiellement le prénom ou le nom. Le numéro généré est immuable et ne peut pas être modifié via l’API. Au moins un des deux champs doit être fourni; fiche absente, archivée ou hors périmètre renvoie `404`.
+Requiert `can_student_update`. Modifie partiellement `firstName`, `lastName`, `dateOfBirth` ou `healthNotes`, avec les mêmes règles qu’à la création. Une `dateOfBirth` absente ou `null` conserve la valeur enregistrée : elle peut être corrigée, mais pas effacée. Le numéro généré est immuable et ne peut pas être modifié via l’API. Au moins un de ces champs doit être fourni; fiche absente, archivée ou hors périmètre renvoie `404`.
 
 ```json
 {
@@ -1171,13 +1178,99 @@ Requiert `can_student_update`. Modifie partiellement le prénom ou le nom. Le nu
 
 Requiert `can_student_delete`. Archive l’élève sans supprimer son historique. Réponse `204 No Content`; fiche absente, déjà archivée ou hors périmètre renvoie `404`.
 
+## Import d’élèves par fichier CSV (V26)
+
+L’import crée, pour chaque ligne, la fiche élève, son inscription dans l’année scolaire de l’URL et son tuteur. Il est **asynchrone** : le dépôt répond immédiatement, puis le client interroge l’import jusqu’à l’état `COMPLETED` ou `FAILED` (une requête toutes les 2 secondes convient). Il est aussi **atomique** : si une seule ligne est invalide, aucun élève n’est enregistré et toutes les erreurs détectées sont retournées. Il suffit de corriger le fichier et de le déposer à nouveau.
+
+### Format du fichier
+
+UTF-8 ou Windows-1252 (CSV d’un Excel français), séparateur `;`, `,` ou tabulation détecté sur l’en-tête, 1 Mo et 500 élèves maximum. La première ligne contient les noms de colonnes, dans un ordre libre ; accents, majuscules, espaces et tirets sont tolérés (« Prénom élève » vaut `prenom_eleve`). Une colonne inconnue ou en double est refusée. Les lignes vides sont ignorées.
+
+| Colonne | Obligatoire | Règles |
+| --- | --- | --- |
+| `nom_eleve`, `prenom_eleve` | oui | 100 caractères maximum |
+| `date_naissance` | non | `JJ/MM/AAAA` ou `AAAA-MM-JJ`, aujourd’hui ou dans le passé |
+| `classe` | oui | Salle (« Sixième A », « 6 A ») ou classe (« Sixième », code « 6 ») si elle ne possède qu’une salle active. Comparaison sans accents ni casse |
+| `nom_tuteur`, `prenom_tuteur` | oui | 100 caractères maximum |
+| `type_tuteur` | non | `père`, `mère`, `oncle`, `tante`, `frère`, `sœur` ou `autre` |
+| `email_tuteur` | non | Adresse valide, 254 caractères maximum |
+
+```csv
+nom_eleve;prenom_eleve;date_naissance;classe;nom_tuteur;prenom_tuteur;type_tuteur;email_tuteur
+Exemple;Ada;05/03/2015;Sixième A;Exemple;Hélène;Mère;helene@example.org
+Exemple;Paul;2013-02-01;Cinquième;Exemple;Hélène;Mère;helene@example.org
+Modèle;Marc;;Cinquième;Modèle;Jean;Oncle;
+```
+
+### Règles métier
+
+- **Frais** : par dérogation à l’inscription manuelle, aucun paiement n’est exigé. Les frais applicables deviennent des créances impayées, à encaisser ensuite normalement. L’inscription porte `advanceAccepted: true` et l’auteur de l’import dans `paymentDecisionBy`.
+- **Tuteur avec e-mail** : mêmes règles que l’ajout manuel (fiche ou compte existant réutilisé, sinon invitation valable 48 heures). Un tuteur présent sur plusieurs lignes ne reçoit qu’une invitation. Une même adresse portant deux noms différents dans le fichier est refusée.
+- **Tuteur sans e-mail** : une nouvelle fiche est créée pour chaque ligne, sans accès au portail et sans rapprochement par nom, afin de ne pas confondre des homonymes. Son `email` vaut `null`. Pour lui donner accès, renseigner son adresse avec `PATCH .../students/{studentId}/guardians/{guardianId}`.
+- **Doublons** : une ligne ayant les mêmes nom, prénom et date de naissance (ou absence de date) qu’une autre ligne ou qu’un élève actif de l’établissement est refusée. L’import ne réinscrit donc pas un élève existant et n’accepte qu’un tuteur par élève ; les suivants s’ajoutent par `POST .../students/{studentId}/guardians`.
+- **Confidentialité** : le fichier n’est jamais conservé. Si l’application s’arrête pendant un import, celui-ci passe à `FAILED` avec `INTERRUPTED` au redémarrage et le fichier doit être déposé à nouveau.
+
+### `POST /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/student-imports`
+
+Dépose un fichier en `multipart/form-data`, dans la partie `file`.
+
+Requiert `can_student_import`, `can_student_create`, `can_enrollment_create` et `can_guardian_link`. `can_student_import` est attribuée à `ESTABLISHMENT_ADMIN` ; les autres rôles doivent la recevoir explicitement. Les fonctionnalités de licence `STUDENT_RECORDS` et `SCHOOL_MANAGEMENT` doivent être actives, ainsi que `TUITION` si des frais s’appliquent. Le périmètre et la licence sont revérifiés pendant l’exécution.
+
+```sh
+curl -X POST "$API/api/v1/establishments/$SCHOOL/school-years/$YEAR/student-imports" \
+  -H "Authorization: Bearer $TOKEN" -F "file=@eleves.csv;type=text/csv"
+```
+
+Réponse `202 Accepted`, avec l’URL de suivi dans l’en-tête `Location` et l’import à l’état `PENDING` (même corps que la consultation ci-dessous).
+
+| Code | Cause |
+| --- | --- |
+| `400` | Partie `file` absente ; fichier vide, illisible, trop volumineux ou de plus de 500 élèves ; colonne obligatoire absente, inconnue ou en double. `detail` précise la cause |
+| `401` | JWT absent, invalide ou expiré |
+| `403` | Permission, périmètre ou licence manquants |
+| `404` | Établissement ou année scolaire absents, inactifs ou hors périmètre |
+| `413` | Fichier supérieur à la limite d’envoi du serveur (10 Mo) |
+
+### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/student-imports/{importId}`
+
+Retourne l’avancement ou le résultat. Requiert `can_student_import`, avec le même périmètre et les mêmes licences `STUDENT_RECORDS` et `SCHOOL_MANAGEMENT`. Réponse `200 OK` :
+
+```json
+{
+	"id": "<uuid-import>",
+	"establishmentId": "<uuid-ecole>",
+	"academicYearId": "<uuid-annee>",
+	"status": "FAILED",
+	"totalRows": 3,
+	"importedCount": 0,
+	"invitationCount": 0,
+	"failedInvitationCount": 0,
+	"failureCode": "INVALID_ROWS",
+	"requestedBy": "secretariat@example.org",
+	"createdAt": "2026-12-12T09:00:00Z",
+	"startedAt": "2026-12-12T09:00:00.020Z",
+	"finishedAt": "2026-12-12T09:00:00.310Z",
+	"errors": [
+		{"line": 3, "column": "classe", "code": "UNKNOWN_CLASS", "message": "Classe ou salle introuvable dans l’établissement pour cette année scolaire"}
+	]
+}
+```
+
+- `status` : `PENDING`, `PROCESSING`, `COMPLETED` ou `FAILED`.
+- `failureCode`, `null` sauf en cas d’échec : `INVALID_ROWS` (voir `errors`), `ACCESS_DENIED` (accès, licence ou ressource manquants à l’exécution, par exemple `TUITION` alors que des frais s’appliquent), `INTERRUPTED` ou `INTERNAL_ERROR`.
+- `invitationCount` : invitations à envoyer. Les e-mails partent après l’enregistrement des élèves ; `failedInvitationCount` compte les envois refusés et peut encore évoluer juste après `COMPLETED`. Ces échecs n’annulent pas l’import.
+- `errors[].line` : numéro de ligne dans le fichier, en-tête compris. `column` vaut `null` si l’erreur concerne toute la ligne.
+- `errors[].code` : `REQUIRED`, `INVALID_VALUE`, `TOO_MANY_COLUMNS`, `UNKNOWN_CLASS`, `AMBIGUOUS_CLASS`, `CLASSROOM_REQUIRED` (classe à plusieurs salles), `CLASS_WITHOUT_CLASSROOM`, `CLASSROOM_FULL`, `DUPLICATE_IN_FILE`, `STUDENT_ALREADY_EXISTS`, `GUARDIAN_CONFLICT` ou `PAYMENT_PLAN_CONFLICT` (plusieurs modalités de paiement sans choix par défaut, ou report soumis à accord).
+
+Erreurs : `401`, `403`, et `404` si l’import n’existe pas dans cet établissement et cette année.
+
 ## Parents et tuteurs
 
 Toute personne peut être tuteur, sans condition de parenté ni restriction de rôle : nouveau contact, tuteur existant, membre du personnel ou administrateur d’établissement. Un tuteur peut être lié à plusieurs élèves, y compris dans plusieurs établissements. L’adresse e-mail permet de retrouver une fiche tuteur ou un compte existant. Ce compte est réutilisé et reçoit le rôle `PARENT` en complément de ses rôles actuels, sans changement de mot de passe ni nouvelle invitation. Ses éventuels états désactivé ou verrouillé sont conservés. Si aucun compte n’existe, une invitation à usage unique valable 48 heures permet de créer l’accès. Le tuteur se connecte par `POST /api/v1/login` avec ses identifiants existants ou ceux choisis lors de l’activation. Un lien retiré supprime uniquement l’accès à l’élève concerné.
 
 ### `GET /api/v1/establishments/{establishmentId}/students/{studentId}/guardians`
 
-Requiert `can_guardian_read`. Retourne les tuteurs actifs associés à l’élève, dans le périmètre de l’établissement.
+Requiert `can_guardian_read`. Retourne les tuteurs actifs associés à l’élève, dans le périmètre de l’établissement. `email` vaut `null` pour un tuteur importé sans adresse.
 
 ```json
 [
@@ -1219,6 +1312,31 @@ Réponse `201 Created` : `guardian` identifie le tuteur et `accessStatus` vaut `
 ```
 
 Un compte existant ne constitue pas à lui seul un conflit. Un lien déjà présent, un conflit d’unicité ou une adresse réattribuée dont la fiche tuteur appartient encore à un autre compte renvoie `409 Conflict` ; une fiche élève absente, archivée, un tuteur désactivé ou un établissement hors périmètre renvoie `404 Not Found`. Corps invalide : `400 Bad Request` ; JWT absent/invalide/expiré : `401 Unauthorized` ; permission ou périmètre de gestion refusé : `403 Forbidden`. Pour un compte qui vient de recevoir `PARENT`, se reconnecter ou renouveler les jetons afin d’obtenir `can_guardian_read_children`.
+
+### `PATCH /api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}`
+
+Modifie partiellement l’identité et les coordonnées d’un tuteur lié à l’élève. Requiert `can_guardian_update` et un élève actif de l’établissement accessible. Au moins un champ non nul est obligatoire ; un champ absent ou `null` conserve sa valeur.
+
+| Champ | Portée | Règles |
+| --- | --- | --- |
+| `firstName`, `lastName` | Tous les enfants du tuteur | 1 à 100 caractères, non blancs |
+| `email` | Tous les enfants du tuteur | Adresse valide, 254 caractères maximum, normalisée en minuscules ; ne peut pas être effacée |
+| `phone`, `postalAddress` | Cet élève uniquement | 40 et 254 caractères maximum ; une valeur vide ou blanche efface le champ |
+| `relationship` | Cet élève uniquement | `FATHER`, `MOTHER`, `UNCLE`, `AUNT`, `SIBLING` ou `OTHER` ; le `PUT` permet de l’effacer |
+
+```json
+{"firstName":"Grace","lastName":"Hopper","email":"grace.hopper@example.org","phone":"+237 600 000 000","relationship":"MOTHER"}
+```
+
+Un nouvel e-mail annule les invitations déjà envoyées et en adresse une nouvelle, valable 48 heures. C’est aussi le moyen de donner accès au portail à un tuteur importé sans adresse. Renvoyer l’adresse inchangée ne déclenche aucun envoi.
+
+Réponse `200 OK` : `{id, firstName, lastName, email, phone, postalAddress, relationship}`. Erreurs : `400` corps invalide ou sans modification ; `401` ; `403` permission ou périmètre refusé ; `404` établissement, élève ou lien absent ; `409` avec un `code`, sans aucune modification :
+
+- `GUARDIAN_EMAIL_LOCKED` : le tuteur possède un compte, son e-mail est son identifiant de connexion.
+- `GUARDIAN_EMAIL_IN_USE` : l’adresse appartient déjà à un autre tuteur ou compte. Retirer ce tuteur puis ajouter l’autre personne.
+- `GUARDIAN_SHARED` : le tuteur a aussi un enfant dans un autre établissement ; son nom et son e-mail ne sont pas modifiables, ses coordonnées pour cet élève le restent.
+
+Pour remplacer un tuteur par une autre personne, utiliser `DELETE` puis `POST`, et non un renommage : la fiche est commune à tous ses enfants.
 
 ### `DELETE /api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}`
 
@@ -1466,6 +1584,7 @@ Ce tableau décrit le contrôle fonctionnel de chaque méthode. Les sections pr�
 | GET | `/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/learning-content/{contentId}/attachments/{attachmentId}` | `hasAuthority('can_guardian_read_children')` |
 | GET | `/api/v1/establishments/{establishmentId}/students/{studentId}/guardians` | `hasAuthority('can_guardian_read')` |
 | POST | `/api/v1/establishments/{establishmentId}/students/{studentId}/guardians` | `hasAuthority('can_guardian_link')` |
+| PATCH | `/api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}` | `hasAuthority('can_guardian_update')` |
 | DELETE | `/api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}` | `hasAuthority('can_guardian_unlink')` |
 | POST | `/api/v1/guardians/invitations/accept` | `PUBLIC` |
 | GET | `/api/v1/guardians/me/children` | `hasAuthority('can_guardian_read_children')` |
@@ -1538,6 +1657,8 @@ Ce tableau décrit le contrôle fonctionnel de chaque méthode. Les sections pr�
 | GET | `/api/v1/permission` | `hasAuthority('can_permission_read')` |
 | GET | `/api/v1/establishments/{establishmentId}/students` | `hasAuthority('can_student_read')` |
 | POST | `/api/v1/establishments/{establishmentId}/students` | `hasAuthority('can_student_create')` |
+| POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/student-imports` | `hasAuthority('can_student_import') and hasAuthority('can_student_create') and hasAuthority('can_enrollment_create') and hasAuthority('can_guardian_link')` |
+| GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/student-imports/{importId}` | `hasAuthority('can_student_import')` |
 | GET | `/api/v1/establishments/{establishmentId}/students/{studentId}` | `hasAuthority('can_student_read')` |
 | PATCH | `/api/v1/establishments/{establishmentId}/students/{studentId}` | `hasAuthority('can_student_update')` |
 | DELETE | `/api/v1/establishments/{establishmentId}/students/{studentId}` | `hasAuthority('can_student_delete')` |
@@ -1842,7 +1963,7 @@ Ces trois informations sont stockées sur le lien tuteur–élève : modifier le
 {"phone":"+237 611 111 111","postalAddress":"BP 456","relationship":"UNCLE"}
 ```
 
-Réponse `200` : `{id, firstName, lastName, email, phone, postalAddress, relationship}`. Les chaînes sont nettoyées ; chaînes blanches et valeurs absentes/nulles effacent le champ dans ce PUT de remplacement. L’email, le prénom et le nom du compte ne changent pas. `400` : UUID, enum ou longueur invalide ; `401` : non authentifié ; `403` : permission/périmètre refusé ; `404` : établissement, élève ou lien absent du périmètre ; `409` : conflit de lien ou d’identité lors de la création. La suppression du lien conserve sa route et sa permission existantes.
+Réponse `200` : `{id, firstName, lastName, email, phone, postalAddress, relationship}`. Les chaînes sont nettoyées ; chaînes blanches et valeurs absentes/nulles effacent le champ dans ce PUT de remplacement. L’email, le prénom et le nom ne changent pas ; les modifier avec le `PATCH` de la même URL. `400` : UUID, enum ou longueur invalide ; `401` : non authentifié ; `403` : permission/périmètre refusé ; `404` : établissement, élève ou lien absent du périmètre ; `409` : conflit de lien ou d’identité lors de la création. La suppression du lien conserve sa route et sa permission existantes.
 
 ### Champ Santé de l’élève
 

@@ -23,7 +23,8 @@ public class GuardianEntity {
 	private String firstName;
 	@Column(nullable = false, length = 100)
 	private String lastName;
-	@Column(nullable = false, unique = true, length = 254)
+	/** Absent uniquement pour un tuteur importé sans accès au portail. */
+	@Column(unique = true, length = 254)
 	private String email;
 	@Column(unique = true)
 	private UUID userAccountId;
@@ -51,6 +52,11 @@ public class GuardianEntity {
 	public UUID getUserAccountId() { return userAccountId; }
 	public boolean isEnabled() { return enabled; }
 	public Instant getCreatedAt() { return createdAt; }
+	public void updateIdentity(String firstName, String lastName, String email) {
+		this.firstName = firstName;
+		this.lastName = lastName;
+		this.email = email;
+	}
 	public void attachUserAccount(UUID accountId) { userAccountId = accountId; }
 	public Guardian toDomain() {
 		return new Guardian(id, firstName, lastName, email, userAccountId, enabled, createdAt);

@@ -2970,6 +2970,111 @@ paths:
       x-permission-expression: hasAuthority('can_enrollment_read')
       security:
       - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/student-imports":
+    parameters:
+    - name: establishmentId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    - name: academicYearId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    post:
+      tags:
+      - Élèves
+      summary: Importer des élèves depuis un fichier CSV
+      description: >-
+        Import asynchrone et atomique : élèves, inscriptions et tuteurs. Suivre l'import avec l'URL de l'en-tête
+        Location. Colonnes obligatoires : nom_eleve, prenom_eleve, classe, nom_tuteur, prenom_tuteur ; facultatives :
+        date_naissance, type_tuteur, email_tuteur. 500 élèves et 1 Mo maximum. Les frais applicables restent dus.
+        Requiert STUDENT_RECORDS et SCHOOL_MANAGEMENT, et TUITION si des frais s'appliquent.
+      operationId: submitStudentImport
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '202':
+          description: Fichier accepté, import en attente.
+          headers:
+            Location:
+              description: URL de suivi de l'import.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/StudentImportResponse"
+        '400':
+          description: Fichier absent, vide, illisible, trop volumineux ou colonnes incorrectes.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission fonctionnelle, habilitation de périmètre ou fonctionnalité
+            de licence manquante.
+        '404':
+          description: Établissement ou année scolaire absent, inactif ou hors périmètre.
+        '413':
+          description: Fichier supérieur à la limite d'envoi du serveur.
+      x-permission-expression: hasAuthority('can_student_import') and hasAuthority('can_student_create') and hasAuthority('can_enrollment_create') and hasAuthority('can_guardian_link')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/student-imports/{importId}":
+    parameters:
+    - name: establishmentId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    - name: academicYearId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    - name: importId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      tags:
+      - Élèves
+      summary: Consulter l'avancement ou le résultat d'un import d'élèves
+      description: Requiert can_student_import, STUDENT_RECORDS et SCHOOL_MANAGEMENT.
+      operationId: getStudentImport
+      responses:
+        '200':
+          description: État de l'import et erreurs par ligne.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/StudentImportResponse"
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission fonctionnelle, habilitation de périmètre ou fonctionnalité
+            de licence manquante.
+        '404':
+          description: Import, établissement ou année scolaire introuvable dans ce périmètre.
+      x-permission-expression: hasAuthority('can_student_import')
+      security:
+      - bearerAuth: []
   "/api/v1/establishments/{establishmentId}/students":
     get:
       tags:
@@ -4002,6 +4107,36 @@ paths:
         '401': {description: Authentification requise.}
         '403': {description: Permission ou périmètre refusé.}
         '404': {description: Établissement, élève ou lien inaccessible.}
+    patch:
+      tags: [Parents et tuteurs]
+      summary: Modifier partiellement l'identité et les coordonnées d'un tuteur
+      operationId: updateGuardian
+      x-permission-expression: "hasAuthority('can_guardian_update')"
+      description: >-
+        Champs absents ou nuls conservés. Nom et e-mail sont communs à tous les enfants du tuteur ; téléphone, adresse
+        et relation sont propres à cet élève. Un nouvel e-mail révoque les invitations en attente et en envoie une nouvelle.
+      security:
+      - bearerAuth: []
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: guardianId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateGuardianRequest'}
+      responses:
+        '200':
+          description: Tuteur mis à jour.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GuardianResponse'}
+        '400': {description: Corps invalide ou sans modification.}
+        '401': {description: Authentification requise.}
+        '403': {description: Permission ou périmètre refusé.}
+        '404': {description: "Établissement, élève ou lien inaccessible."}
+        '409': {description: "Identité non modifiable ; code GUARDIAN_EMAIL_LOCKED, GUARDIAN_EMAIL_IN_USE ou GUARDIAN_SHARED."}
     delete:
       tags:
       - Parents et tuteurs
@@ -8404,6 +8539,10 @@ components:
       - firstName
       - lastName
       properties:
+        dateOfBirth:
+          type: [string, "null"]
+          format: date
+          description: "Date de naissance facultative (AAAA-MM-JJ), aujourd'hui ou dans le passé."
         healthNotes:
           type: [string, "null"]
           maxLength: 4000
@@ -8421,6 +8560,10 @@ components:
       additionalProperties: false
       minProperties: 1
       properties:
+        dateOfBirth:
+          type: [string, "null"]
+          format: date
+          description: "Date de naissance (AAAA-MM-JJ), aujourd'hui ou dans le passé. Omission/null conserve la valeur ; l'effacement n'est pas possible."
         healthNotes:
           type: [string, "null"]
           maxLength: 4000
@@ -8447,6 +8590,10 @@ components:
       - createdAt
       - updatedAt
       properties:
+        dateOfBirth:
+          type: [string, "null"]
+          format: date
+          description: "Date de naissance (AAAA-MM-JJ), null si non renseignée."
         healthNotes:
           type: [string, "null"]
           maxLength: 4000
@@ -9162,6 +9309,37 @@ components:
           type: string
           format: email
           maxLength: 254
+    StudentImportResponse:
+      type: object
+      required: [id, establishmentId, academicYearId, status, totalRows, importedCount, invitationCount, failedInvitationCount, failureCode, requestedBy, createdAt, startedAt, finishedAt, errors]
+      properties:
+        id: {type: string, format: uuid}
+        establishmentId: {type: string, format: uuid}
+        academicYearId: {type: string, format: uuid}
+        status: {type: string, enum: [PENDING, PROCESSING, COMPLETED, FAILED]}
+        totalRows: {type: integer, minimum: 1, maximum: 500}
+        importedCount: {type: integer, minimum: 0, description: "0 tant que l'import n'est pas terminé ou s'il a échoué."}
+        invitationCount: {type: integer, minimum: 0}
+        failedInvitationCount: {type: integer, minimum: 0, description: "Peut évoluer juste après COMPLETED."}
+        failureCode: {type: [string, "null"], enum: [INVALID_ROWS, ACCESS_DENIED, INTERRUPTED, INTERNAL_ERROR, null]}
+        requestedBy: {type: string}
+        createdAt: {type: string, format: date-time}
+        startedAt: {type: [string, "null"], format: date-time}
+        finishedAt: {type: [string, "null"], format: date-time}
+        errors:
+          type: array
+          items:
+            "$ref": "#/components/schemas/StudentImportError"
+    StudentImportError:
+      type: object
+      required: [line, column, code, message]
+      properties:
+        line: {type: integer, minimum: 2, description: "Ligne du fichier, en-tête compris."}
+        column: {type: [string, "null"], description: "null si l'erreur concerne toute la ligne."}
+        code:
+          type: string
+          enum: [REQUIRED, INVALID_VALUE, TOO_MANY_COLUMNS, UNKNOWN_CLASS, AMBIGUOUS_CLASS, CLASSROOM_REQUIRED, CLASS_WITHOUT_CLASSROOM, CLASSROOM_FULL, DUPLICATE_IN_FILE, STUDENT_ALREADY_EXISTS, GUARDIAN_CONFLICT, PAYMENT_PLAN_CONFLICT]
+        message: {type: string}
     GuardianResponse:
       type: object
       required:
@@ -9181,8 +9359,9 @@ components:
         lastName:
           type: string
         email:
-          type: string
+          type: [string, "null"]
           format: email
+          description: "null pour un tuteur importé sans adresse e-mail."
     GuardianLinkResponse:
       type: object
       required:
@@ -11260,6 +11439,16 @@ components:
     GuardianRelationship:
       type: [string, "null"]
       enum: [FATHER, MOTHER, UNCLE, AUNT, SIBLING, OTHER, null]
+    UpdateGuardianRequest:
+      type: object
+      minProperties: 1
+      properties:
+        firstName: {type: [string, "null"], minLength: 1, maxLength: 100}
+        lastName: {type: [string, "null"], minLength: 1, maxLength: 100}
+        email: {type: [string, "null"], format: email, minLength: 1, maxLength: 254}
+        phone: {type: [string, "null"], maxLength: 40, description: "Une valeur vide efface le champ."}
+        postalAddress: {type: [string, "null"], maxLength: 254, description: "Une valeur vide efface le champ."}
+        relationship: {$ref: '#/components/schemas/GuardianRelationship'}
     UpdateGuardianContactRequest:
       type: object
       properties:

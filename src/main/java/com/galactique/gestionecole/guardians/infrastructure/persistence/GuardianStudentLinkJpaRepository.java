@@ -12,6 +12,14 @@ import org.springframework.data.repository.query.Param;
 
 public interface GuardianStudentLinkJpaRepository extends JpaRepository<GuardianStudentLinkEntity, UUID> {
 	java.util.Optional<GuardianStudentLinkEntity> findByGuardianIdAndStudentId(UUID guardianId,UUID studentId);
+	@Query("""
+		select count(link) > 0 from GuardianStudentLinkEntity link, StudentEntity student
+		where link.guardianId = :guardianId and student.id = link.studentId
+			and student.establishmentId <> :establishmentId
+		""")
+	boolean existsOutsideEstablishment(@Param("guardianId") UUID guardianId,
+		@Param("establishmentId") UUID establishmentId);
+
     boolean existsByGuardianIdAndStudentId(UUID guardianId, UUID studentId);
 
 	@Query("select student from StudentEntity student, GuardianStudentLinkEntity link, "

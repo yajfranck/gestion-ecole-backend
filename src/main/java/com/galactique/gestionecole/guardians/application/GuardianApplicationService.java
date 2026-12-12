@@ -23,6 +23,7 @@ import com.galactique.gestionecole.establishments.domain.Establishment;
 import com.galactique.gestionecole.guardians.domain.Guardian;
 import com.galactique.gestionecole.guardians.domain.GuardianInvitation;
 import com.galactique.gestionecole.guardians.domain.GuardianInvitationRepository;
+import com.galactique.gestionecole.guardians.domain.GuardianRelationship;
 import com.galactique.gestionecole.guardians.domain.GuardianRepository;
 import com.galactique.gestionecole.security.domain.SecurityAccountProvisioner;
 import com.galactique.gestionecole.security.domain.UserAccountRepository;
@@ -36,6 +37,8 @@ public class GuardianApplicationService {
 	private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 	private static final int INVITATION_TOKEN_BYTES = 32;
 	private static final int INVITATION_TTL_HOURS = 48;
+	public static final String INVITATION_PENDING = "INVITATION_PENDING";
+	public static final String NO_PORTAL_ACCESS = "NO_PORTAL_ACCESS";
 
 	private final GuardianRepository guardianRepository;
 	private final GuardianInvitationRepository invitationRepository;
@@ -65,6 +68,46 @@ public class GuardianApplicationService {
 	public GuardianLinkResult linkToStudent(UUID establishmentId, UUID studentId,
 		String firstName, String lastName, String email, EmployeeActor actor) {
 		requireAccessibleStudent(establishmentId, studentId, actor);
+		var result = link(studentId, firstName, lastName, email);
+		if (INVITATION_PENDING.equals(result.status())) {
+			var invitation = createInvitation(result.guardian());
+			invitationMailer.sendInvitation(invitation.guardian(), invitation.token());
+			return new GuardianLinkResult(result.guardian(), "INVITATION_SENT");
+		}
+		return result;
+	}
+
+	/**
+	 * Rattache un tuteur importé sans envoyer d’e-mail : l’appelant crée et envoie l’invitation après validation
+	 * de l’import. Sans e-mail, aucun rapprochement n’est tenté sur le nom, pour ne pas confondre des homonymes.
+	 */
+	@Transactional
+	public GuardianLinkResult linkImported(UUID establishmentId, UUID studentId, String firstName, String lastName,
+		String email, GuardianRelationship relationship, EmployeeActor actor) {
+		requireAccessibleStudent(establishmentId, studentId, actor);
+		GuardianLinkResult result;
+		if (email == null) {
+			Guardian guardian = guardianRepository.save(firstName.strip(), lastName.strip(), null);
+			guardianRepository.link(guardian.id(), studentId);
+			result = new GuardianLinkResult(guardian, NO_PORTAL_ACCESS);
+		} else {
+			result = link(studentId, firstName, lastName, email);
+		}
+		guardianRepository.updateLink(result.guardian().id(), studentId, null, null, relationship);
+		return result;
+	}
+
+	/** Enregistre une invitation sans l’envoyer ; le jeton en clair n’existe que dans la valeur retournée. */
+	@Transactional
+	public PendingGuardianInvitation createInvitation(Guardian guardian) {
+		String token = generateToken();
+		Instant now = Instant.now();
+		invitationRepository.save(new GuardianInvitation(UUID.randomUUID(), guardian.id(), hashToken(token),
+			now, now.plus(INVITATION_TTL_HOURS, ChronoUnit.HOURS), null));
+		return new PendingGuardianInvitation(guardian, token);
+	}
+
+	private GuardianLinkResult link(UUID studentId, String firstName, String lastName, String email) {
 		String normalizedEmail = email.strip().toLowerCase(Locale.ROOT);
 		var existingAccount = userAccountRepository.findByUsername(normalizedEmail);
 		Guardian guardian = existingAccount.flatMap(account -> guardianRepository.findByUserAccountId(account.id()))
@@ -99,13 +142,7 @@ public class GuardianApplicationService {
 			Guardian attachedGuardian = guardianRepository.attachUserAccount(guardian.id(), accountId);
 			return new GuardianLinkResult(attachedGuardian, "ACCESS_ALREADY_ACTIVE");
 		}
-
-		String token = generateToken();
-		Instant now = Instant.now();
-		invitationRepository.save(new GuardianInvitation(UUID.randomUUID(), guardian.id(), hashToken(token),
-			now, now.plus(INVITATION_TTL_HOURS, ChronoUnit.HOURS), null));
-		invitationMailer.sendInvitation(guardian, token);
-		return new GuardianLinkResult(guardian, "INVITATION_SENT");
+		return new GuardianLinkResult(guardian, INVITATION_PENDING);
 	}
 
     @Transactional
@@ -123,6 +160,66 @@ public class GuardianApplicationService {
         guardianRepository.updateLink(guardian,student,contact(phone,40),contact(postalAddress,254),relationship);
         return guardianRepository.findAllByStudentId(student).stream().filter(g->g.id().equals(guardian)).findFirst().orElseThrow(GuardianNotFoundException::new);
     }
+
+	/**
+	 * Modifie l’identité du tuteur, commune à tous ses enfants, et ses coordonnées propres à cet élève.
+	 * Un nouvel e-mail révoque les invitations précédentes et en envoie une à la nouvelle adresse.
+	 */
+	@Transactional
+	public Guardian update(UUID establishmentId, UUID studentId, UUID guardianId, UpdateGuardianCommand command,
+		EmployeeActor actor) {
+		requireAccessibleStudent(establishmentId, studentId, actor);
+		if (!guardianRepository.existsLink(guardianId, studentId)) {
+			throw new GuardianNotFoundException();
+		}
+		String requestedEmail = command.email() == null ? null : command.email().strip().toLowerCase(Locale.ROOT);
+		if (requestedEmail != null) {
+			// Même ordre de verrouillage que l’acceptation : l’invitation avant le tuteur.
+			invitationRepository.revokePendingIfEmailChanges(guardianId, requestedEmail);
+		}
+		Guardian current = guardianRepository.findByIdForUpdate(guardianId).filter(Guardian::enabled)
+			.orElseThrow(GuardianNotFoundException::new);
+		updateIdentity(establishmentId, current, command, requestedEmail);
+
+		Guardian link = findLinkedGuardian(guardianId, studentId);
+		guardianRepository.updateLink(guardianId, studentId,
+			command.phone() == null ? link.phone() : contact(command.phone(), 40),
+			command.postalAddress() == null ? link.postalAddress() : contact(command.postalAddress(), 254),
+			command.relationship() == null ? link.relationship() : command.relationship());
+		return findLinkedGuardian(guardianId, studentId);
+	}
+
+	private void updateIdentity(UUID establishmentId, Guardian current, UpdateGuardianCommand command,
+		String requestedEmail) {
+		String firstName = command.firstName() == null ? current.firstName() : command.firstName().strip();
+		String lastName = command.lastName() == null ? current.lastName() : command.lastName().strip();
+		boolean emailChanged = requestedEmail != null && !requestedEmail.equals(current.email());
+		if (!emailChanged && firstName.equals(current.firstName()) && lastName.equals(current.lastName())) {
+			return;
+		}
+		if (guardianRepository.hasStudentOutside(current.id(), establishmentId)) {
+			throw new GuardianIdentityConflictException(GuardianIdentityConflictException.Reason.GUARDIAN_SHARED);
+		}
+		if (emailChanged && current.userAccountId() != null) {
+			throw new GuardianIdentityConflictException(GuardianIdentityConflictException.Reason.GUARDIAN_EMAIL_LOCKED);
+		}
+		if (emailChanged && (guardianRepository.findByEmail(requestedEmail).isPresent()
+			|| userAccountRepository.findByUsername(requestedEmail).isPresent())) {
+			throw new GuardianIdentityConflictException(GuardianIdentityConflictException.Reason.GUARDIAN_EMAIL_IN_USE);
+		}
+		Guardian updated = guardianRepository.updateIdentity(current.id(), firstName, lastName,
+			emailChanged ? requestedEmail : current.email());
+		if (emailChanged) {
+			var invitation = createInvitation(updated);
+			invitationMailer.sendInvitation(invitation.guardian(), invitation.token());
+		}
+	}
+
+	private Guardian findLinkedGuardian(UUID guardianId, UUID studentId) {
+		return guardianRepository.findAllByStudentId(studentId).stream()
+			.filter(guardian -> guardian.id().equals(guardianId)).findFirst().orElseThrow(GuardianNotFoundException::new);
+	}
+
     private static String contact(String text,int max) {
         if(text!=null && text.length()>max) { throw new IllegalArgumentException("Contact information is too long"); }
         return text==null || text.isBlank()?null:text.strip();

@@ -61,6 +61,17 @@ public class JpaEnrollmentFeeChargeGateway implements EnrollmentFeeChargeGateway
 	@Transactional
 	public List<EnrollmentPaymentReceipt> applyFeesAndRecordPayments(Enrollment enrollment,
 		List<EnrollmentPaymentInput> payments, List<EnrollmentFinancialSelection> financialSelections, EmployeeActor actor) {
+		return applyFees(enrollment, payments, financialSelections, true, actor);
+	}
+
+	@Override
+	@Transactional
+	public void applyFeesLeavingBalanceDue(Enrollment enrollment, EmployeeActor actor) {
+		applyFees(enrollment, List.of(), List.of(), false, actor);
+	}
+
+	private List<EnrollmentPaymentReceipt> applyFees(Enrollment enrollment, List<EnrollmentPaymentInput> payments,
+		List<EnrollmentFinancialSelection> financialSelections, boolean paymentRequired, EmployeeActor actor) {
 		scheduleRepository.lockStudent(enrollment.establishmentId(), enrollment.studentId());
 		var selections = PaymentScheduleApplicationService.selectionMap(financialSelections);
 		List<TuitionFee> fees = tuitionRepository.findFees(enrollment.establishmentId(), enrollment.academicYearId())
@@ -128,6 +139,9 @@ public class JpaEnrollmentFeeChargeGateway implements EnrollmentFeeChargeGateway
 			throw new EnrollmentNotFoundException();
 		} catch (TuitionConflictException exception) {
 			throw new EnrollmentPaymentConflictException();
+		}
+		if (!paymentRequired) {
+			return List.copyOf(receipts);
 		}
 		boolean hasPayment = false;
         boolean hasLegacyFees = false;

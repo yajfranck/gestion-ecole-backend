@@ -274,7 +274,7 @@ L’API des emplois du temps est exposée sous `/api/v1/establishments/{establis
 ### 4.2 Élèves, parents et inscriptions
 
 - Fiche élève avec numéro interne généré automatiquement et informations utiles à l’établissement. Le numéro est unique et immuable. Un champ Santé facultatif (`healthNotes`, 4 000 caractères) est disponible à la création et à la modification, dans une zone multiligne.
-- Un ou plusieurs parents/tuteurs par élève. Email, téléphone et boîte postale, avec relation Père, Mère, Oncle, Tante, Frère/sœur ou Autre. Téléphone, boîte postale et relation sont propres au lien tuteur–élève et peuvent être modifiés avec `can_guardian_update`.
+- Un ou plusieurs parents/tuteurs par élève. Email, téléphone et boîte postale, avec relation Père, Mère, Oncle, Tante, Frère/sœur ou Autre. Téléphone, boîte postale et relation sont propres au lien tuteur–élève et peuvent être modifiés avec `can_guardian_update`, comme le nom et l’email du tuteur, communs à tous ses enfants. L’email n’est plus modifiable dès que le tuteur a un compte, ni l’identité d’un tuteur partagé avec un autre établissement.
 - Un parent/tuteur peut être lié à plusieurs enfants.
 - Toute personne peut être tuteur, sans condition de parenté ni restriction liée à son rôle : nouveau contact, tuteur existant, membre du personnel ou administrateur d’établissement. Un compte existant est réutilisé avec ses rôles et son mot de passe conservés ; l’accès tuteur s’ajoute à ses fonctions dans l’établissement.
 - Inscription à une année, une classe et une salle unique de cette classe.
@@ -282,7 +282,7 @@ L’API des emplois du temps est exposée sous `/api/v1/establishments/{establis
 - Historique des inscriptions et changements de classe. Une annulation administrative tracée conserve les paiements, ferme les soldes non réglés et libère la capacité ; les remboursements restent explicites.
 - Consultation par les parents/tuteurs de toutes les années scolaires actives des établissements de leurs enfants liés, via la route existante de liste des années scolaires.
 - Statut du dossier : préinscrit, actif, transféré, sorti ou archivé.
-- Import initial de données depuis un fichier tabulaire et export autorisé.
+- Import CSV asynchrone d’élèves avec leur classe et leur tuteur (500 par fichier, tout ou rien, rapport d’erreurs par ligne) : les frais applicables restent dus sans paiement immédiat, contrairement à l’inscription manuelle. Format, règles et suivi dans `doc-api.md`. Export autorisé.
 
 ### 4.3 Frais scolaires et encaissements
 
@@ -521,6 +521,8 @@ Les migrations initiales sont regroupées avant le premier déploiement :
 - `db/migration/V23__add_payment_plans_and_individual_schedules.sql` ajoute les modalités versionnées, échéanciers individuels, affectations de paiements, corrections, crédits, événements et rappels internes. Les créances et paiements historiques sont repris sans changer leurs montants ni reçus. Les inscriptions restent actives par défaut ; leur annulation devient explicite et tracée. Les permissions `can_payment_plan_*`, `can_payment_schedule_*`, `can_payment_allocate`, `can_payment_refund`, `can_payment_reminder_update` et `can_enrollment_cancel` sont attribuées à `ESTABLISHMENT_ADMIN`, sans privilège implicite. Conception : [docs/payment-schedules-design.md](docs/payment-schedules-design.md). Contrats et exemples : `doc-api.md` et `swagger.yaml`.
 
 V25 (`db/migration/V25__extend_student_guardian_and_payment_details.sql`) ajoute les notes de santé, les contacts/relations des liens tuteur–élève, la description des paiements, le moyen AUTRE manquant dans les établissements existants et les permissions explicites de modification des contacts et de reporting. Aucune valeur médicale, parenté ou description historique n’est inventée.
+
+V26 (`db/migration/V26__support_student_csv_import.sql`) rend facultatif l’e-mail des tuteurs (toujours unique s’il est renseigné), ajoute le suivi des imports d’élèves et de leurs erreurs, et attribue `can_student_import` à `ESTABLISHMENT_ADMIN`. Le fichier importé n’est pas conservé ; un import interrompu par un arrêt est clos au démarrage, ce qui suppose une seule instance du backend.
 
 À la création d’un établissement, les classes et les matières du contexte camerounais correspondant aux cycles déclarés sont amorcées dans la même transaction, de façon synchrone : un établissement n’est jamais visible sans son catalogue. Le contenu de référence est dans `schoolclasses/domain/CameroonEducationCatalog.java` et reste entièrement modifiable ensuite par l’administrateur de l’école.
 
