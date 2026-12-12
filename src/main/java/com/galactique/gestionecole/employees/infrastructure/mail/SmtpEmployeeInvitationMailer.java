@@ -38,7 +38,10 @@ public class SmtpEmployeeInvitationMailer implements EmployeeInvitationMailer {
 			.toUriString();
 
 		SimpleMailMessage message = new SimpleMailMessage();
-		message.setFrom("franckyaj@yahoo.com");
+		// L'expediteur vient de app.employees.invitation-from, qui retombe sur
+		// SMTP_USERNAME. Une adresse en dur ferait refuser l'envoi par un
+		// fournisseur qui n'autorise que les adresses du compte authentifie.
+		message.setFrom(fromAddress);
 		message.setTo(employee.email());
 		message.setSubject("Invitation à rejoindre Gestion Ecole");
 		message.setText("Bonjour " + employee.firstName() + ",\n\n"
@@ -47,7 +50,6 @@ public class SmtpEmployeeInvitationMailer implements EmployeeInvitationMailer {
 			+ "Après avoir choisi votre mot de passe, connectez-vous sur /api/v1/login.");
 
 		logger.info("Envoi de l’invitation par email pour employeeId={}", employee.id());
-		logger.info("sender : " + mailSender.toString());
 		try {
 			mailSender.send(message);
 			logger.info("Invitation par email envoyée pour employeeId={}", employee.id());
