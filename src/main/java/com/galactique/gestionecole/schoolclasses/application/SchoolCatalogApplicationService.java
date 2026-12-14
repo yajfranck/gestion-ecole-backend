@@ -23,6 +23,7 @@ import com.galactique.gestionecole.schoolclasses.domain.ClassSubjectRepository;
 import com.galactique.gestionecole.schoolclasses.domain.Classroom;
 import com.galactique.gestionecole.schoolclasses.domain.ClassroomRepository;
 import com.galactique.gestionecole.schoolclasses.domain.ClassroomStatistics;
+import com.galactique.gestionecole.schoolclasses.domain.SubjectPage;
 import com.galactique.gestionecole.schoolclasses.domain.ClassroomSubjectTeacher;
 import com.galactique.gestionecole.schoolclasses.domain.ClassroomSubjectTeacherRepository;
 import com.galactique.gestionecole.schoolclasses.domain.SchoolClass;
@@ -33,6 +34,8 @@ import com.galactique.gestionecole.schoolclasses.domain.SubjectRepository;
 
 @Service
 public class SchoolCatalogApplicationService {
+	private static final int MAX_SUBJECT_PAGE_SIZE = 100;
+	private static final int MAX_SUBJECT_SEARCH_LENGTH = 100;
 	private final ClassroomSubjectTeacherRepository subjectTeachers;
 	private final EmployeeRepository employees;
 	private final SubjectRepository subjectRepository;
@@ -65,11 +68,19 @@ public class SchoolCatalogApplicationService {
 		this.schoolClassOperationalityService = schoolClassOperationalityService;
 	}
 
+	/** Matières actives paginées en base ; {@code search} filtre le nom et le code. */
 	@Transactional(readOnly = true)
-	public List<Subject> findSubjects(UUID establishmentId, EmployeeActor actor) {
+	public SubjectPage findSubjectPage(UUID establishmentId, String search, int page, int size, EmployeeActor actor) {
+		if (page < 0 || size < 1 || size > MAX_SUBJECT_PAGE_SIZE) {
+			throw new InvalidSubjectPageException();
+		}
+		String normalized = search == null ? "" : search.strip();
+		if (normalized.length() > MAX_SUBJECT_SEARCH_LENGTH) {
+			throw new InvalidSubjectPageException();
+		}
 		requireEstablishment(establishmentId, actor);
-		return subjectRepository.findAllByEstablishmentId(establishmentId).stream()
-			.sorted(java.util.Comparator.comparing(Subject::name)).toList();
+		return normalized.isEmpty() ? subjectRepository.findPageByEstablishmentId(establishmentId, page, size)
+			: subjectRepository.searchByEstablishmentId(establishmentId, normalized, page, size);
 	}
 
 	@Transactional(readOnly = true)
@@ -252,6 +263,19 @@ public class SchoolCatalogApplicationService {
 		EmployeeActor actor) {
 		findClassInYear(establishmentId, academicYearId, schoolClassId, actor);
 		return classroomRepository.findAll(establishmentId, academicYearId, schoolClassId);
+	}
+
+	/** Places occupées par salle active ; une salle absente de la map n'a aucun inscrit actif. */
+	@Transactional(readOnly = true)
+	public Map<UUID, Long> findOccupiedSeats(UUID establishmentId, UUID academicYearId, UUID schoolClassId,
+		EmployeeActor actor) {
+		findClassInYear(establishmentId, academicYearId, schoolClassId, actor);
+		return classroomRepository.countOccupiedSeats(establishmentId, academicYearId, schoolClassId);
+	}
+
+	@Transactional(readOnly = true)
+	public long countOccupiedSeats(Classroom classroom) {
+		return classroomRepository.countEnrollments(classroom.id());
 	}
 
 	@Transactional(readOnly = true)

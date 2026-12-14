@@ -16,5 +16,7 @@ public interface ClassroomRepository {
 	Map<UUID, ClassroomStatistics> findStatisticsByEstablishmentIdAndAcademicYearId(
 		UUID establishmentId, UUID academicYearId);
 	boolean hasTimetableEntries(UUID classroomId);
+	/** Places occupées (inscriptions actives) par salle active de la classe pour l'année. */
+	Map<UUID, Long> countOccupiedSeats(UUID establishmentId, UUID academicYearId, UUID schoolClassId);
 	Optional<Classroom> findInYear(UUID establishmentId, UUID academicYearId, UUID classroomId);
 }

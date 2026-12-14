@@ -16,6 +16,12 @@ public interface SubjectRepository {
 
 	List<Subject> findAllByEstablishmentId(UUID establishmentId);
 
+	/** Matières actives triées par nom, code puis identifiant. */
+	SubjectPage findPageByEstablishmentId(UUID establishmentId, int page, int size);
+
+	/** Recherche dans le nom et le code, sans tenir compte de la casse. */
+	SubjectPage searchByEstablishmentId(UUID establishmentId, String search, int page, int size);
+
 	Optional<Subject> findByIdAndEstablishmentId(UUID subjectId, UUID establishmentId);
 
 	Subject update(UUID subjectId, UUID establishmentId, String code, String name);

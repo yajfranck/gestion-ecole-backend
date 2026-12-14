@@ -284,6 +284,7 @@ L’API des emplois du temps est exposée sous `/api/v1/establishments/{establis
 - Consultation par les parents/tuteurs de toutes les années scolaires actives des établissements de leurs enfants liés, via la route existante de liste des années scolaires.
 - Statut du dossier : préinscrit, actif, transféré, sorti ou archivé.
 - Import CSV asynchrone d’élèves avec leur classe et leur tuteur (500 par fichier, tout ou rien, rapport d’erreurs par ligne). Une salle inexistante, non précisée ou pleine ne bloque pas l’import : l’élève est inscrit dans sa classe et affecté plus tard à une salle. Les frais applicables restent dus sans paiement immédiat, contrairement à l’inscription manuelle. Format, règles et suivi dans `doc-api.md`. Export autorisé.
+- Rattachement par lot à une salle d’élèves déjà inscrits dans la classe (élèves importés sans salle ou à déplacer dans la même classe) : candidats paginés avec leur éligibilité, lot tout ou rien, sans inscription, créance ni paiement. Les frais bloquants dus de l’ordre de paiement empêchent le rattachement. Les salles exposent `occupiedSeats` et `remainingSeats`, les classes `unassignedStudentCount`. Contrat client dans [docs/contrat-api-rattachement-salle.md](docs/contrat-api-rattachement-salle.md).
 
 ### 4.3 Frais scolaires et encaissements
 

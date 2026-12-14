@@ -48,6 +48,17 @@ public class JpaEnrollmentRepositoryAdapter implements EnrollmentRepository {
 		return jpaRepository.saveAndFlush(entity).toDomain();
 	}
 
+	@Override
+	@Transactional
+	public List<Enrollment> findActiveForUpdateByStudentIds(UUID establishmentId, UUID academicYearId,
+		List<UUID> studentIds) {
+		if (studentIds.isEmpty()) {
+			return List.of();
+		}
+		return jpaRepository.findActiveForUpdateByStudentIds(establishmentId, academicYearId, studentIds).stream()
+			.map(EnrollmentEntity::toDomain).toList();
+	}
+
     @Override
     @Transactional
     public Enrollment cancel(Enrollment enrollment,java.time.Instant at,String actor,String reason) {

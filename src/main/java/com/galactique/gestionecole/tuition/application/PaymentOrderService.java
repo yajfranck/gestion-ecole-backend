@@ -46,29 +46,57 @@ public class PaymentOrderService {
             var scope=entry.getKey();var config=configs.computeIfAbsent(scope.school(),this::configuration);
             Map<UUID,TuitionFee> fees=new HashMap<>();tuition.findFees(scope.school(),scope.year()).forEach(fee->fees.put(fee.id(),fee));
             Map<UUID,PaymentOrder.Type> types=new HashMap<>();config.feeTypes().forEach(type->types.put(type.feeTypeId(),type));
-            List<PaymentOrder.Debt> debts=new ArrayList<>();
+            List<PaymentOrder.Debt> debts=List.of();
             if(config.enabled()) {
                 int maximum=entry.getValue().stream().mapToInt(charge->priority(config,fee(fees,charge).feeTypeId())).max().orElse(0);
-                for(var charge:tuition.findChargesForStudentAndYear(scope.school(),scope.student(),scope.year())) {
-                    var type=types.get(fee(fees,charge).feeTypeId());
-                    if(type==null || !type.blocking() || type.priority()>=maximum) { continue; }
-                    var schedule=schedules.schedule(scope.school(),scope.student(),charge.id());
-                    if(schedule.isPresent() && !schedule.get().lifecycle().equals("ACTIVE")) { continue; }
-                    var paid=tuition.sumPayments(charge.id());var remaining=charge.amount().subtract(paid);
-                    if(remaining.signum()<=0) { continue; }
-                    var installments=config.mode()==PaymentOrder.Mode.DUE_INSTALLMENTS?schedules.installments(scope.school(),scope.student(),charge.id()):List.<PaymentScheduleRepository.Installment>of();
-                    if(config.mode()==PaymentOrder.Mode.DUE_INSTALLMENTS && schedule.isEmpty()) {
-                        // Historic charges keep their own due date until an individual schedule is initialized.
-                        installments=List.of(new PaymentScheduleRepository.Installment(charge.id(),charge.id(),charge.establishmentId(),charge.studentId(),0,
-                            charge.name(),charge.amount(),charge.amount(),paid,charge.dueDate(),charge.dueDate(),false,false,null,"ACTIVE",false,null,charge.createdAt()));
-                    }
-                    debts.add(new PaymentOrder.Debt(charge,type,true,remaining,installments));
-                }
+                debts=debts(config,scope.school(),scope.student(),scope.year(),fees,types,maximum);
             }
             var today=manager.today(scope.school());
             for(var target:entry.getValue()) { result.put(target.id(),PaymentOrder.evaluate(config,priority(config,fee(fees,target).feeTypeId()),debts,today)); }
         }
         return Map.copyOf(result);
+    }
+    /**
+     * Éligibilité au rattachement à une salle : sans type de frais cible, tous les types bloquants
+     * comptent, d'où la priorité sentinelle {@link Integer#MAX_VALUE}. Seules les créances existantes
+     * de l'élève pour l'année sont évaluées.
+     */
+    public Map<UUID,PaymentOrder.Eligibility> classroomAssignmentEligibilities(UUID school,UUID year,Collection<UUID> students) {
+        var config=configuration(school);
+        Map<UUID,PaymentOrder.Eligibility> result=new HashMap<>();
+        if(students.isEmpty()) { return Map.of(); }
+        Map<UUID,TuitionFee> fees=new HashMap<>();
+        Map<UUID,PaymentOrder.Type> types=new HashMap<>();
+        if(config.enabled()) {
+            tuition.findFees(school,year).forEach(fee->fees.put(fee.id(),fee));
+            config.feeTypes().forEach(type->types.put(type.feeTypeId(),type));
+        }
+        var today=manager.today(school);
+        for(var student:students) {
+            List<PaymentOrder.Debt> debts=config.enabled()?debts(config,school,student,year,fees,types,Integer.MAX_VALUE):List.of();
+            result.put(student,PaymentOrder.evaluate(config,Integer.MAX_VALUE,debts,today));
+        }
+        return Map.copyOf(result);
+    }
+    private List<PaymentOrder.Debt> debts(PaymentOrder.Configuration config,UUID school,UUID student,UUID year,
+        Map<UUID,TuitionFee> fees,Map<UUID,PaymentOrder.Type> types,int maximum) {
+        List<PaymentOrder.Debt> debts=new ArrayList<>();
+        for(var charge:tuition.findChargesForStudentAndYear(school,student,year)) {
+            var type=types.get(fee(fees,charge).feeTypeId());
+            if(type==null || !type.blocking() || type.priority()>=maximum) { continue; }
+            var schedule=schedules.schedule(school,student,charge.id());
+            if(schedule.isPresent() && !schedule.get().lifecycle().equals("ACTIVE")) { continue; }
+            var paid=tuition.sumPayments(charge.id());var remaining=charge.amount().subtract(paid);
+            if(remaining.signum()<=0) { continue; }
+            var installments=config.mode()==PaymentOrder.Mode.DUE_INSTALLMENTS?schedules.installments(school,student,charge.id()):List.<PaymentScheduleRepository.Installment>of();
+            if(config.mode()==PaymentOrder.Mode.DUE_INSTALLMENTS && schedule.isEmpty()) {
+                // Historic charges keep their own due date until an individual schedule is initialized.
+                installments=List.of(new PaymentScheduleRepository.Installment(charge.id(),charge.id(),charge.establishmentId(),charge.studentId(),0,
+                    charge.name(),charge.amount(),charge.amount(),paid,charge.dueDate(),charge.dueDate(),false,false,null,"ACTIVE",false,null,charge.createdAt()));
+            }
+            debts.add(new PaymentOrder.Debt(charge,type,true,remaining,installments));
+        }
+        return debts;
     }
     private static TuitionFee fee(Map<UUID,TuitionFee> fees,StudentFeeCharge charge) {
         var fee=fees.get(charge.feeId());if(fee==null) { throw new TuitionNotFoundException(); }return fee;

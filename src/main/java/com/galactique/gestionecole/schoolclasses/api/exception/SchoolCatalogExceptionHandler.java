@@ -7,6 +7,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
+import com.galactique.gestionecole.schoolclasses.application.InvalidSubjectPageException;
 import com.galactique.gestionecole.schoolclasses.application.SchoolCatalogAccessDeniedException;
 import com.galactique.gestionecole.schoolclasses.application.SchoolCatalogConflictException;
 import com.galactique.gestionecole.schoolclasses.application.SchoolCatalogNotFoundException;
@@ -33,6 +34,11 @@ public class SchoolCatalogExceptionHandler {
 	@ExceptionHandler(IllegalArgumentException.class)
 	ResponseEntity<ProblemDetail> handleInvalidRequest() {
 		return problem(HttpStatus.BAD_REQUEST, "School catalog data is invalid");
+	}
+
+	@ExceptionHandler(InvalidSubjectPageException.class)
+	ResponseEntity<ProblemDetail> handleInvalidSubjectPage(InvalidSubjectPageException exception) {
+		return problem(HttpStatus.BAD_REQUEST, exception.getMessage());
 	}
 
 	@ExceptionHandler(SchoolClassBulkValidationException.class)

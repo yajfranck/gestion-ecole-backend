@@ -5,4 +5,5 @@ public interface ClassroomStatisticsProjection {
 	Long getClassroomCount();
 	Long getTotalCapacity();
 	Long getEnrolledStudentCount();
+	Long getUnassignedStudentCount();
 }

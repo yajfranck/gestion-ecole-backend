@@ -7,6 +7,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
+import com.galactique.gestionecole.enrollments.application.ClassroomAssignmentRejectedException;
+import com.galactique.gestionecole.enrollments.application.ClassroomAssignmentValidationException;
 import com.galactique.gestionecole.enrollments.application.EnrollmentAccessDeniedException;
 import com.galactique.gestionecole.enrollments.application.EnrollmentClassroomCapacityException;
 import com.galactique.gestionecole.enrollments.application.EnrollmentConflictException;
@@ -62,5 +64,25 @@ public class EnrollmentExceptionHandler {
 	@ExceptionHandler(EnrollmentPaymentValidationException.class)
 	ResponseEntity<ProblemDetail> handleInvalidPayment(EnrollmentPaymentValidationException exception) {
 		return problem(HttpStatus.BAD_REQUEST, exception.getMessage());
+	}
+
+	@ExceptionHandler(ClassroomAssignmentValidationException.class)
+	ResponseEntity<ProblemDetail> handleInvalidAssignment(ClassroomAssignmentValidationException exception) {
+		return problem(HttpStatus.BAD_REQUEST, exception.getMessage());
+	}
+
+	@ExceptionHandler(ClassroomAssignmentRejectedException.class)
+	ResponseEntity<ProblemDetail> handleAssignmentRejected(ClassroomAssignmentRejectedException exception) {
+		var detail = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
+		detail.setProperty("code", exception.reason().name());
+		switch (exception.reason()) {
+			case NOT_ENROLLED_IN_CLASS, ENROLLED_IN_OTHER_CLASS -> detail.setProperty("studentIds", exception.studentIds());
+			case ASSIGNMENT_BLOCKING_FEE_UNPAID -> detail.setProperty("students", exception.blockedStudents());
+			case CLASSROOM_CAPACITY_EXCEEDED -> {
+				detail.setProperty("remainingSeats", exception.remainingSeats());
+				detail.setProperty("requestedCount", exception.requestedCount());
+			}
+		}
+		return ResponseEntity.status(HttpStatus.CONFLICT).body(detail);
 	}
 }

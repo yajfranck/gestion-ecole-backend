@@ -1508,9 +1508,13 @@ paths:
     get:
       tags:
       - Catalogue scolaire
-      summary: Lister les matières
+      summary: Lister les matières (paginé, filtrable)
       description: 'Autorisation fonctionnelle : hasAuthority(''can_subject_read'').
-        Requiert can_subject_read.'
+        Requiert can_subject_read, l''accès à l''établissement et SCHOOL_MANAGEMENT.
+        Matières actives paginées en base, triées par nom (espaces de bord ignorés),
+        code puis identifiant. search cherche dans le nom ou le code, sans tenir compte
+        de la casse ; % et _ sont pris littéralement. Changement de contrat : la réponse
+        était un tableau, c''est désormais toujours une page.'
       operationId: getSubjects
       parameters:
       - name: establishmentId
@@ -1519,15 +1523,21 @@ paths:
         schema:
           type: string
           format: uuid
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      - name: search
+        in: query
+        required: false
+        schema: {type: string, maxLength: 100}
+        description: Texte cherché dans le nom ou le code ; vide ou blanc ne filtre pas.
       responses:
         '200':
-          description: Matières actives de l'établissement.
+          description: Page des matières actives de l'établissement.
           content:
             application/json:
-              schema:
-                type: array
-                items:
-                  "$ref": "#/components/schemas/SubjectResponse"
+              schema: {$ref: '#/components/schemas/SubjectPage'}
+        '400':
+          description: page négatif, size hors de 1 à 100 ou search de plus de 100 caractères.
         '401':
           description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
         '403':
@@ -2970,6 +2980,101 @@ paths:
       x-permission-expression: hasAuthority('can_enrollment_read')
       security:
       - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/classroom-assignment-candidates":
+    get:
+      tags:
+      - Inscriptions
+      summary: Lister les candidats au rattachement à une salle
+      description: 'Autorisation fonctionnelle : hasAuthority(''can_enrollment_read'').
+        Licences STUDENT_RECORDS et SCHOOL_MANAGEMENT. Sans studentId : inscriptions
+        actives de la classe pour l''année, paginées en base et triées par nom, prénom,
+        numéro ; search et withoutClassroomOnly s''appliquent. Avec studentId (1 à 100) :
+        exactement ces élèves, quelle que soit leur situation ; search et
+        withoutClassroomOnly sont ignorés. paymentEligibility n''est renseigné qu''avec
+        can_tuition_read, pour les inscrits de la classe et si l''établissement a TUITION.
+        Aucune inscription n''est créée par ce parcours.'
+      operationId: getClassroomAssignmentCandidates
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: schoolClassId, in: path, required: true, schema: {type: string, format: uuid}}
+      - name: search
+        in: query
+        required: false
+        schema: {type: string, maxLength: 100}
+        description: Nom complet dans les deux ordres ou numéro, insensible à la casse.
+      - name: withoutClassroomOnly
+        in: query
+        required: false
+        schema: {type: boolean, default: false}
+        description: Seulement les inscrits sans salle.
+      - name: studentId
+        in: query
+        required: false
+        style: form
+        explode: true
+        schema: {type: array, minItems: 1, maxItems: 100, items: {type: string, format: uuid}}
+        description: Élèves sélectionnés à expliquer ; un élève absent ou hors périmètre renvoie 404.
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Page de candidats.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ClassroomAssignmentCandidatePage'}
+        '400':
+          description: page, size, search, studentId ou UUID invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission, périmètre ou licence manquante.
+        '404':
+          description: Année, classe ou élève demandé absent, archivé ou hors périmètre.
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/classrooms/{classroomId}/students":
+    put:
+      tags:
+      - Inscriptions
+      summary: Rattacher des élèves inscrits à une salle
+      description: 'Autorisation fonctionnelle : hasAuthority(''can_enrollment_update'').
+        Licences STUDENT_RECORDS et SCHOOL_MANAGEMENT. Change la salle des inscriptions
+        actives de la classe, sans créer d''inscription, de créance ni de paiement ;
+        présences et frais sont conservés. Tout ou rien, sous le verrou de la classe.
+        Un élève déjà dans la salle revient en UNCHANGED et ne consomme pas de place.
+        Rejouer la requête donne le même état ; aucun Idempotency-Key n''est attendu.
+        Les frais bloquants dus de l''ordre de paiement empêchent le rattachement
+        (tous les types bloquants, créances existantes) si l''ordre est activé et
+        l''établissement a TUITION ; le détail n''est exposé qu''avec can_tuition_read.'
+      operationId: assignStudentsToClassroom
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: schoolClassId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: classroomId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AssignClassroomStudentsRequest'}
+      responses:
+        '200':
+          description: Lot rattaché.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ClassroomAssignmentResponse'}
+        '400':
+          description: Corps invalide, liste vide, plus de 100 éléments, UUID nul ou en double.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission, périmètre ou licence manquante.
+        '404':
+          description: Année, classe, salle ou élève absent, archivé ou hors périmètre ; salle désactivée ou d'une autre classe.
+        '409':
+          description: Refus métier, le premier dans l'ordre NOT_ENROLLED_IN_CLASS, ENROLLED_IN_OTHER_CLASS, ASSIGNMENT_BLOCKING_FEE_UNPAID, CLASSROOM_CAPACITY_EXCEEDED. Aucun changement conservé.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ClassroomAssignmentProblem'}
   "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/student-imports":
     parameters:
     - name: establishmentId
@@ -9753,6 +9858,14 @@ components:
         updatedAt:
           type: string
           format: date-time
+        occupiedSeats:
+          type: [integer, "null"]
+          minimum: 0
+          description: Inscriptions actives de la salle ; null seulement dans la prévisualisation de reprise d'année.
+        remainingSeats:
+          type: [integer, "null"]
+          minimum: 0
+          description: max(0, maxStudents - occupiedSeats) ; null quand occupiedSeats l'est.
     CreateSchoolClassRequest:
       type: object
       additionalProperties: false
@@ -9856,6 +9969,22 @@ components:
         updatedAt:
           type: string
           format: date-time
+        classroomCount:
+          type: integer
+          minimum: 0
+          description: Salles actives de l'année demandée par academicYearId ; 0 sans ce paramètre.
+        totalCapacity:
+          type: integer
+          minimum: 0
+          description: Somme des capacités des salles actives ; 0 sans academicYearId.
+        enrolledStudentCount:
+          type: integer
+          minimum: 0
+          description: Inscriptions actives de la classe pour l'année ; 0 sans academicYearId.
+        unassignedStudentCount:
+          type: integer
+          minimum: 0
+          description: Inscriptions actives de la classe sans salle pour l'année ; 0 sans academicYearId.
     SchoolClassSubjectResponse:
       type: object
       required:
@@ -11857,6 +11986,106 @@ components:
         status: {type: integer, const: 400}
         code: {type: string, const: PAYMENT_DESCRIPTION_REQUIRED}
         detail: {type: string}
+
+    SubjectPage:
+      type: object
+      required: [content, page, first, last, totalElements, totalPages]
+      properties:
+        content: {type: array, items: {$ref: '#/components/schemas/SubjectResponse'}}
+        page: {type: integer, minimum: 0}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer, minimum: 0}
+        totalPages: {type: integer, minimum: 0}
+    AssignClassroomStudentsRequest:
+      type: object
+      additionalProperties: false
+      required: [studentIds]
+      properties:
+        studentIds:
+          type: array
+          minItems: 1
+          maxItems: 100
+          uniqueItems: true
+          items: {type: string, format: uuid}
+    ClassroomAssignmentCandidate:
+      type: object
+      required: [studentId, studentNumber, firstName, lastName, eligible]
+      properties:
+        studentId: {type: string, format: uuid}
+        studentNumber: {type: string}
+        firstName: {type: string}
+        lastName: {type: string}
+        enrollmentId: {type: [string, "null"], format: uuid, description: Inscription active de l'année ; null sans inscription active.}
+        enrolledSchoolClassId: {type: [string, "null"], format: uuid}
+        enrolledClassName: {type: [string, "null"]}
+        currentClassroomId: {type: [string, "null"], format: uuid, description: null pour un inscrit sans salle.}
+        currentClassroomName: {type: [string, "null"]}
+        eligible: {type: boolean}
+        ineligibilityCode:
+          type: [string, "null"]
+          enum: [BLOCKING_FEE_UNPAID, NOT_ENROLLED_IN_CLASS, ENROLLED_IN_OTHER_CLASS, null]
+        paymentEligibility:
+          description: Forme de PaymentEligibility, priority valant 2147483647 (tous les types bloquants) ; null sans can_tuition_read, sans TUITION ou hors de la classe.
+          oneOf:
+          - {$ref: '#/components/schemas/PaymentEligibility'}
+          - {type: 'null'}
+    ClassroomAssignmentCandidatePage:
+      type: object
+      required: [content, page, first, last, totalElements, totalPages]
+      properties:
+        content: {type: array, items: {$ref: '#/components/schemas/ClassroomAssignmentCandidate'}}
+        page: {type: integer, minimum: 0}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer, minimum: 0}
+        totalPages: {type: integer, minimum: 0}
+    ClassroomAssignmentResponse:
+      type: object
+      required: [schoolClassId, classroomId, assignedCount, unchangedCount, occupiedSeats, remainingSeats, assignments]
+      properties:
+        schoolClassId: {type: string, format: uuid}
+        classroomId: {type: string, format: uuid}
+        assignedCount: {type: integer, minimum: 0}
+        unchangedCount: {type: integer, minimum: 0}
+        occupiedSeats: {type: integer, minimum: 0, description: Occupation de la salle après le rattachement.}
+        remainingSeats: {type: integer, minimum: 0}
+        assignments:
+          type: array
+          description: Dans l'ordre de studentIds.
+          items:
+            type: object
+            required: [studentId, enrollmentId, status]
+            properties:
+              studentId: {type: string, format: uuid}
+              enrollmentId: {type: string, format: uuid}
+              previousClassroomId: {type: [string, "null"], format: uuid}
+              status: {type: string, enum: [ASSIGNED, UNCHANGED]}
+    ClassroomAssignmentProblem:
+      type: object
+      required: [status, code, detail]
+      properties:
+        status: {type: integer, const: 409}
+        code: {type: string, enum: [NOT_ENROLLED_IN_CLASS, ENROLLED_IN_OTHER_CLASS, ASSIGNMENT_BLOCKING_FEE_UNPAID, CLASSROOM_CAPACITY_EXCEEDED]}
+        detail: {type: string}
+        studentIds:
+          type: array
+          description: NOT_ENROLLED_IN_CLASS et ENROLLED_IN_OTHER_CLASS.
+          items: {type: string, format: uuid}
+        students:
+          type: array
+          description: ASSIGNMENT_BLOCKING_FEE_UNPAID.
+          items:
+            type: object
+            required: [studentId]
+            properties:
+              studentId: {type: string, format: uuid}
+              blockingFees:
+                type: [array, "null"]
+                description: null sans can_tuition_read.
+                items: {$ref: '#/components/schemas/PaymentOrderBlockingFee'}
+        remainingSeats: {type: integer, minimum: 0, description: CLASSROOM_CAPACITY_EXCEEDED.}
+        requestedCount: {type: integer, minimum: 1, description: CLASSROOM_CAPACITY_EXCEEDED.}
 
 security:
 - bearerAuth: []

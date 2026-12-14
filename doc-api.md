@@ -473,7 +473,7 @@ Les matières sont propres à un établissement et leur code est unique dans cet
 
 ### Matières
 
-- `GET /api/v1/establishments/{establishmentId}/subjects` — permission `can_subject_read`; liste triée par nom.
+- `GET /api/v1/establishments/{establishmentId}/subjects` — permission `can_subject_read`; page des matières actives, filtrable par nom ou code (détail ci-dessous).
 - `GET /api/v1/establishments/{establishmentId}/subjects/{subjectId}` — `can_subject_read`; fiche de la matière.
 - `POST /api/v1/establishments/{establishmentId}/subjects` — `can_subject_create`; crée de 1 à 100 matières dans une seule transaction.
 - `POST /api/v1/establishments/{establishmentId}/subjects/batch` — alias conservé, avec le même contrat et la même permission.
@@ -506,6 +506,32 @@ Réponse `201 Created` : un tableau de matières dans l’ordre de la requête, 
 
 La création exige un JWT valide, `hasAuthority('can_subject_create')`, l’accès à l’établissement actif et la fonctionnalité `SCHOOL_MANAGEMENT` de sa licence. Les erreurs sont : `400 Bad Request` pour un UUID mal formé, un corps invalide, une liste absente/vide/trop longue ou une matière invalide ; `401 Unauthorized` pour une authentification absente ou invalide ; `403 Forbidden` pour une permission, un périmètre ou une fonctionnalité de licence refusés ; `404 Not Found` pour un établissement introuvable ou hors périmètre après les contrôles d’accès ; `409 Conflict` pour un code déjà utilisé, y compris dans le lot après normalisation. Toute erreur annule l’ensemble du lot, sans création partielle.
 
+#### Lister les matières : pagination et recherche
+
+`GET /api/v1/establishments/{establishmentId}/subjects?page=0&size=20&search=math`
+
+| Paramètre | Défaut | Règles |
+|---|---|---|
+| `page` | `0` | Entier ≥ 0. |
+| `size` | `20` | Entier de 1 à 100. |
+| `search` | — | Facultatif, 100 caractères au plus après retrait des espaces de bord. Recherche le texte dans le nom **ou** le code, sans tenir compte de la casse. Les caractères `%` et `_` sont cherchés littéralement. Une valeur vide ou blanche ne filtre pas. |
+
+Seules les matières actives sont renvoyées, triées par nom (espaces de bord ignorés), puis code, puis identifiant. La pagination est faite en base. Réponse `200 OK` avec l’enveloppe paginée commune, identique à `GET .../students` :
+
+```json
+{
+  "content": [
+    {"id": "<uuid>", "establishmentId": "<uuid>", "code": "MATH", "name": "Mathématiques",
+     "enabled": true, "createdAt": "2026-09-01T08:00:00Z", "updatedAt": "2026-09-01T08:00:00Z"}
+  ],
+  "page": 0, "first": true, "last": true, "totalElements": 1, "totalPages": 1
+}
+```
+
+Erreurs : `page` négatif, `size` hors de 1 à 100 ou `search` trop long : `400` avec un `ProblemDetail` ; JWT absent ou invalide : `401` ; permission, périmètre ou licence (`SCHOOL_MANAGEMENT`) manquant : `403` ; établissement absent, désactivé ou hors périmètre : `404`.
+
+**Changement de contrat de `GET .../subjects`** (13 décembre 2026) : la réponse était un tableau de toutes les matières ; c’est désormais toujours une page, de 20 éléments par défaut. Un client qui affiche toutes les matières (listes déroulantes, par exemple) doit lire `content` et demander `size=100`, puis les pages suivantes tant que `last` vaut `false`.
+
 **Changement de contrat de `POST .../subjects`** : l’ancien corps unitaire `{"code":"MATH","name":"Mathématiques"}` doit être enveloppé dans `{"subjects":[...]}`, même pour une seule matière. La réponse est désormais toujours un tableau. Les routes de lecture, modification et archivage restent inchangées.
 
 ### Classes
@@ -514,7 +540,7 @@ Une classe est un **niveau permanent de l’établissement** (« Sixième ») : 
 
 **Changement de contrat** : ces routes étaient auparavant préfixées par `/school-years/{academicYearId}`, et la réponse contenait un champ `academicYearId`, désormais supprimé. Les ressources annuelles rattachées à une classe — salles, matières affectées, emplois du temps, contenus pédagogiques, listes d’élèves et présences — conservent le préfixe d’année.
 
-- `GET /api/v1/establishments/{establishmentId}/classes` — permission `can_school_class_read`; liste les classes actives de l’établissement. Le paramètre de requête facultatif `academicYearId` (UUID) renseigne les indicateurs annuels `classroomCount` (salles actives), `totalCapacity` (somme de leurs capacités) et `enrolledStudentCount` (élèves inscrits pour cette année). Sans ce paramètre, ces trois compteurs valent `0`, car ils n’ont pas de sens hors d’une année.
+- `GET /api/v1/establishments/{establishmentId}/classes` — permission `can_school_class_read`; liste les classes actives de l’établissement. Le paramètre de requête facultatif `academicYearId` (UUID) renseigne les indicateurs annuels `classroomCount` (salles actives), `totalCapacity` (somme de leurs capacités), `enrolledStudentCount` (élèves inscrits pour cette année) et `unassignedStudentCount` (inscrits actifs de la classe sans salle, en général après un import CSV ; voir [Rattacher des élèves inscrits à une salle](#rattacher-des-élèves-inscrits-à-une-salle)). Sans ce paramètre, ces quatre compteurs valent `0`, car ils n’ont pas de sens hors d’une année.
 - `GET /api/v1/establishments/{establishmentId}/classes/{schoolClassId}` — `can_school_class_read`; fiche de classe, avec le même paramètre `academicYearId` facultatif.
 - `POST /api/v1/establishments/{establishmentId}/classes` — `can_school_class_create`; crée une classe sans salle. Réponse `201 Created` avec la classe. Un code déjà utilisé dans l’établissement renvoie `409`.
 - `POST /api/v1/establishments/{establishmentId}/classes/bulk` — `can_school_class_create`; crée atomiquement 1 à 100 classes sans salle. Réponse `201 Created` avec le tableau des classes créées.
@@ -573,7 +599,7 @@ Pour les URL relatives du tableau, le préfixe est celui de la classe (`.../clas
 
 `code` est non blanc, limité à 40 caractères, nettoyé et mis en majuscules ; il est unique dans la classe, y compris parmi les salles archivées. Le même code `A` est permis dans plusieurs classes distinctes. `name` est non blanc, limité à 100 caractères et nettoyé. `maxStudents` est un entier supérieur ou égal à 1. Un `PATCH` peut ne modifier que la capacité, par exemple `{"maxStudents":32}` ; elle ne peut pas être abaissée sous le nombre d’inscriptions déjà rattachées à la salle (`409`). Le parent de la salle n’est pas modifiable.
 
-Les réponses de création, modification et consultation contiennent `id`, `establishmentId`, `academicYearId`, `schoolClassId`, `code`, `name`, `maxStudents`, `enabled`, `createdAt` et `updatedAt`. La liste contient ces mêmes objets. Une salle ne peut être archivée si une inscription (même d’un élève archivé) ou un créneau actif la référence : `409`. Déplacer d’abord les élèves et archiver les créneaux concernés. Une salle pleine refuse toute nouvelle inscription et tout transfert entrant (`409`).
+Les réponses de création, modification et consultation contiennent `id`, `establishmentId`, `academicYearId`, `schoolClassId`, `code`, `name`, `maxStudents`, `enabled`, `createdAt`, `updatedAt`, `occupiedSeats` et `remainingSeats`. La liste contient ces mêmes objets. `occupiedSeats` compte les inscriptions actives de la salle, calculées par le serveur avec la même règle que le contrôle de capacité ; `remainingSeats` vaut `max(0, maxStudents − occupiedSeats)`. La liste calcule l’occupation de toutes les salles en une seule agrégation : le client n’a plus à compter les inscriptions lui-même. Seule la prévisualisation de reprise d’année renvoie ces deux champs à `null`, l’occupation d’une salle source n’y étant pas calculée. Une salle ne peut être archivée si une inscription (même d’un élève archivé) ou un créneau actif la référence : `409`. Déplacer d’abord les élèves et archiver les créneaux concernés. Une salle pleine refuse toute nouvelle inscription et tout transfert entrant (`409`).
 
 Erreurs : UUID/corps/code/nom/capacité invalide (capacité absente, non entière ou inférieure à 1) : `400` ; JWT absent, invalide ou expiré : `401` ; permission ou licence insuffisante : `403` ; établissement, année, classe ou salle absent, archivé ou hors périmètre : `404` ; code déjà utilisé dans la classe, capacité réduite sous l’effectif inscrit ou archivage d’une salle référencée : `409`. Les données d’une autre classe, année ou école ne peuvent pas être sélectionnées en modifiant les UUID.
 
@@ -838,6 +864,116 @@ Erreurs : corps/UUID invalide ou `classroomId` absent/null : `400` ; JWT absent/
 ### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/students`
 
 Requiert `can_enrollment_read`. Retourne les élèves actifs inscrits dans cette classe pour l’année indiquée. Le paramètre de requête facultatif `classroomId` (UUID) limite le résultat aux élèves de cette salle ; sans filtre, toutes les salles de la classe sont incluses. Exemple : `GET .../classes/{schoolClassId}/students?classroomId={uuid-salle}`. Réponse `200 OK` : tableau de `id`, `studentNumber`, `firstName`, `lastName`. Une classe ou salle absente, archivée ou hors périmètre renvoie `404` ; filtre UUID invalide : `400` ; JWT absent/invalide : `401` ; permission ou licence insuffisante : `403`.
+
+## Rattacher des élèves inscrits à une salle
+
+Ces deux routes placent dans une salle des élèves **déjà inscrits** dans la classe pour l’année : élèves importés sans salle (`classroomId: null`) ou élèves à déplacer depuis une autre salle de la même classe. Elles ne créent **aucune** inscription, créance ni paiement ; l’inscription reste `POST .../enrollments`. Le changement de classe n’est pas pris en charge. Conception détaillée : [docs/affectation-eleves-salle.md](docs/affectation-eleves-salle.md) ; contrat client : [docs/contrat-api-rattachement-salle.md](docs/contrat-api-rattachement-salle.md).
+
+**Règle financière.** Un élève ne peut être rattaché que si aucune créance active d’un type de frais marqué bloquant dans l’[ordre de paiement](#ordre-facultatif-de-paiement-des-types-de-frais-v24) ne reste due : tout le restant dû en mode `FULL_PAYMENT`, les seules échéances exigibles en mode `DUE_INSTALLMENTS`. Contrairement à l’encaissement, aucun type cible n’est en jeu : **tous** les types bloquants comptent, et `priority` vaut la valeur sentinelle `2147483647`. Seules les créances existantes sont évaluées. La règle ne s’applique pas si l’ordre de paiement est désactivé (défaut) ou si l’établissement n’a pas la fonctionnalité `TUITION`.
+
+Ces routes exigent un JWT valide, l’accès à l’établissement et les fonctionnalités `STUDENT_RECORDS` et `SCHOOL_MANAGEMENT`. Les autorités sont relues en base à chaque requête.
+
+### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/classroom-assignment-candidates`
+
+Requiert `can_enrollment_read`. Liste les candidats au rattachement et indique pour chacun s’il peut être rattaché.
+
+| Paramètre | Défaut | Règles |
+|---|---|---|
+| `search` | — | Facultatif, 100 caractères au plus après nettoyage. Nom complet dans les deux ordres ou numéro, insensible à la casse ; les caractères `%` et `_` sont cherchés littéralement. |
+| `withoutClassroomOnly` | `false` | `true` : seulement les inscrits sans salle. |
+| `studentId` | — | UUID répété de 1 à 100 fois. Change le mode de lecture (voir ci-dessous). |
+| `page` | `0` | Entier ≥ 0. |
+| `size` | `20` | Entier de 1 à 100. |
+
+- **Sans `studentId`** (fiche de la classe) : inscriptions **actives** de la classe pour l’année dont l’élève est actif, paginées en base, triées par nom, prénom, numéro. `search` et `withoutClassroomOnly` s’appliquent.
+- **Avec `studentId`** (sélection depuis la liste des élèves) : exactement ces élèves (doublons ignorés), quelle que soit leur situation, pour expliquer ceux qui ne peuvent pas être rattachés. `search` et `withoutClassroomOnly` sont ignorés ; `page` et `size` découpent la liste triée. Un élève absent, archivé ou d’un autre établissement renvoie `404`.
+
+Réponse `200 OK`, enveloppe paginée (`content`, `page`, `first`, `last`, `totalElements`, `totalPages`) :
+
+```json
+{
+  "content": [{
+    "studentId": "11111111-1111-4111-8111-111111111111",
+    "studentNumber": "STU-00000001",
+    "firstName": "Ada",
+    "lastName": "Lovelace",
+    "enrollmentId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "enrolledSchoolClassId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    "enrolledClassName": "Sixième",
+    "currentClassroomId": null,
+    "currentClassroomName": null,
+    "eligible": true,
+    "ineligibilityCode": null,
+    "paymentEligibility": {"enabled": true, "mode": "FULL_PAYMENT", "priority": 2147483647, "blocked": false, "blockingFees": []}
+  }],
+  "page": 0, "first": true, "last": true, "totalElements": 1, "totalPages": 1
+}
+```
+
+Les champs d’inscription (`enrollmentId`, `enrolledSchoolClassId`, `enrolledClassName`, `currentClassroomId`, `currentClassroomName`) sont `null` sans inscription active ; `currentClassroom*` est `null` pour un inscrit sans salle.
+
+| `ineligibilityCode` | Situation |
+|---|---|
+| `null` (`eligible: true`) | inscription active dans cette classe |
+| `BLOCKING_FEE_UNPAID` | un frais bloquant reste dû |
+| `NOT_ENROLLED_IN_CLASS` | aucune inscription active cette année (une inscription annulée compte comme absente) |
+| `ENROLLED_IN_OTHER_CLASS` | inscription active dans une autre classe |
+
+La lecture ne connaît pas la salle visée : le client désactive aussi un élève dont `currentClassroomId` est la salle choisie. `paymentEligibility` a la forme déjà renvoyée par les créances (`blockingFees[]` : `chargeId`, `feeId`, `feeTypeId`, `name`, `priority`, `remainingDue`, `remainingTotal`, `currency`). Il n’est renseigné qu’avec `can_tuition_read`, pour les élèves inscrits dans la classe et si l’établissement a `TUITION` ; sinon il vaut `null`. `eligible` et `BLOCKING_FEE_UNPAID` sont calculés dans tous les cas.
+
+Erreurs : paramètre invalide (`page`, `size`, `search` trop long, plus de 100 `studentId`, UUID mal formé) : `400` ; JWT absent ou invalide : `401` ; permission ou licence manquante : `403` ; année, classe ou élève demandé absent, archivé ou hors périmètre : `404`.
+
+### `PUT /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/classrooms/{classroomId}/students`
+
+Requiert `can_enrollment_update`, la même permission que le `PATCH` d’une inscription. Rattache le lot à la salle.
+
+```json
+{"studentIds": ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"]}
+```
+
+`studentIds` est obligatoire et contient de 1 à 100 UUID non nuls et distincts. Pour chaque élève, l’inscription active change de salle ; son identifiant, sa date de création, ses présences et ses frais sont conservés, et aucun frais n’est réappliqué. Un élève déjà dans la salle revient avec `status: "UNCHANGED"` : il ne consomme pas de place et la règle financière ne s’applique pas à lui. Le lot ajoute à la salle sans en retirer personne ; rejouer la même requête donne le même état (les élèves reviennent alors en `UNCHANGED`). Aucun en-tête `Idempotency-Key` n’est attendu.
+
+Le traitement est **tout ou rien** : un refus annule tous les changements de salle du lot. Le lot verrouille la classe, comme une inscription ou un `PATCH` de salle, puis les inscriptions visées dans l’ordre de leurs identifiants ; la capacité est contrôlée sous ce verrou.
+
+Réponse `200 OK` :
+
+```json
+{
+  "schoolClassId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+  "classroomId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+  "assignedCount": 2,
+  "unchangedCount": 1,
+  "occupiedSeats": 24,
+  "remainingSeats": 6,
+  "assignments": [
+    {"studentId": "11111111-1111-4111-8111-111111111111", "enrollmentId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "previousClassroomId": null, "status": "ASSIGNED"},
+    {"studentId": "22222222-2222-4222-8222-222222222222", "enrollmentId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "previousClassroomId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", "status": "ASSIGNED"},
+    {"studentId": "33333333-3333-4333-8333-333333333333", "enrollmentId": "ffffffff-ffff-4fff-8fff-ffffffffffff", "previousClassroomId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "status": "UNCHANGED"}
+  ]
+}
+```
+
+`assignments` suit l’ordre de `studentIds`. `occupiedSeats` et `remainingSeats` décrivent la salle après le rattachement.
+
+Erreurs ; les conflits métier sont des `ProblemDetail` avec `code` :
+
+| Statut | `code` | Cause | Propriétés |
+|---|---|---|---|
+| `400` | — | corps invalide, liste vide ou de plus de 100 éléments, UUID nul ou en double | — |
+| `401` | — | JWT absent, invalide ou expiré | — |
+| `403` | — | permission, périmètre ou licence manquante | — |
+| `404` | — | année, classe, salle ou élève absent, archivé ou hors périmètre ; salle désactivée, d’une autre classe ou d’une autre année | — |
+| `409` | `NOT_ENROLLED_IN_CLASS` | au moins un élève n’a pas d’inscription active cette année | `studentIds` |
+| `409` | `ENROLLED_IN_OTHER_CLASS` | au moins un élève est inscrit dans une autre classe | `studentIds` |
+| `409` | `ASSIGNMENT_BLOCKING_FEE_UNPAID` | au moins un élève doit un frais bloquant | `students: [{studentId, blockingFees}]` ; `blockingFees` vaut `null` sans `can_tuition_read` |
+| `409` | `CLASSROOM_CAPACITY_EXCEEDED` | moins de places libres que d’élèves entrants | `remainingSeats`, `requestedCount` |
+
+Les refus sont évalués dans l’ordre du tableau ; seul le premier est renvoyé. Exemple :
+
+```json
+{"type": "about:blank", "title": "Conflict", "status": 409, "detail": "The classroom does not have enough free seats",
+ "code": "CLASSROOM_CAPACITY_EXCEEDED", "remainingSeats": 1, "requestedCount": 2}
+```
 
 ## Présences quotidiennes
 

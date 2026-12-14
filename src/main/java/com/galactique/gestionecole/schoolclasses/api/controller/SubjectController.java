@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -23,6 +24,7 @@ import com.galactique.gestionecole.schoolclasses.api.dto.UpdateSubjectRequest;
 import com.galactique.gestionecole.schoolclasses.application.CreateSubjectCommand;
 import com.galactique.gestionecole.schoolclasses.application.SchoolCatalogApplicationService;
 import com.galactique.gestionecole.schoolclasses.application.UpdateSubjectCommand;
+import com.galactique.gestionecole.shared.api.dto.PageResponse;
 
 import jakarta.validation.Valid;
 
@@ -35,12 +37,16 @@ public class SubjectController {
 		this.schoolCatalogApplicationService = schoolCatalogApplicationService;
 	}
 
-	/** Retourne les matières de l’établissement. */
+	/** Retourne une page des matières actives, filtrée par nom ou code. */
 	@GetMapping
 	@PreAuthorize("hasAuthority('can_subject_read')")
-	public List<SubjectResponse> getSubjects(@PathVariable UUID establishmentId, Authentication authentication) {
-		return schoolCatalogApplicationService.findSubjects(establishmentId, toActor(authentication)).stream()
-			.map(SubjectResponse::from).toList();
+	public PageResponse<SubjectResponse> getSubjects(@PathVariable UUID establishmentId,
+		@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size,
+		@RequestParam(required = false) String search, Authentication authentication) {
+		var subjects = schoolCatalogApplicationService.findSubjectPage(establishmentId, search, page, size,
+			toActor(authentication));
+		return PageResponse.of(subjects.content().stream().map(SubjectResponse::from).toList(),
+			subjects.page(), subjects.size(), subjects.totalElements());
 	}
 
 	/** Retourne une matière identifiée. */

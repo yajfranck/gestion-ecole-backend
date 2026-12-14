@@ -8,7 +8,7 @@ import com.galactique.gestionecole.schoolclasses.domain.SchoolClass;
 
 public record SchoolClassResponse(UUID id, UUID establishmentId, String code, String name,
 	String series, boolean enabled, Instant createdAt, Instant updatedAt, long classroomCount, long totalCapacity,
-	long enrolledStudentCount) {
+	long enrolledStudentCount, long unassignedStudentCount) {
 	public static SchoolClassResponse from(SchoolClass schoolClass) {
 		return from(schoolClass, ClassroomStatistics.empty());
 	}
@@ -17,6 +17,6 @@ public record SchoolClassResponse(UUID id, UUID establishmentId, String code, St
 		return new SchoolClassResponse(schoolClass.id(), schoolClass.establishmentId(),
 			schoolClass.code(), schoolClass.name(), schoolClass.series(), schoolClass.enabled(),
 			schoolClass.createdAt(), schoolClass.updatedAt(), statistics.classroomCount(), statistics.totalCapacity(),
-			statistics.enrolledStudentCount());
+			statistics.enrolledStudentCount(), statistics.unassignedStudentCount());
 	}
 }

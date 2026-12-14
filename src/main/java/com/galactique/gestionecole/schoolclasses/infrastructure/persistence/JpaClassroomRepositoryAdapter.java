@@ -54,7 +54,12 @@ public class JpaClassroomRepositoryAdapter implements ClassroomRepository {
 		return repository.findStatisticsByEstablishmentIdAndAcademicYearId(establishmentId, academicYearId).stream()
 			.collect(Collectors.toUnmodifiableMap(statistics -> toUuid(statistics.getSchoolClassId()),
 				statistics -> new ClassroomStatistics(statistics.getClassroomCount(), statistics.getTotalCapacity(),
-					statistics.getEnrolledStudentCount())));
+					statistics.getEnrolledStudentCount(), statistics.getUnassignedStudentCount())));
+	}
+	@Override @Transactional(readOnly = true)
+	public Map<UUID, Long> countOccupiedSeats(UUID establishmentId, UUID academicYearId, UUID schoolClassId) {
+		return repository.countOccupiedSeats(establishmentId, academicYearId, schoolClassId).stream()
+			.collect(Collectors.toUnmodifiableMap(row -> toUuid(row.getClassroomId()), ClassroomOccupancyProjection::getOccupiedSeats));
 	}
 	@Override @Transactional(readOnly = true)
 	public boolean hasTimetableEntries(UUID classroomId) { return repository.countTimetableEntries(classroomId) > 0; }

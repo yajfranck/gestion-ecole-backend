@@ -34,16 +34,20 @@ public class ClassroomController {
 	@PreAuthorize("hasAuthority('can_school_class_read')")
 	public List<ClassroomResponse> list(@PathVariable UUID establishmentId, @PathVariable UUID academicYearId,
 		@PathVariable UUID schoolClassId, Authentication authentication) {
-		return catalog.findClassrooms(establishmentId, academicYearId, schoolClassId, actor(authentication))
-			.stream().map(ClassroomResponse::from).toList();
+		EmployeeActor actor = actor(authentication);
+		var occupied = catalog.findOccupiedSeats(establishmentId, academicYearId, schoolClassId, actor);
+		return catalog.findClassrooms(establishmentId, academicYearId, schoolClassId, actor)
+			.stream().map(classroom -> ClassroomResponse.from(classroom, occupied.getOrDefault(classroom.id(), 0L)))
+			.toList();
 	}
 
 	@GetMapping("/{classroomId}")
 	@PreAuthorize("hasAuthority('can_school_class_read')")
 	public ClassroomResponse get(@PathVariable UUID establishmentId, @PathVariable UUID academicYearId,
 		@PathVariable UUID schoolClassId, @PathVariable UUID classroomId, Authentication authentication) {
-		return ClassroomResponse.from(catalog.findClassroom(establishmentId, academicYearId, schoolClassId,
-			classroomId, actor(authentication)));
+		var classroom = catalog.findClassroom(establishmentId, academicYearId, schoolClassId, classroomId,
+			actor(authentication));
+		return ClassroomResponse.from(classroom, catalog.countOccupiedSeats(classroom));
 	}
 
 	@PostMapping
@@ -52,7 +56,7 @@ public class ClassroomController {
 	public ClassroomResponse create(@PathVariable UUID establishmentId, @PathVariable UUID academicYearId,
 		@PathVariable UUID schoolClassId, @Valid @RequestBody CreateClassroomRequest request, Authentication authentication) {
 		return ClassroomResponse.from(catalog.createClassroom(establishmentId, academicYearId, schoolClassId,
-			request.code(), request.name(), request.maxStudents(), actor(authentication)));
+			request.code(), request.name(), request.maxStudents(), actor(authentication)), 0);
 	}
 
 	@PatchMapping("/{classroomId}")
@@ -60,8 +64,9 @@ public class ClassroomController {
 	public ClassroomResponse update(@PathVariable UUID establishmentId, @PathVariable UUID academicYearId,
 		@PathVariable UUID schoolClassId, @PathVariable UUID classroomId,
 		@Valid @RequestBody UpdateClassroomRequest request, Authentication authentication) {
-		return ClassroomResponse.from(catalog.updateClassroom(establishmentId, academicYearId, schoolClassId,
-			classroomId, request.code(), request.name(), request.maxStudents(), actor(authentication)));
+		var classroom = catalog.updateClassroom(establishmentId, academicYearId, schoolClassId, classroomId,
+			request.code(), request.name(), request.maxStudents(), actor(authentication));
+		return ClassroomResponse.from(classroom, catalog.countOccupiedSeats(classroom));
 	}
 
 	@DeleteMapping("/{classroomId}")
