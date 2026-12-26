@@ -28,7 +28,7 @@ public class EmployeeEntity {
 	@GeneratedValue(strategy = GenerationType.UUID)
 	private UUID id;
 
-	@Column(nullable = false, unique = true, length = 40)
+	@Column(nullable = false, length = 40)
 	private String employeeNumber;
 
 	@Column(nullable = false, length = 100)
@@ -37,7 +37,7 @@ public class EmployeeEntity {
 	@Column(nullable = false, length = 100)
 	private String lastName;
 
-	@Column(nullable = false, unique = true, length = 254)
+	@Column(nullable = false, length = 254)
 	private String email;
 
 	@ManyToOne(fetch = FetchType.LAZY)
@@ -47,6 +47,10 @@ public class EmployeeEntity {
 	@Column(nullable = false)
 	private boolean enabled = true;
 
+	/** Désactivé par la fermeture de l'établissement, et non individuellement. */
+	@Column(nullable = false)
+	private boolean disabledByClosure;
+
 	@ElementCollection(fetch = FetchType.EAGER)
 	@CollectionTable(name = "employee_roles", joinColumns = @JoinColumn(name = "employee_id"))
 	@Column(name = "role_code", nullable = false, length = 64)
@@ -55,7 +59,7 @@ public class EmployeeEntity {
 	@Column(nullable = false)
 	private UUID establishmentId;
 
-	@Column(unique = true)
+	@Column
 	private UUID userAccountId;
 
 	@Column(nullable = false, updatable = false)
@@ -107,9 +111,8 @@ public class EmployeeEntity {
 		this.userAccountId = userAccountId;
 	}
 
-	public void updateProfile(String employeeNumber, String firstName, String lastName, String email,
+	public void updateProfile(String firstName, String lastName, String email,
 		PositionEntity position) {
-		this.employeeNumber = employeeNumber;
 		this.firstName = firstName;
 		this.lastName = lastName;
 		this.email = email;
@@ -123,5 +126,20 @@ public class EmployeeEntity {
 
 	public void disable() {
 		this.enabled = false;
+		this.disabledByClosure = false;
+	}
+
+	public void disableByClosure() {
+		this.enabled = false;
+		this.disabledByClosure = true;
+	}
+
+	public void clearClosureMarker() {
+		this.disabledByClosure = false;
+	}
+
+	public void enable() {
+		this.enabled = true;
+		this.disabledByClosure = false;
 	}
 }

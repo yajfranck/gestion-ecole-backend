@@ -173,7 +173,8 @@ Attendre environ 250 ms après la frappe et ignorer les réponses dépassées.
 | `chargeId` | `null` : la créance sera créée au premier versement |
 | `selectionRequired` | `true` : plusieurs modèles sans défaut. Les montants sont `null` ; faire choisir un modèle et rappeler le formulaire |
 | `expectedAmount` | Montant attendu maintenant : reste de la prochaine tranche non soldée |
-| `installments` | Tranches restant à payer |
+| `allowedPlans` | Modèles sélectionnables, y compris pour une créance ouverte sans versement. Après un changement de choix, rappeler le formulaire avec `paymentPlanId` |
+| `installments` | Tranches restant à payer. Elles se règlent dans l'ordre des échéances : `amount` est le cumul des tranches choisies |
 | `discountProposal` | Remise applicable une seule fois ; `null` si aucune ou si elle a expiré |
 | `paymentEligibility` | Si `blocked: true`, d'autres frais doivent être réglés avant |
 
@@ -215,7 +216,7 @@ Achat divers (type « Autres ») :
 ```
 
 - Envoyer `feeId` **ou** `otherFee`, jamais les deux.
-- `paymentPlanId` seulement si `chargeId` vaut `null`.
+- `paymentPlanId` : envoyer `selectedPlanId` s'il est renseigné. Un autre modèle est accepté tant que la créance n'a reçu aucun versement ; ensuite, `409`.
 - `otherFee.dueDate` est facultatif : date du jour par défaut.
 - `description` précise le **moyen** de paiement et devient obligatoire pour `OTHER`. L'objet de l'achat va dans `otherFee.description`.
 - La remise réduit les dernières tranches. Le montant versé ne peut pas dépasser le solde après remise.

@@ -29,7 +29,7 @@ public record Dashboard(String scope, Instant generatedAt, PlatformSummary platf
 	}
 	public record SchoolCounts(long students, long employees, long subjects, long classes, long enrollments) { }
 	public record ClassEnrollment(UUID id, String code, String name, String series, long students) { }
-	public record AttendanceSummary(LocalDate date, long present, long absent, long justifiedAbsent,
+	public record AttendanceSummary(LocalDate date, long present, long absent, long justifiedAbsent, long late,
 		long notRecorded) { }
 	public record CurrencyTotals(String currency, BigDecimal amountBilled, BigDecimal amountPaid,
 		BigDecimal balance, BigDecimal overdueBalance) { }

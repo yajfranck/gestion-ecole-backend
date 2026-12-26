@@ -6,6 +6,8 @@ public enum StudentImportFailure {
 	INVALID_ROWS,
 	/** Accès, licence ou ressource perdus entre le dépôt et l’exécution. */
 	ACCESS_DENIED,
+	/** Le fichier dépasse le nombre d’élèves actifs permis par l’abonnement. */
+	QUOTA_EXCEEDED,
 	/** L’application s’est arrêtée avant la fin. */
 	INTERRUPTED,
 	INTERNAL_ERROR

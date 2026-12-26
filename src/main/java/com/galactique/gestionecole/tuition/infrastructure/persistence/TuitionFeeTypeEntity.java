@@ -13,6 +13,7 @@ import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 
+import com.galactique.gestionecole.tuition.domain.DefaultTuitionFeeType;
 import com.galactique.gestionecole.tuition.domain.TuitionFeeType;
 import com.galactique.gestionecole.tuition.domain.TuitionFeeTypeDraft;
 
@@ -39,6 +40,8 @@ public class TuitionFeeTypeEntity {
 	private int paymentPriority = 1;
 	@Column(nullable = false)
 	private boolean paymentBlocking = true;
+	@Column(nullable = false)
+	private boolean certificateRequired;
 	@Column(nullable = false, updatable = false)
 	private Instant createdAt;
 	@Column(nullable = false)
@@ -52,6 +55,7 @@ public class TuitionFeeTypeEntity {
 		code = draft.code();
 		name = draft.name();
 		system = draft.system();
+		certificateRequired = system && DefaultTuitionFeeType.REGISTRATION.code().equals(code);
 	}
 
 	@PrePersist
@@ -74,8 +78,10 @@ public class TuitionFeeTypeEntity {
 	public Instant getCreatedAt() { return createdAt; }
 	public Instant getUpdatedAt() { return updatedAt; }
 	public void updateName(String name) { this.name = name; }
+	public void setCertificateRequired(boolean required) { certificateRequired = required; }
 	public void disable() { enabled = false; }
 	public TuitionFeeType toDomain() {
-		return new TuitionFeeType(id, establishmentId, code, name, enabled, system, createdAt, updatedAt, paymentPriority, paymentBlocking);
+		return new TuitionFeeType(id, establishmentId, code, name, enabled, system, createdAt, updatedAt, paymentPriority, paymentBlocking,
+			certificateRequired);
 	}
 }

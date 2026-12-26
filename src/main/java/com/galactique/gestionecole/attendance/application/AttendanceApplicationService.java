@@ -16,6 +16,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.galactique.gestionecole.shared.ResultPage;
 import com.galactique.gestionecole.attendance.domain.AttendanceRecord;
 import com.galactique.gestionecole.attendance.domain.AttendanceRepository;
 import com.galactique.gestionecole.attendance.domain.AttendanceStatus;
@@ -116,6 +117,26 @@ public class AttendanceApplicationService {
 	@Transactional(readOnly = true)
 	public AttendanceHistory findStudentHistory(UUID establishmentId, UUID academicYearId, UUID studentId,
 		LocalDate from, LocalDate to, EmployeeActor actor) {
+		return new AttendanceHistory(establishmentId, academicYearId, studentId, from, to, attendanceRepository
+			.findByEnrollmentIdsAndDateRange(historyEnrollments(establishmentId, academicYearId, studentId, from, to, actor), from, to));
+	}
+
+	@Transactional(readOnly = true)
+	public ResultPage<AttendanceRecord> searchStudentHistory(UUID establishmentId, UUID academicYearId, UUID studentId,
+		LocalDate from, LocalDate to, int page, int size, EmployeeActor actor) {
+		requirePage(page, size);
+		return attendanceRepository.findPageByEnrollmentIdsAndDateRange(
+			historyEnrollments(establishmentId, academicYearId, studentId, from, to, actor), from, to, page, size);
+	}
+
+	private static void requirePage(int page, int size) {
+		if (!ResultPage.accepts(page, size, null)) {
+			throw new AttendanceValidationException("Invalid page or size");
+		}
+	}
+
+	private List<UUID> historyEnrollments(UUID establishmentId, UUID academicYearId, UUID studentId,
+		LocalDate from, LocalDate to, EmployeeActor actor) {
 		requireAttendanceLicense(establishmentId);
 		AcademicYear year;
 		try {
@@ -135,12 +156,25 @@ public class AttendanceApplicationService {
 		} catch (EnrollmentAccessDeniedException exception) {
 			throw new AttendanceAccessDeniedException();
 		}
-		return new AttendanceHistory(establishmentId, academicYearId, studentId, from, to,
-			attendanceRepository.findByEnrollmentIdAndDateRange(enrollment.id(), from, to));
+		return enrollmentApplicationService.findEnrollmentIdsForStudent(enrollment);
 	}
 
 	@Transactional(readOnly = true)
 	public AttendanceHistory findStudentHistoryForGuardian(UUID establishmentId, UUID academicYearId,
+		UUID studentId, LocalDate from, LocalDate to) {
+		return new AttendanceHistory(establishmentId, academicYearId, studentId, from, to, attendanceRepository
+			.findByEnrollmentIdsAndDateRange(guardianHistoryEnrollments(establishmentId, academicYearId, studentId, from, to), from, to));
+	}
+
+	@Transactional(readOnly = true)
+	public ResultPage<AttendanceRecord> searchStudentHistoryForGuardian(UUID establishmentId, UUID academicYearId,
+		UUID studentId, LocalDate from, LocalDate to, int page, int size) {
+		requirePage(page, size);
+		return attendanceRepository.findPageByEnrollmentIdsAndDateRange(
+			guardianHistoryEnrollments(establishmentId, academicYearId, studentId, from, to), from, to, page, size);
+	}
+
+	private List<UUID> guardianHistoryEnrollments(UUID establishmentId, UUID academicYearId,
 		UUID studentId, LocalDate from, LocalDate to) {
 		requireAttendanceLicense(establishmentId);
 		AcademicYear year;
@@ -156,8 +190,7 @@ public class AttendanceApplicationService {
 		} catch (EnrollmentNotFoundException exception) {
 			throw new AttendanceNotFoundException();
 		}
-		return new AttendanceHistory(establishmentId, academicYearId, studentId, from, to,
-			attendanceRepository.findByEnrollmentIdAndDateRange(enrollment.id(), from, to));
+		return enrollmentApplicationService.findEnrollmentIdsForStudent(enrollment);
 	}
 
 	private AttendanceSheet buildSheet(UUID establishmentId, UUID academicYearId, UUID schoolClassId,
@@ -173,22 +206,23 @@ public class AttendanceApplicationService {
 		List<AttendanceSheetEntry> entries = new ArrayList<>();
 		int present = 0;
 		int absent = 0;
+		int late = 0;
 		for (Student student : students) {
 			Enrollment enrollment = enrollmentByStudent.get(student.id());
 			AttendanceRecord attendanceRecord = enrollment == null ? null : recordByEnrollment.get(enrollment.id());
 			if (attendanceRecord == null) {
 				entries.add(new AttendanceSheetEntry(student, null));
 			} else {
-				if (attendanceRecord.status() == AttendanceStatus.PRESENT) {
-					present++;
-				} else {
-					absent++;
+				switch (attendanceRecord.status()) {
+					case PRESENT -> present++;
+					case ABSENT -> absent++;
+					case LATE -> late++;
 				}
 				entries.add(new AttendanceSheetEntry(student, attendanceRecord));
 			}
 		}
 		return new AttendanceSheet(establishmentId, academicYearId, schoolClassId, classroomId, date,
-			present, absent, entries.size() - present - absent, entries);
+			present, absent, late, entries.size() - present - absent - late, entries);
 	}
 
 	private AttendanceEntryCommand validateCommand(AttendanceEntryCommand command,

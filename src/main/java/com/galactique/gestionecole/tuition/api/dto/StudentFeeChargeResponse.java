@@ -11,6 +11,7 @@ public record StudentFeeChargeResponse(UUID id, UUID feeId, UUID establishmentId
 	UUID academicYearId, UUID studentId, String studentNumber, String studentFirstName,
 	String studentLastName, String name, BigDecimal amount, String currency,
 	LocalDate dueDate, BigDecimal totalPaid, BigDecimal balance, boolean overdue,
+	BigDecimal overdueBalance, LocalDate nextDueDate, boolean closedByCancellation,
 	List<TuitionPaymentResponse> payments, com.galactique.gestionecole.tuition.domain.PaymentOrder.Eligibility paymentEligibility) {
 	public static StudentFeeChargeResponse from(ChargeBalance balance) {
 		var charge = balance.charge();
@@ -18,6 +19,8 @@ public record StudentFeeChargeResponse(UUID id, UUID feeId, UUID establishmentId
 			charge.academicYearId(), charge.studentId(), charge.studentNumber(), charge.studentFirstName(),
 			charge.studentLastName(), charge.name(), charge.amount(), charge.currency(),
 			charge.dueDate(), balance.paid(), balance.balance(), balance.overdue(),
-			balance.payments().stream().map(TuitionPaymentResponse::from).toList(), balance.paymentEligibility());
+			balance.overdueBalance(), balance.nextDueDate(), balance.closedByCancellation(),
+			balance.payments().stream().map(payment -> TuitionPaymentResponse.from(payment,
+				balance.reversedByPayment().getOrDefault(payment.id(), BigDecimal.ZERO))).toList(), balance.paymentEligibility());
 	}
 }

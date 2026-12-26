@@ -1,5 +1,11 @@
 package com.galactique.gestionecole.employees.application;
 
 public class EmployeeConflictException extends RuntimeException {
-	private static final long serialVersionUID = 1L;
+	public EmployeeConflictException() {
+		this("Employee email or employee number already exists");
+	}
+
+	public EmployeeConflictException(String message) {
+		super(message);
+	}
 }

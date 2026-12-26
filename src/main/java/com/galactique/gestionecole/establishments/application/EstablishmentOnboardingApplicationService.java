@@ -42,7 +42,7 @@ public class EstablishmentOnboardingApplicationService {
 			Set.of("ESTABLISHMENT_ADMIN"), onboardingActor);
 		var administrator = request.administrator();
 		var employee = employeeApplicationService.invite(new CreateEmployeeCommand(
-			administrator.employeeNumber(), administrator.firstName(), administrator.lastName(),
+			administrator.firstName(), administrator.lastName(),
 			administrator.email(), position.id(), Set.of()), onboardingActor);
 		return new OnboardedEstablishment(establishment, employee.id(), employee.userAccountId() != null);
 	}

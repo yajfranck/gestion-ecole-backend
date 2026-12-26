@@ -293,6 +293,10 @@ public class GuardianApplicationService {
 	}
 
 	private void requireAccessibleStudent(UUID establishmentId, UUID studentId, EmployeeActor actor) {
+		// Les tuteurs font partie du dossier élève : même licence que les autres opérations sur l'élève.
+		if (!licenseApplicationService.canAccessFeature(establishmentId, LicenseFeature.STUDENT_RECORDS, Instant.now())) {
+			throw new GuardianAccessDeniedException();
+		}
 		List<Establishment> establishments;
 		try {
 			establishments = employeeApplicationService.findEstablishments(actor);

@@ -21,4 +21,6 @@ public interface EstablishmentRepository {
 	List<Establishment> findAll();
 
 	Establishment disable(UUID id);
+
+	Establishment enable(UUID id);
 }

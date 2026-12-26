@@ -60,6 +60,8 @@ public class JasperEnrollmentCertificatePdfRenderer implements EnrollmentCertifi
 		parameters.put("AcademicYear", document.academicYearName() + " (du " + date(document.yearStartsOn()) + " au "
 			+ date(document.yearEndsOn()) + ")");
 		parameters.put("IssueMention", issueMention(document));
+		parameters.put("SignatureHint", document.signatureInitials() == null ? "(signature et cachet)" : "");
+		parameters.put("SignatureInitials", document.signatureInitials() == null ? "" : document.signatureInitials());
 		try {
 			var output = new ByteArrayOutputStream();
 			var exporter = new JRPdfExporter();

@@ -2,7 +2,22 @@
 
 > **Document de cadrage fonctionnel et technique**  
 > Version 1.0 — 14 octobre 2026  
-> État : spécifications de référence; l'implémentation du backend est en cours.
+> État : spécifications de référence; l'implémentation est en cours, voir le tableau ci-dessous.
+
+### État d'implémentation
+
+Ce document décrit la cible. Une fonctionnalité citée plus bas n'est donc pas forcément disponible.
+
+| Domaine | État |
+|---|---|
+| Établissements, années, périodes, classes, salles, matières, emplois du temps, reprise d'année | Implémenté |
+| Comptes, rôles, postes, personnel, tuteurs, portail parent | Implémenté |
+| Élèves, statuts de dossier et historique, inscriptions, import CSV, certificats | Implémenté |
+| Présences journalières (présent, absent, en retard) | Implémenté |
+| Frais, échéanciers, encaissements, reçus, rapports | Implémenté |
+| Cours, devoirs, pièces jointes et séances à distance par lien externe | Implémenté ; visioconférence intégrée hors MVP |
+| Offres, licences, abonnements SaaS, factures et paiements manuels, quotas | Implémenté ; aucun prélèvement ni paiement en ligne |
+| Campus (fonctionnalité `MULTI_CAMPUS`), annonces et messagerie dans l'application, journal d'audit général | Implémenté ; envois SMS et courriel prévus |
 
 ## 1. Vision du produit
 
@@ -82,6 +97,15 @@ export SMTP_STARTTLS='true'
 
 Les paramètres `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_AUTH`, `SMTP_STARTTLS`, `EMPLOYEE_INVITATION_FROM` et `GUARDIAN_INVITATION_FROM` peuvent être surchargés par l’environnement de l’application. Les expéditeurs du personnel et des tuteurs utilisent `SMTP_USERNAME` par défaut. Ne pas inscrire de mot de passe dans les fichiers versionnés.
 
+`MAIL_DELIVERY` choisit la destination des messages (invitations du personnel et des tuteurs, certificats de scolarité) :
+
+| Valeur | Effet |
+|---|---|
+| `smtp` | Le message est envoyé par le serveur SMTP configuré. |
+| `log` (défaut) | Rien n’est envoyé : expéditeur, destinataire, objet, texte et noms des pièces jointes sont écrits dans les logs. Aucun serveur SMTP n’est contacté. |
+
+Toute autre valeur empêche le démarrage. En mode `log`, les logs contiennent les adresses et les liens d’invitation, qui permettent d’activer un compte : **en production, définir `MAIL_DELIVERY=smtp`**, sinon aucun message ne part. Avec Docker Compose, `SMTP_USERNAME` et `SMTP_PASSWORD` restent exigés même dans ce mode.
+
 L’hôte et le port des liens d’invitation du personnel (y compris le premier administrateur d’école) et des tuteurs sont configurables dans `src/main/resources/application.yaml` :
 
 ```yaml
@@ -93,6 +117,16 @@ app:
 ```
 
 `host` contient uniquement le nom de domaine ou l’adresse, sans protocole, port ni chemin. Par exemple, `scheme: https`, `host: ecole.example.org`, `port: 443` produisent `https://ecole.example.org:443/accept-invitation` pour le personnel et `/accept-guardian-invitation` pour les tuteurs, avec le token dans le fragment `#token=...`. Ces liens pointent vers le client web ; le port est celui du client web, indépendant de celui de l’API et du serveur SMTP. Les variables `EMPLOYEE_INVITATION_ACCEPT_URL` (ou l’ancienne `STAFF_INVITATION_ACCEPT_URL`) et `GUARDIAN_INVITATION_ACCEPT_URL` restent prioritaires pour remplacer une URL complète, notamment son chemin.
+
+Le journal d’audit est conservé 1 an par défaut, puis purgé définitivement. La durée et le fuseau d’affichage se règlent au même endroit :
+
+```yaml
+app:
+  audit:
+    retention: ${AUDIT_RETENTION:P1Y}
+    purge-interval: ${AUDIT_PURGE_INTERVAL:PT24H}
+    time-zone: ${AUDIT_TIME_ZONE:Africa/Douala}
+```
 
 | Rôle | Principales responsabilités |
 |---|---|
@@ -240,6 +274,7 @@ Entrées `.env` attendues, en plus de celles du service `postgres` (`POSTGRES_DB
 |---|---|---|---|
 | `BACKEND_IMAGE_TAG` | oui | — | Tag de l'image chargée, au format `<sha12>-<build>` |
 | `JWT_SECRET` | oui | — | Signature des jetons |
+| `MAIL_DELIVERY` | non | `log` | `log` écrit les messages dans les logs sans les envoyer ; `smtp` les envoie, à définir en production |
 | `SMTP_USERNAME` | oui | — | Adresse du compte SMTP (adresse Gmail complète) |
 | `SMTP_PASSWORD` | oui | — | Mot de passe d'application du compte SMTP |
 | `INVITATION_SCHEME` | oui | — | Schéma des liens d'invitation |
@@ -279,8 +314,8 @@ L’API des emplois du temps est exposée sous `/api/v1/establishments/{establis
 - Toute personne peut être tuteur, sans condition de parenté ni restriction liée à son rôle : nouveau contact, tuteur existant, membre du personnel ou administrateur d’établissement. Un compte existant est réutilisé avec ses rôles et son mot de passe conservés ; l’accès tuteur s’ajoute à ses fonctions dans l’établissement.
 - Inscription à une année, une classe et une salle unique de cette classe.
 - L’inscription inclut le règlement des frais actifs applicables à l’élève (année, classe ou frais individuels). Le règlement intégral est exigé par défaut ; l’opérateur peut accepter explicitement une avance avec `acceptAdvance: true`, mais un paiement positif reste obligatoire. Sans frais applicables, aucun paiement n’est requis. L’endpoint existant d’inscription accepte `payments` (frais, montant, moyen de paiement, référence) et enregistre l’inscription, ses créances et les paiements dans une seule transaction. La réponse contient les paiements et leurs numéros de reçu. L’acceptation d’une avance et son auteur sont conservés. Encaisser lors de l’inscription exige aussi `can_payment_record` et la fonctionnalité `TUITION`.
-- Certificat de scolarité en PDF (JasperReports, `src/main/resources/reports/enrollment-certificate.jrxml`) pour une inscription active, téléchargeable ou envoyé par e-mail aux seuls tuteurs liés à l’élève. Contrats dans `doc-api.md`.
-- Historique des inscriptions et changements de classe. Une annulation administrative tracée conserve les paiements, ferme les soldes non réglés et libère la capacité ; les remboursements restent explicites.
+- Certificat de scolarité en PDF (JasperReports, `src/main/resources/reports/enrollment-certificate.jrxml`) pour une inscription active, téléchargeable ou envoyé par e-mail aux seuls tuteurs liés à l’élève. Il exige que les types de frais choisis par l’école (l’inscription au départ) soient soldés ; la version envoyée porte les initiales de l’administrateur de l’établissement. Contrats dans `doc-api.md`.
+- Historique des inscriptions et changements de classe. Une annulation administrative tracée conserve les paiements, ferme les soldes non réglés et libère la capacité ; les remboursements restent explicites. L’élève peut être réinscrit la même année : l’ancienne inscription reste visible, les paiements conservés sont déduits et le reste dû est rouvert.
 - Consultation par les parents/tuteurs de toutes les années scolaires actives des établissements de leurs enfants liés, via la route existante de liste des années scolaires.
 - Statut du dossier : préinscrit, actif, transféré, sorti ou archivé.
 - Import CSV asynchrone d’élèves avec leur classe et leur tuteur (500 par fichier, tout ou rien, rapport d’erreurs par ligne). Une salle inexistante, non précisée ou pleine ne bloque pas l’import : l’élève est inscrit dans sa classe et affecté plus tard à une salle. Les frais applicables restent dus sans paiement immédiat, contrairement à l’inscription manuelle. Format, règles et suivi dans `doc-api.md`. Export autorisé.
@@ -535,6 +570,16 @@ V28 (`db/migration/V28__add_establishment_city.sql`) ajoute la ville facultative
 V29 (`db/migration/V29__allow_enrollment_without_classroom.sql`) rend facultative la salle d’une inscription, pour les seuls élèves importés avant la création des salles, et ajoute à l’import le nombre d’élèves à affecter. L’inscription manuelle exige toujours une salle.
 
 V30 (`db/migration/V30__extend_payment_models.sql`) permet à un modèle de paiement de viser plusieurs classes et des élèves nommés, ajoute la description des frais (obligatoire pour « Autres ») et limite l’unicité du nom d’un frais individuel à son élève. La classe des modèles existants est reprise.
+
+V31 (`db/migration/V31__add_late_attendance_and_student_health_permission.sql`) accepte le statut de présence `LATE` et crée `can_student_health_read`, attribuée aux rôles qui avaient déjà `can_student_update`. Les autres lecteurs de fiches ne voient plus les notes de santé.
+
+V32 à V39 ajoutent : compteurs d'échecs de connexion partagés entre instances (V32), repérage des employés fermés avec leur école (V33), campus (V34), statuts de dossier et historique (V35), journal d'audit (V36), annonces et messagerie (V37), séances à distance (V38), abonnements, factures et paiements SaaS (V39). Aucune donnée n'est inventée pour les écoles existantes : ni campus, ni historique de statut, ni abonnement. Une école sans abonnement garde le fonctionnement de sa licence.
+
+V40 (`db/migration/V40__allow_enrollment_after_cancellation.sql`) autorise une nouvelle inscription après une annulation dans la même année, avec une seule inscription active par élève et par année. V41 (`db/migration/V41__generate_employee_numbers.sql`) crée la séquence des matricules du personnel, désormais attribués par le serveur (`EMP-` et huit chiffres) ; les matricules existants sont conservés.
+
+V42 (`db/migration/V42__add_teacher_role_and_staff_calendar.sql`) ajoute le rôle modèle `TEACHER` (« Enseignant »), à attribuer par le poste : consultation des classes, matières, élèves, inscriptions, emploi du temps et calendrier, saisie des présences, cours, devoirs et séances à distance. Il ne donne accès ni aux finances, ni aux notes de santé, ni au personnel, ni à la messagerie partagée avec les parents. Ses droits valent pour toutes les classes de l’école : aucune restriction aux seules classes de l’enseignant n’existe. `STAFF` reçoit la lecture de l’année et de ses périodes ; `PARENT` est inchangé. Une école qui avait créé son propre rôle `TEACHER` le garde, et le rôle modèle n’est alors pas créé.
+
+V43 (`db/migration/V43__require_fee_types_for_certificate.sql`) ajoute `certificate_required` aux types de frais : ces types doivent être soldés avant la délivrance du certificat de scolarité. Le type système « Inscription » est exigé d’office dans chaque établissement, qui peut changer ce choix.
 
 À la création d’un établissement, les classes et les matières du contexte camerounais correspondant aux cycles déclarés sont amorcées dans la même transaction, de façon synchrone : un établissement n’est jamais visible sans son catalogue. Le contenu de référence est dans `schoolclasses/domain/CameroonEducationCatalog.java` et reste entièrement modifiable ensuite par l’administrateur de l’école.
 

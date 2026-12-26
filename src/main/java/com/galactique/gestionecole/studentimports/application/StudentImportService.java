@@ -41,13 +41,14 @@ public class StudentImportService {
 	 * Vérifie l’accès et la structure du fichier, puis confie les lignes à une tâche de fond. Volontairement hors
 	 * transaction : le suivi doit être validé en base avant que la tâche ne le mette à jour.
 	 */
-	public StudentImport submit(UUID establishmentId, UUID academicYearId, byte[] content, EmployeeActor actor) {
+	public StudentImport submit(UUID establishmentId, UUID academicYearId, byte[] content,
+		String deferralApprovalReason, EmployeeActor actor) {
 		requireAccess(establishmentId, academicYearId, actor);
 		List<StudentImportRow> rows = StudentImportFileReader.read(content);
 		StudentImport studentImport = imports.create(establishmentId, academicYearId, rows.size(), actor.username(),
 			clock.instant());
 		try {
-			executor.execute(() -> processor.process(studentImport, rows, actor));
+			executor.execute(() -> processor.process(studentImport, rows, deferralApprovalReason, actor));
 		} catch (TaskRejectedException exception) {
 			imports.markFailed(studentImport.id(), StudentImportFailure.INTERRUPTED, List.of(), clock.instant());
 			throw exception;

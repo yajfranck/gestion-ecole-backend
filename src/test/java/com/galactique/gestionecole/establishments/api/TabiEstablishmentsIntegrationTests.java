@@ -5,6 +5,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.times;
@@ -43,12 +44,12 @@ import com.jayway.jsonpath.JsonPath;
 @ActiveProfiles("local")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class TabiEstablishmentsIntegrationTests {
-	private static final String EMAIL = "franckyaj@gmail.com";
+	private static final String EMAIL = "shared.admin@example.org";
 	private static final String FIRST_ESTABLISHMENT = """
-		{"code":"TABI","name":"COLLEGE JEAN TABI","types":["COLLEGE"],"administrator":{"employeeNumber":"2222","firstName":"Franck Arnold","lastName":"YAJE WANDJA","email":"franckyaj@gmail.com"}}
+		{"code":"TABI","name":"COLLEGE JEAN TABI","types":["COLLEGE"],"administrator":{"firstName":"Shared","lastName":"Administrator","email":"shared.admin@example.org"}}
 		""";
 	private static final String SECOND_ESTABLISHMENT = """
-		{"code":"TABI2","name":"COLLEGE JEAN2 TABI","types":["COLLEGE"],"administrator":{"employeeNumber":"2222","firstName":"Franck Arnold","lastName":"YAJE WANDJA","email":"franckyaj@gmail.com"}}
+		{"code":"TABI2","name":"COLLEGE JEAN2 TABI","types":["COLLEGE"],"administrator":{"firstName":"Shared","lastName":"Administrator","email":"shared.admin@example.org"}}
 		""";
 
 	@Autowired private MockMvc mockMvc;
@@ -58,7 +59,7 @@ class TabiEstablishmentsIntegrationTests {
 	@MockitoBean private JavaMailSender mailSender;
 
 	@Test
-	void createsBothEstablishmentsWithTheSameAdministratorOnceTheFirstInvitationIsAccepted() throws Exception {
+	void oneAcceptanceLinksTheAdministratorInvitedByTwoEstablishments() throws Exception {
 		String platformToken = login("admin-tech", "admin-tech26");
 
 		String firstResponse = mockMvc.perform(post("/api/v1/establishments")
@@ -74,20 +75,21 @@ class TabiEstablishmentsIntegrationTests {
 		assertNull(employees.findById(firstEmployeeId).orElseThrow().userAccountId());
 		assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM security_user_accounts WHERE username = ?", Integer.class, EMAIL));
 
-		// The second JSON is submitted immediately, without accepting the first invitation.
-		mockMvc.perform(post("/api/v1/establishments")
+		// La deuxième école est créée sans attendre l'acceptation de la première invitation.
+		String secondResponse = mockMvc.perform(post("/api/v1/establishments")
 			.header(HttpHeaders.AUTHORIZATION, "Bearer " + platformToken)
 			.contentType(MediaType.APPLICATION_JSON).content(SECOND_ESTABLISHMENT))
-			.andExpect(status().isConflict());
-		assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM establishments WHERE code = 'TABI2'", Integer.class));
-		assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM establishments", Integer.class));
-		assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM positions", Integer.class));
-		assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM employees WHERE email = ?", Integer.class, EMAIL));
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.establishment.code").value("TABI2"))
+			.andExpect(jsonPath("$.establishment.name").value("COLLEGE JEAN2 TABI"))
+			.andExpect(jsonPath("$.administratorInvitation.status").value("INVITATION_SENT"))
+			.andReturn().getResponse().getContentAsString();
+		assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM security_user_accounts WHERE username = ?", Integer.class, EMAIL));
 
 		ArgumentCaptor<SimpleMailMessage> invitation = ArgumentCaptor.forClass(SimpleMailMessage.class);
-		verify(mailSender).send(invitation.capture());
-		assertEquals(EMAIL, invitation.getValue().getTo()[0]);
-		String invitationText = invitation.getValue().getText();
+		verify(mailSender, times(2)).send(invitation.capture());
+		assertEquals(EMAIL, invitation.getAllValues().getFirst().getTo()[0]);
+		String invitationText = invitation.getAllValues().getFirst().getText();
 		assertNotNull(invitationText);
 		String invitationToken = invitationText.substring(invitationText.indexOf("#token=") + "#token=".length()).split("\\s")[0];
 		mockMvc.perform(post("/api/v1/employees/invitations/accept")
@@ -96,24 +98,23 @@ class TabiEstablishmentsIntegrationTests {
 			.andExpect(status().isNoContent());
 		var administratorAccount = accounts.findByUsername(EMAIL).orElseThrow();
 
-		// Retry the exact same second JSON after the administrator account has been activated.
-		String secondResponse = mockMvc.perform(post("/api/v1/establishments")
-			.header(HttpHeaders.AUTHORIZATION, "Bearer " + platformToken)
-			.contentType(MediaType.APPLICATION_JSON).content(SECOND_ESTABLISHMENT))
-			.andExpect(status().isCreated())
-			.andExpect(jsonPath("$.establishment.code").value("TABI2"))
-			.andExpect(jsonPath("$.establishment.name").value("COLLEGE JEAN2 TABI"))
-			.andExpect(jsonPath("$.administratorInvitation.status").value("ACCOUNT_LINKED"))
-			.andReturn().getResponse().getContentAsString();
+		// Une seule acceptation rattache les deux emplois ; le second lien devient inutile.
+		String secondText = invitation.getAllValues().getLast().getText();
+		assertNotNull(secondText);
+		String secondToken = secondText.substring(secondText.indexOf("#token=") + "#token=".length()).split("\\s")[0];
+		mockMvc.perform(post("/api/v1/employees/invitations/accept")
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"token\":\"" + secondToken + "\",\"password\":\"AnotherIntegrationPassword123!\"}"))
+			.andExpect(status().is4xxClientError());
 		UUID secondSchoolId = UUID.fromString(JsonPath.read(secondResponse, "$.establishment.id"));
 		UUID secondEmployeeId = UUID.fromString(JsonPath.read(secondResponse, "$.administratorInvitation.employeeId"));
 		assertNotEquals(firstSchoolId, secondSchoolId);
 		assertNotEquals(firstEmployeeId, secondEmployeeId);
 		for (UUID schoolId : java.util.List.of(firstSchoolId, secondSchoolId)) {
 			var membership = employees.findByEmailAndEstablishmentId(EMAIL, schoolId).orElseThrow();
-			assertEquals("2222", membership.employeeNumber());
-			assertEquals("Franck Arnold", membership.firstName());
-			assertEquals("YAJE WANDJA", membership.lastName());
+			assertTrue(membership.employeeNumber().matches("EMP-\\d{8}"), membership.employeeNumber());
+			assertEquals("Shared", membership.firstName());
+			assertEquals("Administrator", membership.lastName());
 			assertEquals(administratorAccount.id(), membership.userAccountId());
 		}
 		assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM security_user_accounts WHERE username = ?", Integer.class, EMAIL));
@@ -126,7 +127,7 @@ class TabiEstablishmentsIntegrationTests {
 			.andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(2)))
 			.andExpect(jsonPath("$[*].code", hasItem("TABI")))
 			.andExpect(jsonPath("$[*].code", hasItem("TABI2")));
-		verify(mailSender, times(1)).send(any(SimpleMailMessage.class));
+		verify(mailSender, times(2)).send(any(SimpleMailMessage.class));
 	}
 
 	private String login(String login, String password) throws Exception {

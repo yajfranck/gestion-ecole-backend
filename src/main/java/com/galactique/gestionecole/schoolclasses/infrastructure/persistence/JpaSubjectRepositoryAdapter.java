@@ -1,5 +1,6 @@
 package com.galactique.gestionecole.schoolclasses.infrastructure.persistence;
 
+import com.galactique.gestionecole.shared.ResultPage;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -58,8 +59,7 @@ public class JpaSubjectRepositoryAdapter implements SubjectRepository {
 	@Transactional(readOnly = true)
 	public SubjectPage searchByEstablishmentId(UUID establishmentId, String search, int page, int size) {
 		// Les jokers saisis sont recherchés littéralement.
-		String pattern = "%" + search.toLowerCase(java.util.Locale.ROOT)
-			.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+		String pattern = ResultPage.pattern(search);
 		return toPage(jpaRepository.search(establishmentId, pattern, pageRequest(page, size)), page, size);
 	}
 

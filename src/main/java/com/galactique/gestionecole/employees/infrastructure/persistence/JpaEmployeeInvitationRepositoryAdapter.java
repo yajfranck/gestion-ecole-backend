@@ -35,6 +35,12 @@ public class JpaEmployeeInvitationRepositoryAdapter implements EmployeeInvitatio
 		entity.markAccepted(invitation.acceptedAt());
 	}
 
+	@Override
+	@Transactional
+	public void revokePending(java.util.UUID employeeId) {
+		jpaRepository.deletePendingByEmployeeId(employeeId);
+	}
+
 	private EmployeeInvitation toDomain(EmployeeInvitationEntity entity) {
 		return new EmployeeInvitation(entity.getId(), entity.getEmployeeId(), entity.getTokenHash(),
 			entity.getCreatedAt(), entity.getExpiresAt(), entity.getAcceptedAt());

@@ -19,6 +19,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.galactique.gestionecole.guardians.api.dto.GuardianAttendanceEntryResponse;
+import com.galactique.gestionecole.shared.api.dto.PageResponse;
 import com.galactique.gestionecole.guardians.api.dto.GuardianAttendanceHistoryResponse;
 import com.galactique.gestionecole.guardians.api.dto.GuardianChildSummaryResponse;
 import com.galactique.gestionecole.guardians.api.dto.GuardianPaymentResponse;
@@ -75,6 +77,28 @@ public class GuardianChildPortalController {
 		Authentication authentication) {
 		return GuardianAttendanceHistoryResponse.from(guardianChildPortalApplicationService.findAttendance(
 			authentication.getName(), establishmentId, studentId, academicYearId, from, to));
+	}
+
+	@GetMapping("/tuition-fees/{chargeId}/payments/search")
+	@PreAuthorize("hasAuthority('can_guardian_read_children')")
+	public PageResponse<GuardianPaymentResponse> searchChargePayments(@PathVariable UUID establishmentId, @PathVariable UUID studentId,
+		@PathVariable UUID academicYearId, @PathVariable UUID chargeId,
+		@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+		@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+		@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "10") int size, Authentication authentication) {
+		return PageResponse.of(guardianChildPortalApplicationService.searchPayments(authentication.getName(), establishmentId,
+			studentId, academicYearId, chargeId, from, to, page, size).map(GuardianPaymentResponse::from));
+	}
+
+	@GetMapping("/attendance/search")
+	@PreAuthorize("hasAuthority('can_guardian_read_children')")
+	public PageResponse<GuardianAttendanceEntryResponse> searchChildAttendance(@PathVariable UUID establishmentId, @PathVariable UUID studentId,
+		@PathVariable UUID academicYearId,
+		@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+		@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+		@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "10") int size, Authentication authentication) {
+		return PageResponse.of(guardianChildPortalApplicationService.searchAttendance(authentication.getName(), establishmentId,
+			studentId, academicYearId, from, to, page, size).map(GuardianAttendanceEntryResponse::from));
 	}
 
 	@GetMapping("/learning-content")

@@ -72,7 +72,7 @@ public class FeeCollectionService {
         for(var fee:tuition.findFees(school,year)) {
             if(!fee.enabled() || !type.id().equals(fee.feeTypeId())) { continue; }
             var charge=charges.get(fee.id());
-            if(charge!=null) { options.add(option(fee,charge)); }
+            if(charge!=null) { options.add(option(fee,charge,classId,enrollment.orElse(null),planId)); }
             else if((enrollment.isPresent() || beforeEnrollment) && applies(fee,studentId,classId)) {
                 options.add(option(school,fee,studentId,classId,enrollment.orElse(null),planId));
             }
@@ -82,7 +82,37 @@ public class FeeCollectionService {
             studentId,enrollment.map(Enrollment::id).orElse(null),classId,List.copyOf(options));
     }
 
-    private Option option(TuitionFee fee,StudentFeeCharge charge) {
+    /**
+     * Tant qu'aucun versement n'engage la créance, un modèle créé après elle reste applicable ; ensuite elle garde ses conditions.
+     */
+    private Option option(TuitionFee fee,StudentFeeCharge charge,UUID classId,Enrollment enrollment,UUID planId) {
+        UUID school=charge.establishmentId();
+        var current=chargeOption(fee,charge);
+        String type=enrollmentType(school,charge.studentId(),fee.academicYearId(),enrollment);
+        List<Plan> plans=new ArrayList<>(manager.replacementPlans(fee,charge,classId,type));
+        if(plans.isEmpty()) { return current; }
+        // Le modèle actuel reste proposé en premier.
+        for(var plan:current.allowedPlans()) { plans.removeIf(item->item.id().equals(plan.id()));plans.addFirst(plan); }
+        UUID requested=plans.stream().map(Plan::id).filter(id->id.equals(planId)).findFirst().orElse(current.selectedPlanId());
+        if(requested==null) {
+            // Créance ouverte sans modèle : même choix par défaut qu'une créance à créer.
+            try { requested=manager.choosePlan(school,fee,classId,charge.studentId(),type,null,true).id(); }
+            catch(TuitionValidationException ambiguous) {
+                return new Option(fee,charge.id(),plans,null,true,null,null,null,current.paid(),null,null,
+                    PaymentPlanTerms.PartialPaymentPolicy.ALLOWED,null,List.of(),current.paymentEligibility());
+            }
+        }
+        UUID selected=requested;
+        // Le modèle par défaut peut être récurrent : il ne s'applique pas à une créance déjà ouverte.
+        var plan=plans.stream().filter(item->item.id().equals(selected)).findFirst().orElse(null);
+        if(plan==null || selected.equals(current.selectedPlanId())) {
+            return new Option(fee,charge.id(),plans,current.selectedPlanId(),false,current.gross(),current.discount(),current.net(),current.paid(),
+                current.balance(),current.expectedAmount(),current.partialPaymentPolicy(),current.discountProposal(),current.installments(),current.paymentEligibility());
+        }
+        return simulate(fee,charge.id(),plans,plan,manager.enrolledOn(school,enrollment),school,current.paymentEligibility());
+    }
+
+    private Option chargeOption(TuitionFee fee,StudentFeeCharge charge) {
         var schedule=schedules.schedule(charge.establishmentId(),charge.studentId(),charge.id());
         BigDecimal paid=tuition.sumPayments(charge.id()),balance=charge.amount().subtract(paid);
         var terms=schedule.map(Schedule::terms).orElse(null);
@@ -99,7 +129,7 @@ public class FeeCollectionService {
     }
 
     private Option option(UUID school,TuitionFee fee,UUID studentId,UUID classId,Enrollment enrollment,UUID planId) {
-        String type=enrollment==null?manager.enrollmentType(school,studentId):schedules.renewal(school,studentId,enrollment.id())?"RENEWAL":"NEW";
+        String type=enrollmentType(school,studentId,fee.academicYearId(),enrollment);
         var plans=manager.applicablePlans(school,fee,classId,studentId,type);
         UUID requested=plans.stream().map(Plan::id).filter(id->id.equals(planId)).findFirst().orElse(null);
         boolean selectionRequired=requested==null && plans.size()>1 && plans.stream().noneMatch(Plan::defaultPlan);
@@ -109,13 +139,22 @@ public class FeeCollectionService {
         }
         var selection=requested==null?null:new EnrollmentFinancialSelection(fee.id(),requested,null,false,false,null);
         var plan=manager.choosePlan(school,fee,classId,studentId,type,selection,true);
-        var result=manager.calculate(fee,plan,null,manager.today(school),school,null);
+        return simulate(fee,null,plans,plan,manager.today(school),school,null);
+    }
+
+    /** Montants et tranches qu'aurait la créance avec ce modèle, sans rien enregistrer. */
+    private Option simulate(TuitionFee fee,UUID chargeId,List<Plan> plans,Plan plan,LocalDate enrolledOn,UUID school,PaymentOrder.Eligibility eligibility) {
+        BigDecimal zero=BigDecimal.ZERO.setScale(2);
+        var result=manager.calculate(fee,plan,null,enrolledOn,school,null);
         BigDecimal next=result.installments().stream().min(Comparator.comparing(PaymentScheduleCalculator.Installment::dueOn,Comparator.nullsLast(Comparator.naturalOrder()))
             .thenComparingInt(PaymentScheduleCalculator.Installment::order)).map(PaymentScheduleCalculator.Installment::amount).orElse(zero);
         BigDecimal expected=result.requiredAtEnrollment().signum()>0?next.min(result.requiredAtEnrollment()):next;
         var terms=plan==null?null:plan.terms();
-        return new Option(fee,null,plans,plan==null?null:plan.id(),false,result.gross(),result.discount(),result.net(),zero,result.net(),expected,
-            policy(terms),proposal(terms,result.gross(),school),result.installments(),null);
+        return new Option(fee,chargeId,plans,plan==null?null:plan.id(),false,result.gross(),result.discount(),result.net(),zero,result.net(),expected,
+            policy(terms),proposal(terms,result.gross(),school),result.installments(),eligibility);
+    }
+    private String enrollmentType(UUID school,UUID student,UUID year,Enrollment enrollment) {
+        return enrollment==null?manager.enrollmentType(school,student,year):schedules.renewal(school,student,enrollment.id(),year)?"RENEWAL":"NEW";
     }
 
     private static PaymentPlanTerms.PartialPaymentPolicy policy(PaymentPlanTerms terms) {
@@ -183,17 +222,29 @@ public class FeeCollectionService {
         var selection=command.paymentPlanId()==null?null:new EnrollmentFinancialSelection(fee.id(),command.paymentPlanId(),null,false,false,null);
         if(existing.isPresent()) {
             var schedule=manager.ensureLegacy(existing.get(),actor.username());
-            manager.validateExistingSelection(schedule,selection);
-            return existing.get();
+            if(selection==null || selection.paymentPlanId().equals(schedule.planId())) { return existing.get(); }
+            var current=enrollment(school,year,student.id()).orElse(null);
+            UUID schoolClass=current==null?command.schoolClassId():current.schoolClassId();
+            String type=enrollmentType(school,student.id(),year,current);
+            if(manager.replacementPlans(fee,existing.get(),schoolClass,type).stream().noneMatch(plan->plan.id().equals(selection.paymentPlanId()))) {
+                throw new TuitionConflictException();
+            }
+            var approved=manager.deferralApproval(fee,schoolClass,student.id(),type,selection.paymentPlanId(),true,command.derogationReason());
+            manager.changePlan(existing.get(),fee,current,schoolClass,type,approved,actor.username());
+            return tuition.findCharge(existing.get().id(),school,student.id(),year).orElseThrow(TuitionNotFoundException::new);
         }
         var enrollment=enrollment(school,year,student.id());
         boolean preRegistration=DefaultTuitionFeeType.PRE_REGISTRATION.code().equals(fee.feeTypeCode());
         if(enrollment.isEmpty() && !preRegistration) { throw PaymentRuleException.enrollmentRequired(); }
         UUID classId=enrollment.map(Enrollment::schoolClassId).orElse(command.schoolClassId());
         if(!applies(fee,student.id(),classId)) { throw new TuitionNotFoundException(); }
+        // Le motif de dérogation, réservé aux agents habilités, vaut accord du report.
+        var approved=enrollment.isPresent()
+            ?manager.deferralApproval(fee,enrollment.get(),command.paymentPlanId(),true,command.derogationReason())
+            :manager.deferralApproval(fee,classId,student.id(),manager.enrollmentType(school,student.id(),year),command.paymentPlanId(),true,command.derogationReason());
         var charge=tuition.saveCharge(fee,student);
-        if(enrollment.isPresent()) { manager.initialize(charge,enrollment.get(),selection,true,actor.username()); }
-        else { manager.initializeBeforeEnrollment(charge,classId,selection,actor.username()); }
+        if(enrollment.isPresent()) { manager.initialize(charge,enrollment.get(),approved,true,actor.username()); }
+        else { manager.initializeBeforeEnrollment(charge,classId,approved,actor.username()); }
         // L'échéancier peut avoir modifié le montant (frais récurrent).
         return tuition.findCharge(charge.id(),school,student.id(),year).orElseThrow(TuitionNotFoundException::new);
     }

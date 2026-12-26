@@ -1,14 +1,17 @@
 package com.galactique.gestionecole.employees.infrastructure.persistence;
 
 import java.util.LinkedHashSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.galactique.gestionecole.shared.ResultPage;
 import com.galactique.gestionecole.employees.domain.Employee;
 import com.galactique.gestionecole.employees.domain.EmployeeRepository;
 import com.galactique.gestionecole.positions.infrastructure.persistence.PositionEntity;
@@ -37,26 +40,37 @@ public class JpaEmployeeRepositoryAdapter implements EmployeeRepository {
 
 	@Override
 	@Transactional(readOnly = true)
-	public boolean existsByEmployeeNumber(String employeeNumber) {
-		return jpaRepository.existsByEmployeeNumber(employeeNumber);
+	public ResultPage<Employee> search(UUID establishmentId, String search, int page, int size) {
+		// Les rôles sont des collections : la page porte sur les identifiants, puis les fiches sont lues ensemble.
+		var ids = jpaRepository.searchIds(establishmentId, ResultPage.pattern(search), PageRequest.of(page, size));
+		var byId = new HashMap<UUID, Employee>();
+		if (!ids.isEmpty()) {
+			jpaRepository.findAllByIdIn(ids.getContent()).forEach(entity -> byId.put(entity.getId(), toDomain(entity)));
+		}
+		return new ResultPage<>(ids.getContent().stream().map(byId::get).toList(), page, size, ids.getTotalElements());
+	}
+
+	@Override
+	@Transactional
+	public String nextEmployeeNumber(UUID establishmentId) {
+		String number;
+		do {
+			number = String.format(java.util.Locale.ROOT, "EMP-%08d", jpaRepository.nextEmployeeNumber());
+		} while (jpaRepository.existsByEstablishmentIdAndEmployeeNumber(establishmentId, number));
+		return number;
 	}
 
 	@Override
 	@Transactional(readOnly = true)
-	public boolean existsByEmployeeNumberAndIdNot(String employeeNumber, UUID employeeId) {
-		return jpaRepository.existsByEmployeeNumberAndIdNot(employeeNumber, employeeId);
+	public boolean existsByEstablishmentIdAndEmailAndIdNot(UUID establishmentId, String email, UUID employeeId) {
+		return jpaRepository.existsByEstablishmentIdAndEmailIgnoreCaseAndIdNot(establishmentId, email, employeeId);
 	}
 
 	@Override
 	@Transactional(readOnly = true)
-	public boolean existsByEmail(String email) {
-		return jpaRepository.existsByEmailIgnoreCase(email);
-	}
-
-	@Override
-	@Transactional(readOnly = true)
-	public boolean existsByEmailAndIdNot(String email, UUID employeeId) {
-		return jpaRepository.existsByEmailIgnoreCaseAndIdNot(email, employeeId);
+	public List<Employee> findAllPendingByEmail(String email) {
+		return jpaRepository.findAllByEmailIgnoreCaseAndUserAccountIdIsNullAndEnabledTrue(email).stream()
+			.map(this::toDomain).toList();
 	}
 
 	@Override
@@ -123,11 +137,11 @@ public class JpaEmployeeRepositoryAdapter implements EmployeeRepository {
 
 	@Override
 	@Transactional
-	public Employee updateProfile(UUID employeeId, String employeeNumber, String firstName,
+	public Employee updateProfile(UUID employeeId, String firstName,
 		String lastName, String email, UUID positionId) {
 		EmployeeEntity entity = jpaRepository.findByIdForUpdate(employeeId).orElseThrow();
 		PositionEntity position = positionJpaRepository.findById(positionId).orElseThrow();
-		entity.updateProfile(employeeNumber, firstName, lastName, email, position);
+		entity.updateProfile(firstName, lastName, email, position);
 		return toDomain(entity);
 	}
 
@@ -144,6 +158,35 @@ public class JpaEmployeeRepositoryAdapter implements EmployeeRepository {
 	public Employee disable(UUID employeeId) {
 		EmployeeEntity entity = jpaRepository.findByIdForUpdate(employeeId).orElseThrow();
 		entity.disable();
+		return toDomain(entity);
+	}
+
+	@Override
+	@Transactional
+	public Employee disableByClosure(UUID employeeId) {
+		EmployeeEntity entity = jpaRepository.findByIdForUpdate(employeeId).orElseThrow();
+		entity.disableByClosure();
+		return toDomain(entity);
+	}
+
+	@Override
+	@Transactional
+	public void clearClosureMarker(UUID employeeId) {
+		jpaRepository.findByIdForUpdate(employeeId).orElseThrow().clearClosureMarker();
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public List<Employee> findAllDisabledByClosure(UUID establishmentId) {
+		return jpaRepository.findAllByEstablishmentIdAndDisabledByClosureTrueOrderById(establishmentId).stream()
+			.map(this::toDomain).toList();
+	}
+
+	@Override
+	@Transactional
+	public Employee enable(UUID employeeId) {
+		EmployeeEntity entity = jpaRepository.findByIdForUpdate(employeeId).orElseThrow();
+		entity.enable();
 		return toDomain(entity);
 	}
 

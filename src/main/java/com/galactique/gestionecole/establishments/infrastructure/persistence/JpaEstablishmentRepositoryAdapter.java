@@ -63,6 +63,14 @@ public class JpaEstablishmentRepositoryAdapter implements EstablishmentRepositor
 		return toDomain(entity);
 	}
 
+	@Override
+	@Transactional
+	public Establishment enable(UUID id) {
+		EstablishmentEntity entity = jpaRepository.findById(id).orElseThrow();
+		entity.enable();
+		return toDomain(entity);
+	}
+
 	private Establishment toDomain(EstablishmentEntity entity) {
 		return new Establishment(entity.getId(), entity.getCode(), entity.getName(), entity.getCity(), entity.getTypes(),
 			entity.isEnabled(), entity.getCreatedAt(), entity.getUpdatedAt());

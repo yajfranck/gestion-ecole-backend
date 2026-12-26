@@ -6,5 +6,7 @@ public enum LicenseFeature {
 	PARENT_PORTAL,
 	TUITION,
 	ATTENDANCE,
-	LEARNING_CONTENT
+	LEARNING_CONTENT,
+	/** Gestion de plusieurs campus ; absente des offres existantes. */
+	MULTI_CAMPUS
 }

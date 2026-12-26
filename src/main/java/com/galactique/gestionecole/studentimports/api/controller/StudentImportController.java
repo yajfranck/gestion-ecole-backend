@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.net.URI;
 import java.util.UUID;
 
+import jakarta.validation.constraints.Size;
+
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -32,11 +34,14 @@ public class StudentImportController {
 
 	/** Accepte un fichier CSV d’élèves et l’importe en arrière-plan. */
 	@PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-	@PreAuthorize("hasAuthority('can_student_import') and hasAuthority('can_student_create') and hasAuthority('can_enrollment_create') and hasAuthority('can_guardian_link')")
+	@PreAuthorize("hasAuthority('can_student_import') and hasAuthority('can_student_create') and hasAuthority('can_enrollment_create') and hasAuthority('can_guardian_link')"
+		+ " and (#deferralApprovalReason == null or hasAuthority('can_payment_schedule_override'))")
 	public ResponseEntity<StudentImportResponse> submit(@PathVariable UUID establishmentId,
-		@PathVariable UUID academicYearId, @RequestParam("file") MultipartFile file, Authentication authentication)
+		@PathVariable UUID academicYearId, @RequestParam("file") MultipartFile file,
+		@RequestParam(required = false) @Size(max = 1000) String deferralApprovalReason, Authentication authentication)
 		throws IOException {
 		StudentImport studentImport = studentImportService.submit(establishmentId, academicYearId, file.getBytes(),
+			deferralApprovalReason,
 			toActor(authentication));
 		URI location = URI.create("/api/v1/establishments/" + establishmentId + "/school-years/" + academicYearId
 			+ "/student-imports/" + studentImport.id());

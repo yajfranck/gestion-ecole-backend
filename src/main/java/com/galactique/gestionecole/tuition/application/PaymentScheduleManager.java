@@ -147,39 +147,145 @@ public class PaymentScheduleManager {
     @Transactional
     public Schedule initialize(StudentFeeCharge charge, Enrollment enrollment, EnrollmentFinancialSelection selection,
         boolean requireChoice, String actor) {
-        String type=schedules.renewal(charge.establishmentId(),charge.studentId(),enrollment.id())?"RENEWAL":"NEW";
-        var enrolledOn=enrollment.createdAt().atZone(ZoneId.of(schedules.reminderSettings(charge.establishmentId()).zoneId())).toLocalDate();
-        return initialize(charge,enrollment.id(),enrollment.schoolClassId(),type,enrolledOn,selection,requireChoice,actor);
+        String type=schedules.renewal(charge.establishmentId(),charge.studentId(),enrollment.id(),charge.academicYearId())?"RENEWAL":"NEW";
+        return initialize(charge,enrollment.id(),enrollment.schoolClassId(),type,enrolledOn(charge.establishmentId(),enrollment),selection,requireChoice,actor);
+    }
+    /**
+     * Accord explicite d'un report pour une créance créée hors inscription. Il ne s'applique que si le modèle
+     * retenu l'exige, afin de ne pas marquer comme dérogatoires des créances ordinaires.
+     */
+    public EnrollmentFinancialSelection deferralApproval(TuitionFee fee,UUID schoolClass,UUID student,String enrollmentType,
+        UUID planId,boolean requireChoice,String reason) {
+        var selection=planId==null?null:new EnrollmentFinancialSelection(fee.id(),planId,null,false,false,null);
+        if(reason==null || reason.isBlank()) { return selection; }
+        var plan=choosePlan(fee.establishmentId(),fee,schoolClass,student,enrollmentType,selection,requireChoice);
+        return plan!=null && plan.terms().deferralApprovalRequired()
+            ?new EnrollmentFinancialSelection(fee.id(),planId,null,true,false,reason.strip()):selection;
+    }
+    public EnrollmentFinancialSelection deferralApproval(TuitionFee fee,Enrollment enrollment,UUID planId,boolean requireChoice,String reason) {
+        String type=schedules.renewal(enrollment.establishmentId(),enrollment.studentId(),enrollment.id(),enrollment.academicYearId())?"RENEWAL":"NEW";
+        return deferralApproval(fee,enrollment.schoolClassId(),enrollment.studentId(),type,planId,requireChoice,reason);
     }
     /** Créance encaissée avant l'inscription (préinscription) : aucun dossier d'inscription n'est encore rattaché. */
     @Transactional
     public Schedule initializeBeforeEnrollment(StudentFeeCharge charge, UUID schoolClass, EnrollmentFinancialSelection selection, String actor) {
-        return initialize(charge,null,schoolClass,enrollmentType(charge.establishmentId(),charge.studentId()),today(charge.establishmentId()),selection,true,actor);
+        return initialize(charge,null,schoolClass,enrollmentType(charge.establishmentId(),charge.studentId(),charge.academicYearId()),today(charge.establishmentId()),selection,true,actor);
     }
-    public String enrollmentType(UUID school,UUID student) { return schedules.renewal(school,student,new UUID(0,0))?"RENEWAL":"NEW"; }
+    public String enrollmentType(UUID school,UUID student,UUID year) { return schedules.renewal(school,student,new UUID(0,0),year)?"RENEWAL":"NEW"; }
     private Schedule initialize(StudentFeeCharge charge, UUID enrollmentId, UUID schoolClass, String type, LocalDate enrolledOn,
         EnrollmentFinancialSelection selection, boolean requireChoice, String actor) {
         tuition.findChargeForUpdate(charge.id(),charge.establishmentId(),charge.studentId()).orElseThrow(TuitionNotFoundException::new);
         var existing=schedules.schedule(charge.establishmentId(),charge.studentId(),charge.id());
-        if(existing.isPresent()) { validateExistingSelection(existing.get(),selection); return existing.get(); }
+        boolean reopening=existing.isPresent() && enrollmentId!=null
+            && schedules.closedByEnrollmentCancellation(charge.establishmentId(),List.of(charge.id())).contains(charge.id());
+        if(existing.isPresent() && !reopening) { validateExistingSelection(existing.get(),selection); return existing.get(); }
         TuitionFee fee=tuition.findFee(charge.feeId(),charge.establishmentId(),charge.academicYearId()).orElseThrow(TuitionNotFoundException::new);
         Plan plan=choosePlan(charge.establishmentId(),fee,schoolClass,charge.studentId(),type,selection,requireChoice);
         if(selection!=null && selection.requiresOverride()) { requireReason(selection.reason()); }
         var result=calculate(fee,plan,selection,enrolledOn,charge.establishmentId(),null);
-        if(plan!=null && plan.terms().deferralApprovalRequired() && result.requiredAtEnrollment().compareTo(result.net())<0
-            && (selection==null || !selection.approveDeferral())) {
-            throw new TuitionValidationException("This deferral requires approval by an authorized user and a reason");
-        }
+        requireDeferralApproval(plan,result,selection);
         BigDecimal minimum=selection!=null && selection.overrideMinimum()?BigDecimal.ZERO.setScale(2):result.requiredAtEnrollment();
         var schedule=new Schedule(charge.id(),charge.establishmentId(),charge.studentId(),charge.academicYearId(),enrollmentId,
             plan==null?null:plan.id(),plan==null && (selection==null || !selection.requiresOverride()),result.gross(),result.discount(),minimum,
             plan==null?legacyTerms():plan.terms(),"ACTIVE",clock.instant(),actor);
+        if(reopening) { return replace(existing.get(),schedule,result,"REOPENED",reason(selection,"Reopened by a new enrollment"),actor); }
         schedules.saveSchedule(schedule);
         tuition.updateChargeAmount(charge.id(),result.net());
         for(var item:result.installments()) { insert(schedule,item); }
         audit(schedule,"INITIALIZED",selection!=null && selection.reason()!=null?selection.reason():"Payment schedule generated",
             List.of(),new InitializationState(schedule,selection,schedules.installments(charge.establishmentId(),charge.studentId(),charge.id())),actor);
         return schedule;
+    }
+    private static String reason(EnrollmentFinancialSelection selection,String fallback) {
+        return selection!=null && selection.reason()!=null?selection.reason():fallback;
+    }
+    /**
+     * Modèles qu'une créance ouverte peut encore adopter ; vide dès qu'un versement ou une décision (remise, report,
+     * rééchelonnement) l'a engagée. Un modèle récurrent est exclu : il changerait le montant dû.
+     */
+    public List<Plan> replacementPlans(TuitionFee fee,StudentFeeCharge charge,UUID schoolClass,String enrollmentType) {
+        return replaceable(fee,charge)
+            ?applicablePlans(charge.establishmentId(),fee,schoolClass,charge.studentId(),enrollmentType).stream()
+                .filter(plan->plan.terms().chargeMode()!=PaymentPlanTerms.ChargeMode.RECURRING).toList()
+            :List.of();
+    }
+    private boolean replaceable(TuitionFee fee,StudentFeeCharge charge) {
+        if(charge.amount().compareTo(fee.amount())!=0 || !tuition.findPayments(charge.id()).isEmpty()) { return false; }
+        var schedule=schedules.schedule(charge.establishmentId(),charge.studentId(),charge.id());
+        if(schedule.isEmpty()) { return true; }
+        var current=schedule.get();
+        return current.lifecycle().equals("ACTIVE") && (current.legacy() || current.planId()!=null)
+            && current.discountAmount().signum()==0 && current.grossAmount().compareTo(charge.amount())==0
+            && schedules.installments(charge.establishmentId(),charge.studentId(),charge.id()).stream()
+                .allMatch(i->i.lifecycle().equals("ACTIVE") && !i.deferred() && i.amount().compareTo(i.originalAmount())==0);
+    }
+    /** Date d'inscription de l'élève, repère des échéances relatives ; aujourd'hui avant l'inscription. */
+    public LocalDate enrolledOn(UUID school,Enrollment enrollment) {
+        return enrollment==null?today(school):enrollment.createdAt().atZone(ZoneId.of(schedules.reminderSettings(school).zoneId())).toLocalDate();
+    }
+    /** Applique un modèle à une créance ouverte sans versement, à la demande de l'agent qui encaisse. */
+    @Transactional
+    public void changePlan(StudentFeeCharge charge,TuitionFee fee,Enrollment enrollment,UUID schoolClass,String enrollmentType,
+        EnrollmentFinancialSelection selection,String actor) {
+        var locked=tuition.findChargeForUpdate(charge.id(),charge.establishmentId(),charge.studentId()).orElseThrow(TuitionNotFoundException::new);
+        var current=ensureLegacy(locked,actor);
+        // Même refus que pour un modèle différent sur une créance engagée.
+        var plan=replacementPlans(fee,locked,schoolClass,enrollmentType).stream()
+            .filter(item->item.id().equals(selection.paymentPlanId())).findFirst().orElseThrow(TuitionConflictException::new);
+        var result=calculate(fee,plan,selection,enrolledOn(charge.establishmentId(),enrollment),charge.establishmentId(),null);
+        requireDeferralApproval(plan,result,selection);
+        var schedule=new Schedule(locked.id(),locked.establishmentId(),locked.studentId(),locked.academicYearId(),
+            enrollment==null?current.enrollmentId():enrollment.id(),plan.id(),false,result.gross(),result.discount(),
+            result.requiredAtEnrollment(),plan.terms(),"ACTIVE",clock.instant(),actor);
+        replace(current,schedule,result,"PLAN_CHANGED",reason(selection,"Payment plan selected at collection"),actor);
+    }
+    private static void requireDeferralApproval(Plan plan,Result result,EnrollmentFinancialSelection selection) {
+        if(plan!=null && plan.terms().deferralApprovalRequired() && result.requiredAtEnrollment().compareTo(result.net())<0
+            && (selection==null || !selection.approveDeferral())) {
+            throw new TuitionValidationException("This deferral requires approval by an authorized user and a reason");
+        }
+    }
+    /** Rang des échéances d'un échéancier rouvert : celles de l'ancienne inscription gardent leur place dans l'historique. */
+    private static final int REOPENED_ORDER_STEP=1000;
+    /**
+     * Réinscription après annulation ou choix d'un autre modèle : la créance reprend les nouvelles conditions, déduction faite
+     * des versements conservés.
+     * Un trop-versé ne crée pas de dette négative : le montant dû est au moins égal à ce qui a déjà été payé.
+     */
+    private Schedule replace(Schedule closed,Schedule terms,Result result,String kind,String reason,String actor) {
+        UUID school=closed.establishmentId(),student=closed.studentId(),charge=closed.chargeId();
+        var before=schedules.installments(school,student,charge);
+        BigDecimal paid=tuition.sumPayments(charge),net=result.net().max(paid),gross=result.gross().max(net);
+        var reopened=new Schedule(charge,school,student,closed.academicYearId(),terms.enrollmentId(),terms.planId(),terms.legacy(),
+            gross,gross.subtract(net),terms.minimumAtEnrollment(),terms.terms(),"ACTIVE",terms.createdAt(),actor);
+        schedules.reopenSchedule(reopened);
+        for(var item:before) {
+            if(item.lifecycle().equals("ACTIVE") && item.balance().signum()>0) {
+                schedules.updateInstallment(item.id(),item.paid(),item.dueOn(),item.graceEndsOn(),"CANCELLED",item.deferred(),item.settledAt());
+            }
+        }
+        tuition.updateChargeAmount(charge,net);
+        java.util.Map<Integer,BigDecimal> due=new java.util.HashMap<>();
+        BigDecimal alreadyPaid=paid;
+        for(var item:result.installments().stream().sorted(Comparator.comparing(PaymentScheduleCalculator.Installment::requiredAtEnrollment).reversed()
+            .thenComparing(PaymentScheduleCalculator.Installment::dueOn,Comparator.nullsLast(Comparator.naturalOrder()))
+            .thenComparingInt(PaymentScheduleCalculator.Installment::order)).toList()) {
+            BigDecimal part=alreadyPaid.min(item.amount());
+            due.put(item.order(),item.amount().subtract(part));
+            alreadyPaid=alreadyPaid.subtract(part);
+        }
+        int offset=(before.stream().mapToInt(Installment::order).max().orElse(0)/REOPENED_ORDER_STEP+1)*REOPENED_ORDER_STEP;
+        for(var item:result.installments()) {
+            BigDecimal amount=due.get(item.order());
+            if(amount.signum()>0) {
+                insert(reopened,new PaymentScheduleCalculator.Installment(offset+item.order(),item.label(),amount,item.dueOn(),item.graceEndsOn(),
+                    item.requiredAtEnrollment(),item.dateRule(),item.deposit()));
+            }
+        }
+        refreshDatesAndSettlement(school,student,charge);
+        audit(closed,kind,reason,before,
+            schedules.installments(school,student,charge),actor);
+        return reopened;
     }
     /** Register the fee's default rules before initializing any current enrollment charges. */
     @Transactional
@@ -267,7 +373,8 @@ public class PaymentScheduleManager {
     public void refreshDatesAndSettlement(UUID school, UUID student, UUID charge) {
         var schedule=schedules.schedule(school,student,charge).orElseThrow(TuitionNotFoundException::new);
         var items=schedules.installments(school,student,charge);
-        boolean depositPaid=items.stream().anyMatch(i->i.deposit() && i.balance().signum()==0);
+        boolean depositPaid=items.stream().anyMatch(Installment::deposit)
+            && items.stream().filter(Installment::deposit).allMatch(i->i.balance().signum()==0);
         LocalDate first=null, previous=null;
         var year=years.findByIdAndEstablishmentId(schedule.academicYearId(),school).orElseThrow(TuitionNotFoundException::new);
         LocalDate enrolled=schedule.createdAt().atZone(ZoneId.of(schedules.reminderSettings(school).zoneId())).toLocalDate();
@@ -278,13 +385,16 @@ public class PaymentScheduleManager {
                 due=PaymentScheduleCalculator.date(item.dateRule(),context,first,previous);
                 int graceDays=schedule.terms()==null?0:schedule.terms().graceDays();
                 if(schedule.terms()!=null && !item.deposit() && schedule.terms().mode()==PaymentPlanTerms.Mode.INSTALLMENTS) {
-                    int index=item.order()-(items.stream().anyMatch(Installment::deposit)?1:0);
+                    int index=item.order()%REOPENED_ORDER_STEP-(items.stream().anyMatch(Installment::deposit)?1:0);
                     if(index>=0 && index<schedule.terms().installments().size()) { graceDays=schedule.terms().installments().get(index).graceDays(); }
                 }
                 grace=due==null?null:due.plusDays(graceDays);
             }
-            if(!item.deposit() && first==null) { first=due; }
-            previous=due;
+            // Les échéances d'une inscription annulée ne servent pas de repère aux nouvelles.
+            if(!item.createdAt().isBefore(schedule.createdAt())) {
+                if(!item.deposit() && first==null) { first=due; }
+                previous=due;
+            }
             schedules.updateInstallment(item.id(),item.amount(),due,grace,item.lifecycle(),item.deferred(),
                 item.balance().signum()==0?(item.settledAt()==null?clock.instant():item.settledAt()):null);
         }

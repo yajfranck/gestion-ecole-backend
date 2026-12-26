@@ -18,6 +18,9 @@ public interface TuitionPaymentJpaRepository extends JpaRepository<TuitionPaymen
 	BigDecimal sumAmountByChargeId(@Param("chargeId") UUID chargeId);
 	List<TuitionPaymentEntity> findAllByChargeIdOrderByReceivedAtAsc(UUID chargeId);
 	List<TuitionPaymentEntity> findAllByChargeIdInOrderByReceivedAtAsc(List<UUID> chargeIds);
+	org.springframework.data.domain.Page<TuitionPaymentEntity> findAllByChargeIdAndEstablishmentIdAndStudentIdAndReceivedAtBetween(
+		UUID chargeId, UUID establishmentId, UUID studentId, java.time.Instant from, java.time.Instant to,
+		org.springframework.data.domain.Pageable pageable);
 	List<TuitionPaymentEntity> findAllByChargeIdAndEstablishmentIdAndStudentIdAndReceivedAtBetweenOrderByReceivedAtAsc(
 		UUID chargeId, UUID establishmentId, UUID studentId, Instant from, Instant to);
 	Optional<TuitionPaymentEntity> findByIdAndEstablishmentId(UUID id, UUID establishmentId);

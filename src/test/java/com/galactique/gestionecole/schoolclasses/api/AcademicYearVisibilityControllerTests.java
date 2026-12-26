@@ -202,7 +202,7 @@ class AcademicYearVisibilityControllerTests {
 		} else {
 			accountId = existing.userAccountId();
 			employees.findAllByUserAccountId(accountId).forEach(member -> roles.addAll(member.roleCodes()));
-			accounts.updateEmployeeRoles(accountId, roles);
+			accounts.updateEmployeeRoles(accountId, roles, Set.of());
 		}
 		return employees.attachUserAccount(employee.id(), accountId);
 	}

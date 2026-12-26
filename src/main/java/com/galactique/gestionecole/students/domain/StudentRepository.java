@@ -27,4 +27,18 @@ public interface StudentRepository {
 	Student updateProfile(UUID studentId, UUID establishmentId, String firstName, String lastName);
 
 	Student archive(UUID studentId, UUID establishmentId);
+
+	/** Fiches ayant exactement ce statut, archives comprises ; {@code search} nul désactive la recherche. */
+	StudentPage findPageByStatus(UUID establishmentId, StudentStatus status, String search, int page, int size);
+
+	/** Verrouille la fiche, même archivée, et la relit en base. */
+	Optional<Student> findForUpdate(UUID studentId, UUID establishmentId);
+
+	Student updateStatus(UUID studentId, UUID establishmentId, StudentStatus status);
+
+	/** Inscription active, quelle que soit l'année. */
+	boolean hasActiveEnrollment(UUID studentId, UUID establishmentId);
+
+	/** Inscription active dans une année active qui n'est pas terminée à la date donnée. */
+	boolean isEnrolledInOpenYear(UUID studentId, UUID establishmentId, java.time.LocalDate today);
 }

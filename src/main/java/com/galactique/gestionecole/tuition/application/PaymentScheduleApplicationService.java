@@ -40,10 +40,13 @@ public class PaymentScheduleApplicationService {
     private final ObjectMapper json;
     private final Clock clock;
     private final com.galactique.gestionecole.enrollments.domain.EnrollmentRepository enrollments;
+    private final com.galactique.gestionecole.students.application.StudentStatusService studentStatuses;
     public PaymentScheduleApplicationService(PaymentScheduleRepository repository,TuitionRepository tuition,
         PaymentScheduleManager manager,TuitionPaymentRecorder recorder,EmployeeApplicationService employees,
         LicenseApplicationService licenses,AcademicYearRepository years,SchoolClassRepository classes,
-        StudentRepository students,EstablishmentRepository establishments,ObjectMapper json,Clock clock,com.galactique.gestionecole.enrollments.domain.EnrollmentRepository enrollments, PaymentOrderService paymentOrder) {
+        StudentRepository students,EstablishmentRepository establishments,ObjectMapper json,Clock clock,com.galactique.gestionecole.enrollments.domain.EnrollmentRepository enrollments, PaymentOrderService paymentOrder,
+        com.galactique.gestionecole.students.application.StudentStatusService studentStatuses) {
+        this.studentStatuses=studentStatuses;
         this.repository=repository;this.tuition=tuition;this.manager=manager;this.recorder=recorder;this.employees=employees;
         this.licenses=licenses;this.years=years;this.classes=classes;this.students=students;this.establishments=establishments;
         this.json=json;this.clock=clock;this.enrollments=enrollments;this.paymentOrder=paymentOrder;
@@ -113,16 +116,18 @@ public class PaymentScheduleApplicationService {
         requireYear(school,year,actor); requireStudent(school,command.studentId());
         classes.findByIdAndEstablishmentId(command.schoolClassId(),school).orElseThrow(TuitionNotFoundException::new);
         var selections=selectionMap(command.financialSelections());
-        String type=repository.renewal(school,command.studentId(),new UUID(0,0))?"RENEWAL":"NEW";
+        String type=repository.renewal(school,command.studentId(),new UUID(0,0),year)?"RENEWAL":"NEW";
         List<FeePreview> result=new ArrayList<>();
         var existingCharges=tuition.findChargesForStudentAndYear(school,command.studentId(),year).stream()
             .collect(Collectors.toMap(StudentFeeCharge::feeId,charge->charge));
+        var reopened=repository.closedByEnrollmentCancellation(school,existingCharges.values().stream().map(StudentFeeCharge::id).toList());
         for(var fee:tuition.findFees(school,year)) {
             if(!fee.enabled() || fee.studentId()!=null && !fee.studentId().equals(command.studentId())
                 || !fee.schoolClassIds().isEmpty() && !fee.schoolClassIds().contains(command.schoolClassId())) { continue; }
             var selection=selections.remove(fee.id());
             var existingCharge=existingCharges.get(fee.id());
-            var frozen=existingCharge==null?Optional.<Schedule>empty():repository.schedule(school,command.studentId(),existingCharge.id());
+            // Une créance fermée par une annulation sera recalculée à la réinscription.
+            var frozen=existingCharge==null || reopened.contains(existingCharge.id())?Optional.<Schedule>empty():repository.schedule(school,command.studentId(),existingCharge.id());
             if(frozen.isPresent()) {
                 manager.validateExistingSelection(frozen.get(),selection);
                 var items=repository.installments(school,command.studentId(),existingCharge.id()).stream()
@@ -172,7 +177,11 @@ public class PaymentScheduleApplicationService {
     public record CurrencySummary(String currency,BigDecimal gross,BigDecimal discount,BigDecimal net,BigDecimal paid,
         BigDecimal remaining,BigDecimal currentlyDue,BigDecimal futureAmount,BigDecimal credit) { }
     public record StudentSummary(UUID studentId,UUID academicYearId,List<ScheduleView> schedules,List<CurrencySummary> totals,
-        List<TuitionPayment> payments,List<Reversal> reversals,List<Credit> credits) { }
+        List<TuitionPayment> payments,List<Reversal> reversals,List<Credit> credits) {
+        public Map<UUID,BigDecimal> reversedByPayment() {
+            return reversals.stream().collect(Collectors.toMap(Reversal::paymentId,Reversal::amount,BigDecimal::add));
+        }
+    }
     @Transactional(readOnly=true) public StudentSummary summary(UUID school,UUID year,UUID student,EmployeeActor actor) {
         requireYear(school,year,actor);requireStudent(school,student);
         var charges=paymentOrder.ordered(tuition.findChargesForStudentAndYear(school,student,year));
@@ -358,8 +367,11 @@ public class PaymentScheduleApplicationService {
             }
             // Cancelled/waived/rescheduled installments must not resurrect cancelled debt when refunded.
             for(var item:repository.installments(school,payment.studentId(),charge.id())) {
-                if(!item.lifecycle().equals("ACTIVE") && item.amount().compareTo(item.paid())>0) {
-                    repository.updateInstallment(item.id(),item.paid(),item.dueOn(),item.graceEndsOn(),item.lifecycle(),item.deferred(),item.paid().signum()>0?item.settledAt():null);
+                boolean closed=!schedule.lifecycle().equals("ACTIVE");
+                if((closed || !item.lifecycle().equals("ACTIVE")) && item.amount().compareTo(item.paid())>0) {
+                    // Une échéance soldée avant l'annulation reste active : son remboursement ne doit pas recréer de dette.
+                    repository.updateInstallment(item.id(),item.paid(),item.dueOn(),item.graceEndsOn(),
+                        closed && item.lifecycle().equals("ACTIVE")?schedule.lifecycle():item.lifecycle(),item.deferred(),item.paid().signum()>0?item.settledAt():null);
                     BigDecimal release=item.amount().subtract(item.paid());
                     if(schedule.lifecycle().equals("ACTIVE")) {
                         // A refund of a paid portion of a previous schedule reopens the same amount in the current schedule.
@@ -439,6 +451,7 @@ public class PaymentScheduleApplicationService {
                     new PaymentScheduleCommands.Adjustment(PaymentScheduleCommands.AdjustmentKind.CANCEL,null,null,null,null,List.of(),justification),actor));
             }
             var cancelled=enrollments.cancel(enrollment,clock.instant(),actor.username(),justification);
+            studentStatuses.enrollmentCancelled(school,enrollment.studentId(),actor.username());
             return new EnrollmentCancellation(cancelled,List.copyOf(schedules));
         });
     }

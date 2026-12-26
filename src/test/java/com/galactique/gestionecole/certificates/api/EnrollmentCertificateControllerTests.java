@@ -15,12 +15,15 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
@@ -45,16 +48,24 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import com.galactique.gestionecole.employees.application.EmployeeActor;
+import com.galactique.gestionecole.employees.domain.EmployeeRepository;
 import com.galactique.gestionecole.enrollments.application.EnrollmentApplicationService;
 import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
 import com.galactique.gestionecole.guardians.domain.GuardianRepository;
 import com.galactique.gestionecole.licenses.application.LicenseApplicationService;
 import com.galactique.gestionecole.licenses.domain.LicenseFeature;
+import com.galactique.gestionecole.positions.domain.PositionRepository;
 import com.galactique.gestionecole.schoolclasses.application.CreateSchoolClassCommand;
 import com.galactique.gestionecole.schoolclasses.application.SchoolCatalogApplicationService;
 import com.galactique.gestionecole.schoolclasses.domain.AcademicYearRepository;
 import com.galactique.gestionecole.students.domain.StudentRepository;
 import com.galactique.gestionecole.support.LicensedEstablishmentFixture;
+import com.galactique.gestionecole.tuition.application.TuitionFeeTypeProvisioningService;
+import com.galactique.gestionecole.tuition.application.TuitionPaymentRecorder;
+import com.galactique.gestionecole.tuition.domain.TuitionFee;
+import com.galactique.gestionecole.tuition.domain.TuitionFeeDraft;
+import com.galactique.gestionecole.tuition.domain.TuitionFeeType;
+import com.galactique.gestionecole.tuition.domain.TuitionRepository;
 
 import jakarta.mail.Message;
 import jakarta.mail.Multipart;
@@ -78,6 +89,11 @@ class EnrollmentCertificateControllerTests {
 	@Autowired StudentRepository students;
 	@Autowired EnrollmentApplicationService enrollments;
 	@Autowired GuardianRepository guardians;
+	@Autowired TuitionFeeTypeProvisioningService feeTypes;
+	@Autowired TuitionRepository tuition;
+	@Autowired TuitionPaymentRecorder payments;
+	@Autowired PositionRepository positions;
+	@Autowired EmployeeRepository employees;
 	@MockitoBean JavaMailSender mailSender;
 
 	@BeforeEach
@@ -96,7 +112,7 @@ class EnrollmentCertificateControllerTests {
 		assertEquals("%PDF", new String(pdf, 0, 4));
 		assertFalse(text(pdf).contains("Fait le"));
 
-		jdbc.update("UPDATE students SET enabled = FALSE WHERE id = ?", fixture.studentId());
+		jdbc.update("UPDATE students SET enabled = FALSE, status = 'ARCHIVED' WHERE id = ?", fixture.studentId());
 		mvc.perform(get(fixture.url() + "/pdf").with(admin(READ))).andExpect(status().isOk());
 		jdbc.update("UPDATE academic_years SET enabled = FALSE WHERE id = ?", fixture.yearId());
 		mvc.perform(get(fixture.url() + "/pdf").with(admin(READ))).andExpect(status().isNotFound());
@@ -193,6 +209,119 @@ class EnrollmentCertificateControllerTests {
 		verify(mailSender, never()).send(any(MimeMessage.class));
 	}
 
+	@Test
+	void deliversTheCertificateOnlyOnceTheRequiredFeeTypeIsSettled() throws Exception {
+		var fixture = fixture();
+		guardian(fixture.studentId(), "fee-" + UUID.randomUUID() + "@example.org");
+		feeTypes.provisionDefaults(fixture.schoolId());
+		// Seule l’inscription est exigée au départ : une scolarité impayée ne bloque pas.
+		fee(fixture, "SCOLARITE");
+		availability(fixture).andExpect(jsonPath("$.available").value(true)).andExpect(jsonPath("$.unpaidFeeTypes", hasSize(0)));
+
+		// Un frais défini après l’inscription est dû avant même d’être appliqué à l’élève.
+		var registration = fee(fixture, "INSCRIPTION");
+		assertBlocked(fixture, "Inscription");
+		UUID charge = tuition.saveCharge(registration, students.findByIdAndEstablishmentId(fixture.studentId(), fixture.schoolId()).orElseThrow()).id();
+		assertBlocked(fixture, "Inscription");
+		tuition.addPaymentMethodIfAbsent(fixture.schoolId(), "CASH", "Espèces");
+		pay(fixture, charge, "60");
+		assertBlocked(fixture, "Inscription");
+
+		pay(fixture, charge, "40");
+		availability(fixture).andExpect(jsonPath("$.available").value(true)).andExpect(jsonPath("$.reason").isEmpty());
+		mvc.perform(get(fixture.url() + "/pdf").with(admin(READ))).andExpect(status().isOk());
+		send(fixture, null).andExpect(status().isOk());
+	}
+
+	@Test
+	void letsEachSchoolChooseTheRequiredFeeTypes() throws Exception {
+		var fixture = fixture();
+		feeTypes.provisionDefaults(fixture.schoolId());
+		fee(fixture, "INSCRIPTION");
+		assertBlocked(fixture, "Inscription");
+
+		requireForCertificate(fixture, fixture.schoolId(), "INSCRIPTION", "false", "can_tuition_fee_type_read").andExpect(status().isForbidden());
+		requireForCertificate(fixture, fixture().schoolId(), "INSCRIPTION", "false", "can_tuition_fee_type_update").andExpect(status().isNotFound());
+		requireForCertificate(fixture, fixture.schoolId(), "INSCRIPTION", "null", "can_tuition_fee_type_update").andExpect(status().isBadRequest());
+		requireForCertificate(fixture, fixture.schoolId(), "INSCRIPTION", "false", "can_tuition_fee_type_update").andExpect(status().isOk())
+			.andExpect(jsonPath("$.system").value(true)).andExpect(jsonPath("$.certificateRequired").value(false));
+		availability(fixture).andExpect(jsonPath("$.available").value(true));
+
+		fee(fixture, "SCOLARITE");
+		requireForCertificate(fixture, fixture.schoolId(), "SCOLARITE", "true", "can_tuition_fee_type_update").andExpect(status().isOk());
+		assertBlocked(fixture, "Scolarité");
+		// Une école sans gestion des frais ne peut rien encaisser : elle n’exige rien.
+		var offer = licenses.createOffer("NO-TUITION-" + UUID.randomUUID().toString().substring(0, 8), "No tuition",
+			Set.of(LicenseFeature.SCHOOL_MANAGEMENT, LicenseFeature.STUDENT_RECORDS));
+		jdbc.update("UPDATE platform_licenses SET offer_id = ? WHERE establishment_id = ?", offer.id(), fixture.schoolId());
+		availability(fixture).andExpect(jsonPath("$.available").value(true));
+	}
+
+	@Test
+	void signsTheEmailedCertificateWithTheAdministratorInitials() throws Exception {
+		var fixture = fixture();
+		guardian(fixture.studentId(), "sig-" + UUID.randomUUID() + "@example.org");
+		UUID position = positions.save(fixture.schoolId(), "Direction", Set.of()).id();
+		employee(position, "Paul", "Personnel", Set.of("STAFF"));
+		UUID former = employee(position, "Zoé", "Ancienne", Set.of("ESTABLISHMENT_ADMIN"));
+		employees.disable(former);
+		employee(position, "Élise-Marie", "Ngo Bassa", Set.of("ESTABLISHMENT_ADMIN"));
+
+		send(fixture, null).andExpect(status().isOk());
+		var captor = ArgumentCaptor.forClass(MimeMessage.class);
+		verify(mailSender).send(captor.capture());
+		captor.getValue().saveChanges();
+		String sent = text(((Multipart) captor.getValue().getContent()).getBodyPart(1).getInputStream().readAllBytes());
+		assertTrue(sent.contains("Le chef d’établissement É.M.N.B."), sent);
+
+		// Le PDF téléchargé reste à signer et tamponner à la main.
+		String downloaded = text(mvc.perform(get(fixture.url() + "/pdf").with(admin(READ))).andReturn().getResponse().getContentAsByteArray());
+		assertTrue(downloaded.contains("(signature et cachet)"), downloaded);
+		assertFalse(downloaded.contains("É.M.N.B."), downloaded);
+	}
+
+	private void assertBlocked(Fixture fixture, String feeType) throws Exception {
+		availability(fixture).andExpect(jsonPath("$.available").value(false))
+			.andExpect(jsonPath("$.reason").value("REQUIRED_FEES_UNPAID"))
+			.andExpect(jsonPath("$.unpaidFeeTypes", containsInAnyOrder(feeType)));
+		mvc.perform(get(fixture.url() + "/pdf").with(admin(READ))).andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("REQUIRED_FEES_UNPAID"))
+			.andExpect(jsonPath("$.unpaidFeeTypes", containsInAnyOrder(feeType)));
+		guardian(fixture.studentId(), "blocked-" + UUID.randomUUID() + "@example.org");
+		send(fixture, null).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("REQUIRED_FEES_UNPAID"));
+		verify(mailSender, never()).send(any(MimeMessage.class));
+	}
+
+	private ResultActions availability(Fixture fixture) throws Exception {
+		mvc.perform(get(fixture.url()).with(admin("can_student_read"))).andExpect(status().isForbidden());
+		return mvc.perform(get(fixture.url()).with(admin(SEND))).andExpect(status().isOk());
+	}
+
+	private ResultActions requireForCertificate(Fixture fixture, UUID schoolId, String code, String required, String permission) throws Exception {
+		return mvc.perform(put("/api/v1/establishments/" + schoolId + "/tuition-fee-types/" + feeType(fixture, code).id()
+			+ "/certificate-requirement").with(admin(permission)).contentType(MediaType.APPLICATION_JSON)
+			.content("{\"required\":" + required + "}"));
+	}
+
+	private TuitionFeeType feeType(Fixture fixture, String code) {
+		return tuition.findFeeTypes(fixture.schoolId()).stream().filter(type -> type.code().equals(code)).findFirst().orElseThrow();
+	}
+
+	private TuitionFee fee(Fixture fixture, String code) {
+		var type = feeType(fixture, code);
+		return tuition.saveFee(new TuitionFeeDraft(fixture.schoolId(), fixture.yearId(), type.id(), type.code(), type.name(),
+			"Frais " + code, new BigDecimal("100"), "XAF", LocalDate.of(2026, 10, 31), List.of(), null));
+	}
+
+	private void pay(Fixture fixture, UUID charge, String amount) {
+		payments.record(fixture.schoolId(), fixture.studentId(), charge, new BigDecimal(amount), "CASH", null, "caisse");
+	}
+
+	private UUID employee(UUID position, String firstName, String lastName, Set<String> roles) {
+		String id = UUID.randomUUID().toString().substring(0, 8);
+		return employees.save("EMP-" + id, firstName, lastName, id + "@example.org", position, roles).id();
+	}
+
 	private static String text(byte[] pdf) throws Exception {
 		try (var reader = new PdfReader(pdf)) {
 			return new PdfTextExtractor(reader).getTextFromPage(1).replaceAll("[\\s\\u00A0]+", " ");
@@ -219,7 +348,7 @@ class EnrollmentCertificateControllerTests {
 		var schoolClass = catalog.createClass(school.id(), new CreateSchoolClassCommand("6", "Sixième", null), ACTOR);
 		var room = catalog.createClassroom(school.id(), year.id(), schoolClass.id(), "A", "Sixième A", 40, ACTOR);
 		var student = students.save(school.id(), "Ada", "Exemple", LocalDate.of(2015, 3, 5));
-		enrollments.createImported(school.id(), year.id(), student.id(), schoolClass.id(), room.id(), ACTOR);
+		enrollments.createImported(school.id(), year.id(), student.id(), schoolClass.id(), room.id(), null, ACTOR);
 		return new Fixture(school.id(), year.id(), student.id());
 	}
 

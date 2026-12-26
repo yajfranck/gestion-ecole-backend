@@ -6,6 +6,7 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -51,6 +52,7 @@ public class RefreshTokenService {
 		UserAccountEntity userAccount = userAccountJpaRepository
 			.findByUsernameIgnoreCase(authentication.getName())
 			.orElseThrow(InvalidRefreshTokenException::new);
+		userAccount.recordLogin(now);
 		return issuePair(authentication, userAccount.getId(), UUID.randomUUID(), now);
 	}
 
@@ -93,6 +95,16 @@ public class RefreshTokenService {
 		return tokenPair;
 	}
 
+	/** Révoque toute la session à laquelle appartient le jeton et retourne son compte ; un jeton inconnu est ignoré. */
+	@Transactional
+	public Optional<String> revoke(String presentedToken) {
+		return refreshTokenJpaRepository.findByTokenHashForUpdate(hashToken(presentedToken)).flatMap(token -> {
+			UUID userAccountId = token.getUserAccountId();
+			revokeFamily(token.getFamilyId(), Instant.now());
+			return userAccountJpaRepository.findById(userAccountId).map(UserAccountEntity::getUsername);
+		});
+	}
+
 	private IssuedTokenPair issuePair(Authentication authentication, UUID userAccountId, UUID familyId, Instant now) {
 		String rawToken = generateToken();
 		Instant expiresAt = now.plus(properties.refreshTokenTtl());
@@ -101,7 +113,8 @@ public class RefreshTokenService {
 		return new IssuedTokenPair(
 			jwtTokenService.issue(authentication),
 			rawToken,
-			properties.refreshTokenTtl().toSeconds());
+			properties.refreshTokenTtl().toSeconds(),
+			authentication.getName());
 	}
 
 	private String generateToken() {

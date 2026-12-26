@@ -103,7 +103,8 @@ public class PositionApplicationService {
 		for (Employee employee : employeeRepository.findAllByPositionId(updated.id())) {
 			if (employee.userAccountId() != null && employee.enabled()) {
 				securityAccountProvisioner.updateEmployeeRoles(
-					employee.userAccountId(), effectiveRoles(employee.directRoleCodes(), updated.roleCodes()));
+					employee.userAccountId(), effectiveRoles(employee.directRoleCodes(), updated.roleCodes()),
+					employeeRepository.findOtherActiveRoleCodes(employee.userAccountId(), employee.id()));
 			}
 		}
 		return updated;

@@ -39,6 +39,7 @@ import com.galactique.gestionecole.studentimports.domain.StudentImportError.Code
 import com.galactique.gestionecole.studentimports.domain.StudentImportRepository;
 import com.galactique.gestionecole.students.application.CreateStudentCommand;
 import com.galactique.gestionecole.students.application.StudentApplicationService;
+import com.galactique.gestionecole.subscriptions.application.SubscriptionQuotaService;
 
 import jakarta.validation.Validator;
 import jakarta.validation.constraints.Email;
@@ -74,6 +75,7 @@ class StudentImportWriter {
 	private final SchoolCalendarApplicationService calendar;
 	private final SchoolCatalogApplicationService catalog;
 	private final StudentImportRepository imports;
+	private final SubscriptionQuotaService subscriptionQuotas;
 	private final StudentImportPersistenceContext persistenceContext;
 	private final Validator validator;
 	private final Clock clock;
@@ -82,7 +84,8 @@ class StudentImportWriter {
 		EnrollmentApplicationService enrollments, EnrollmentRepository enrollmentRepository,
 		SchoolCalendarApplicationService calendar, SchoolCatalogApplicationService catalog,
 		StudentImportRepository imports, StudentImportPersistenceContext persistenceContext, Validator validator,
-		Clock clock) {
+		SubscriptionQuotaService subscriptionQuotas, Clock clock) {
+		this.subscriptionQuotas = subscriptionQuotas;
 		this.students = students;
 		this.guardians = guardians;
 		this.enrollments = enrollments;
@@ -98,18 +101,20 @@ class StudentImportWriter {
 	/** Le passage à l’état terminé est validé avec les élèves ; les invitations restent à envoyer par l’appelant. */
 	@Transactional
 	public Collection<PendingGuardianInvitation> write(StudentImport studentImport, List<StudentImportRow> rows,
-		EmployeeActor actor) {
+		String deferralApprovalReason, EmployeeActor actor) {
 		UUID establishmentId = studentImport.establishmentId();
 		UUID academicYearId = studentImport.academicYearId();
 		// Sérialise les imports et inscriptions d’une même année : les doublons et capacités contrôlés restent vrais.
 		calendar.lockYearForEnrollment(establishmentId, academicYearId, actor);
 		List<PreparedRow> prepared = prepare(establishmentId, academicYearId, rows, actor);
+		// Chaque ligne crée un élève : tout le fichier doit tenir dans le quota avant la première écriture.
+		subscriptionQuotas.requireEnrollmentCapacity(establishmentId, academicYearId, prepared.size());
 		Map<UUID, PendingGuardianInvitation> invitations = new LinkedHashMap<>();
 		// Les élèves existants, chargés pour repérer les doublons, n’ont plus à être suivis.
 		persistenceContext.flushAndClear();
 		int saved = 0;
 		for (PreparedRow row : prepared) {
-			save(establishmentId, academicYearId, row, invitations, actor);
+			save(establishmentId, academicYearId, row, invitations, deferralApprovalReason, actor);
 			// Hibernate recontrôle toutes les entités suivies avant chaque requête : leur nombre doit rester borné.
 			if (++saved % FLUSH_INTERVAL == 0) {
 				persistenceContext.flushAndClear();
@@ -121,11 +126,11 @@ class StudentImportWriter {
 	}
 
 	private void save(UUID establishmentId, UUID academicYearId, PreparedRow row,
-		Map<UUID, PendingGuardianInvitation> invitations, EmployeeActor actor) {
+		Map<UUID, PendingGuardianInvitation> invitations, String deferralApprovalReason, EmployeeActor actor) {
 		UUID studentId = students.create(establishmentId, row.student(), actor).id();
 		try {
 			enrollments.createImported(establishmentId, academicYearId, studentId, row.placement().schoolClassId(),
-				row.placement().classroomId(), actor);
+				row.placement().classroomId(), deferralApprovalReason, actor);
 		} catch (EnrollmentPaymentValidationException | EnrollmentPaymentConflictException exception) {
 			throw invalid(row.line(), StudentImportColumn.SCHOOL_CLASS, Code.PAYMENT_PLAN_CONFLICT,
 				"Les modalités de paiement des frais de cette classe exigent un choix ou un accord individuel : "

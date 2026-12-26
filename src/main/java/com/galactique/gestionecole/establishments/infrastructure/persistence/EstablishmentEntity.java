@@ -114,6 +114,10 @@ public class EstablishmentEntity {
 		this.enabled = false;
 	}
 
+	public void enable() {
+		this.enabled = true;
+	}
+
 	public void update(String code, String name, String city, Set<EstablishmentType> types) {
 		this.code = code;
 		this.name = name;

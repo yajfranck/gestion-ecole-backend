@@ -161,6 +161,29 @@ class PaymentScheduleControllerTests {
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM tuition_payments WHERE student_id=?",Integer.class,f.student()));
         assertEquals(new BigDecimal("300.00"),jdbc.queryForObject("SELECT amount FROM student_fee_charges WHERE student_id=?",BigDecimal.class,f.student()));
     }
+    @Autowired com.galactique.gestionecole.enrollments.domain.EnrollmentRepository enrolledStudents;
+    @Test void aFeeWithADeferralToApproveCanBeCreatedAndAppliedForEnrolledStudents() throws Exception {
+        var f=fixture();
+        UUID room=catalog.findClassrooms(f.school(),f.year(),f.classId(),ACTOR).getFirst().id();
+        enrolledStudents.save(f.school(),f.student(),f.year(),f.classId(),room,false,"admin-tech");
+        plan(f,deferred(true));
+        String apply=f.yearBase()+"/tuition-fees/"+f.fee()+"/apply";
+        mvc.perform(post(apply).with(admin("can_tuition_apply"))).andExpect(status().isBadRequest());
+        String reason=json.writeValueAsString(Map.of("deferralApprovalReason","Accord de la direction"));
+        mvc.perform(post(apply).with(admin("can_tuition_apply")).contentType(MediaType.APPLICATION_JSON).content(reason)).andExpect(status().isForbidden());
+        mvc.perform(post(apply).with(admin("can_tuition_apply","can_payment_schedule_override")).contentType(MediaType.APPLICATION_JSON).content(reason)).andExpect(status().isOk());
+        assertEquals("Accord de la direction",jdbc.queryForObject("SELECT reason FROM tuition_financial_events WHERE student_id=?",String.class,f.student()));
+
+        Map<String,Object> request=new LinkedHashMap<>();
+        request.put("name","Transport");request.put("amount",new BigDecimal("60"));request.put("currency","USD");request.put("dueDate","2027-01-15");
+        request.put("feeTypeId",f.type());request.put("paymentTerms",deferred(true));
+        String fees=f.yearBase()+"/tuition-fees";
+        mvc.perform(post(fees).with(admin("can_tuition_create","can_payment_plan_create")).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request))).andExpect(status().isBadRequest());
+        request.put("deferralApprovalReason","Accord écrit");
+        mvc.perform(post(fees).with(admin("can_tuition_create","can_payment_plan_create")).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request))).andExpect(status().isForbidden());
+        mvc.perform(post(fees).with(admin("can_tuition_create","can_payment_plan_create","can_payment_schedule_override")).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request))).andExpect(status().isCreated());
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM student_payment_schedules WHERE student_id=?",Integer.class,f.student()));
+    }
     @Test void fullScholarshipWaivesTheDepositAndIsAudited() throws Exception {
         var f=fixture();var plan=plan(f,depositPlan());var request=enrollment(f,plan,null);
         request.put("financialSelections",List.of(Map.of("feeId",f.fee(),"paymentPlanId",plan,"discountAmount",new BigDecimal("300"),"reason","Bourse complète")));
@@ -206,6 +229,103 @@ class PaymentScheduleControllerTests {
             .andExpect(jsonPath("$.totals[0].net").value(50)).andExpect(jsonPath("$.totals[0].paid").value(50)).andExpect(jsonPath("$.totals[0].remaining").value(0));
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM tuition_payments WHERE student_id=?",Integer.class,f.student()));
         assertTrue(catalog.findClassroomStatistics(f.school(),f.year(),ACTOR).values().stream().allMatch(s->s.enrolledStudentCount()==0));
+    }
+    private void cancel(Fixture f,String enrollment,String key) throws Exception {
+        mvc.perform(post(f.yearBase()+"/enrollments/"+enrollment+"/cancellation").with(financialAdmin()).header("Idempotency-Key",key)
+            .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Départ annoncé puis annulé\"}")).andExpect(status().isOk());
+    }
+    private ResultActions preview(Fixture f) throws Exception {
+        return mvc.perform(post(f.yearBase()+"/enrollment-finance/preview").with(financialAdmin()).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsString(Map.of("studentId",f.student(),"schoolClassId",f.classId())))).andExpect(status().isOk());
+    }
+    private ResultActions charges(Fixture f) throws Exception {
+        return mvc.perform(get(f.studentBase()+"/tuition-fees").with(admin("can_tuition_read"))).andExpect(status().isOk());
+    }
+    @Test void enrollingAgainAfterACancellationReopensTheDebtAndKeepsPreviousPaymentsAndHistory() throws Exception {
+        var f=fixture();var plan=plan(f,depositPlan());
+        String first=id(enroll(f,plan,"100"),"$.id");
+        cancel(f,first,"cancel-1");
+        charges(f).andExpect(jsonPath("$[0].amount").value(100)).andExpect(jsonPath("$[0].balance").value(0)).andExpect(jsonPath("$[0].closedByCancellation").value(true));
+        preview(f).andExpect(jsonPath("$.fees[0].locked").value(false)).andExpect(jsonPath("$.fees[0].calculation.net").value(300));
+
+        String second=id(enroll(f,plan,null),"$.id");
+        assertNotEquals(first,second);
+        mvc.perform(get(f.studentBase()+"/financial-summary").with(financialAdmin())).andExpect(status().isOk())
+            .andExpect(jsonPath("$.totals[0].net").value(300)).andExpect(jsonPath("$.totals[0].paid").value(100)).andExpect(jsonPath("$.totals[0].remaining").value(200))
+            .andExpect(jsonPath("$.schedules[0].schedule.enrollmentId").value(second)).andExpect(jsonPath("$.schedules[0].schedule.lifecycle").value("ACTIVE"));
+        charges(f).andExpect(jsonPath("$[0].closedByCancellation").value(false)).andExpect(jsonPath("$[0].nextDueDate").value("2026-12-15"));
+        var charge=UUID.fromString(charge(f));
+        assertEquals(new BigDecimal("300.00"),jdbc.queryForObject("SELECT SUM(amount) FROM student_payment_installments WHERE charge_id=?",BigDecimal.class,charge));
+        assertEquals(List.of("REOPENED"),jdbc.queryForList("SELECT kind FROM tuition_financial_events WHERE charge_id=? AND kind='REOPENED'",String.class,charge));
+        mvc.perform(get(f.yearBase()+"/enrollments").with(admin("can_enrollment_read","can_tuition_read"))).andExpect(status().isOk())
+            .andExpect(jsonPath("$",hasSize(2))).andExpect(jsonPath("$[0].status").value("CANCELLED")).andExpect(jsonPath("$[0].paymentStatus").isEmpty())
+            .andExpect(jsonPath("$[1].status").value("ACTIVE")).andExpect(jsonPath("$[1].paymentStatus").value("PARTIALLY_PAID"));
+        mvc.perform(get(f.yearBase()+"/enrollments").with(admin("can_enrollment_read"))).andExpect(jsonPath("$[1].paymentStatus").isEmpty());
+        mvc.perform(post(f.yearBase()+"/enrollments").with(financialAdmin()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(enrollment(f,plan,null))))
+            .andExpect(status().isConflict());
+
+        // Une seconde annulation suivie d'une réinscription reste cohérente, et le solde se règle normalement.
+        cancel(f,second,"cancel-2");enroll(f,plan,null);batch(f,"200","solde");
+        mvc.perform(get(f.studentBase()+"/financial-summary").with(financialAdmin())).andExpect(jsonPath("$.totals[0].net").value(300)).andExpect(jsonPath("$.totals[0].remaining").value(0));
+        assertEquals(3,jdbc.queryForObject("SELECT COUNT(*) FROM enrollments WHERE student_id=?",Integer.class,f.student()));
+    }
+    @Test void enrollingAgainStillRequiresTheMinimumThatPreviousPaymentsDoNotCover() throws Exception {
+        var f=fixture();var plan=plan(f,depositPlan());
+        var enrollment=enroll(f,plan,"75");String payment=id(enrollment,"$.payments[0].id");
+        cancel(f,id(enrollment,"$.id"),"cancel");
+        reverse(f,payment,"50","refund").andExpect(status().isCreated());
+        mvc.perform(post(f.yearBase()+"/enrollments").with(financialAdmin()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(enrollment(f,plan,null))))
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ENROLLMENT_PAYMENT_REQUIRED"));
+        enroll(f,plan,"50");
+        mvc.perform(get(f.studentBase()+"/financial-summary").with(financialAdmin())).andExpect(jsonPath("$.totals[0].net").value(300))
+            .andExpect(jsonPath("$.totals[0].paid").value(75)).andExpect(jsonPath("$.totals[0].remaining").value(225));
+    }
+    @Test void aChargeCancelledByHandStaysClosedWhenTheStudentEnrollsAgain() throws Exception {
+        var f=fixture();var plan=plan(f,deferred(false));String enrollment=id(enroll(f,plan,null),"$.id");
+        adjustment(f,charge(f),"manual",Map.of("kind","CANCEL","reason","Bourse complète")).andExpect(status().isOk());
+        cancel(f,enrollment,"cancel");enroll(f,plan,null);
+        charges(f).andExpect(jsonPath("$[0].amount").value(0)).andExpect(jsonPath("$[0].closedByCancellation").value(false));
+    }
+    @Test void overdueAmountNextDueDateAndReversalsAreExposedPerCharge() throws Exception {
+        var f=fixture();var plan=plan(f,depositPlan());String payment=id(enroll(f,plan,"75"),"$.payments[0].id");String charge=charge(f);
+        adjustment(f,charge,"plan",Map.of("kind","RESCHEDULE","reason","Accord","installments",List.of(
+            Map.of("label","Passée","amount",25,"dueOn","2026-11-01","graceDays",0),Map.of("label","Future","amount",200,"dueOn","2027-03-01","graceDays",0)))).andExpect(status().isOk());
+        charges(f).andExpect(jsonPath("$[0].overdue").value(true)).andExpect(jsonPath("$[0].overdueBalance").value(25)).andExpect(jsonPath("$[0].balance").value(225))
+            .andExpect(jsonPath("$[0].nextDueDate").value("2026-11-01")).andExpect(jsonPath("$[0].dueDate").value("2027-06-30"))
+            .andExpect(jsonPath("$[0].payments[0].reversedAmount").value(0));
+        reverse(f,payment,"30","part").andExpect(status().isCreated());
+        charges(f).andExpect(jsonPath("$[0].payments[0].reversedAmount").value(30)).andExpect(jsonPath("$[0].payments[0].amount").value(75));
+        mvc.perform(get(f.yearBase()+"/payments/"+payment+"/receipt").with(financialAdmin())).andExpect(status().isOk())
+            .andExpect(jsonPath("$.amountPaid").value(75)).andExpect(jsonPath("$.reversedAmount").value(30));
+        mvc.perform(get(f.studentBase()+"/financial-summary").with(financialAdmin())).andExpect(jsonPath("$.payments[0].reversedAmount").value(30));
+    }
+    private ResultActions payments(Fixture f,String query) throws Exception {
+        return mvc.perform(get(f.yearBase()+"/payments?"+query).with(admin("can_tuition_read")));
+    }
+    @Test void paymentHistoryIsFilteredTotalledAndPagedByTheServer() throws Exception {
+        var f=fixture();var plan=plan(f,depositPlan());String payment=id(enroll(f,plan,"75"),"$.payments[0].id");
+        batch(f,"25","a");batch(f,"50","b");reverse(f,payment,"30","part").andExpect(status().isCreated());
+        String number=students.findByIdAndEstablishmentId(f.student(),f.school()).orElseThrow().studentNumber();
+        LocalDate day=LocalDate.now(ZoneOffset.UTC);
+        for(String match:List.of("","search=sched","search=student schedule","search="+number,"schoolClassId="+f.classId(),"feeTypeId="+f.type(),
+            "from="+day.minusDays(1)+"&to="+day.plusDays(1),"from="+day.minusDays(1),"to="+day.plusDays(1))) {
+            payments(f,match).andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(3)).andExpect(jsonPath("$.totals[0].received").value(150))
+                .andExpect(jsonPath("$.totals[0].reversed").value(30));
+        }
+        for(String none:List.of("search=%","search=zzz","schoolClassId="+UUID.randomUUID(),"feeTypeId="+UUID.randomUUID(),"from="+day.plusDays(2),"to="+day.minusDays(2))) {
+            payments(f,none).andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0)).andExpect(jsonPath("$.totals",hasSize(0)));
+        }
+        payments(f,"size=2&page=1").andExpect(jsonPath("$.content",hasSize(1))).andExpect(jsonPath("$.last").value(true)).andExpect(jsonPath("$.totalPages").value(2));
+        payments(f,"search=sched").andExpect(jsonPath("$.content[0].schoolClassName").value("Sixième")).andExpect(jsonPath("$.content[0].feeName").value("Annual tuition"))
+            .andExpect(jsonPath("$.content[0].paymentMethodName").value("Espèces"));
+        // Deux inscriptions la même année ne dupliquent pas les versements.
+        cancel(f,jdbc.queryForObject("SELECT id FROM enrollments WHERE student_id=?",UUID.class,f.student()).toString(),"cancel");enroll(f,plan,null);
+        payments(f,"schoolClassId="+f.classId()).andExpect(jsonPath("$.totalElements").value(3));
+        for(String invalid:List.of("size=0","size=101","page=-1","from=x","from=2026-12-04&to=2026-12-01","search="+"a".repeat(101))) { payments(f,invalid).andExpect(status().isBadRequest()); }
+        mvc.perform(get(f.yearBase()+"/payments").with(admin("can_payment_receipt_read"))).andExpect(status().isForbidden());
+        var other=fixture();
+        mvc.perform(get(other.base()+"/school-years/"+f.year()+"/payments").with(admin("can_tuition_read"))).andExpect(status().isNotFound());
+        mvc.perform(get(other.yearBase()+"/payments").with(admin("can_tuition_read"))).andExpect(jsonPath("$.totalElements").value(0));
     }
     @Test void overpaymentCreatesCreditWhichCanBeUsedAndRefundedWithoutDoubleCollection() throws Exception {
         var f=fixture();var plan=plan(f,deferred(false));enroll(f,plan,null);
@@ -267,7 +387,9 @@ class PaymentScheduleControllerTests {
         adjustment(f,charge(f),"waive",Map.of("kind","WAIVE","reason","Exonération du solde")).andExpect(status().isOk());
         reverse(f,payment,"50","refund").andExpect(status().isCreated());
         String after=mvc.perform(get(url).with(financialAdmin())).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        assertEquals(original,after);
+        // Le montant remboursé est signalé ; tout ce qui décrit le versement d'origine reste inchangé.
+        assertTrue(original.contains("\"reversedAmount\":0"));assertTrue(after.contains("\"reversedAmount\":50"));
+        assertEquals(original.replaceAll("\"reversedAmount\":[0-9.]+",""),after.replaceAll("\"reversedAmount\":[0-9.]+",""));
     }
     @Test void legacyPaymentRouteSupportsAnOptionalIdempotencyKey() throws Exception {
         var f=fixture();var plan=plan(f,deferred(false));enroll(f,plan,null);

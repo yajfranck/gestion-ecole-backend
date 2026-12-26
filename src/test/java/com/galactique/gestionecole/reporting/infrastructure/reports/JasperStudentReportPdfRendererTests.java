@@ -63,12 +63,14 @@ class JasperStudentReportPdfRendererTests {
 				"12/12/2026 07:45", "Africa/Douala",
 				"classe sélectionnée", "2 élève(s)",
 				"STU-00000001", "Élodie", "N'Djamé", "Awa", "Diallo",
-				"6ème A", "Salle 12", "Scolarité", "XAF",
-				"120 000,00", "45 000,50", "74 999,50",
+				"6ème A", "Salle 12", "Scolarité", "FCFA",
+				"120 000", "45 000,50", "74 999,50",
 				"Partiel", "Payé", "Oui",
-				"TOTAUX PAR DEVISE", "240 000,00", "149 999,00" }) {
+				"TOTAUX PAR DEVISE", "240 000", "149 999" }) {
 				assertTrue(text.contains(expected), () -> "Contenu manquant : " + expected + "\n" + text);
 			}
+			assertFalse(text.contains("000,00"), () -> "Décimales inutiles\n" + text);
+			assertFalse(text.contains("XAF"), () -> "Code de devise brut imprimé\n" + text);
 			// Les codes bruts ne doivent pas fuiter dans un document destiné à être lu.
 			assertFalse(text.contains("PARTIALLY_PAID"), () -> "Code d'état brut imprimé\n" + text);
 		} finally {

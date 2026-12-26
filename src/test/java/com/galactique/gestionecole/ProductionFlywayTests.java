@@ -20,6 +20,9 @@ import com.galactique.gestionecole.security.infrastructure.persistence.RoleJpaRe
 	"spring.datasource.driver-class-name=org.h2.Driver",
 	"spring.jpa.hibernate.ddl-auto=validate",
 	"spring.flyway.locations=classpath:db/migration",
+	"app.invitations.scheme=https",
+	"app.invitations.host=school.example.org",
+	"app.invitations.port=443",
 	"security.jwt.secret=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 })
 @ActiveProfiles("production")
@@ -29,8 +32,8 @@ class ProductionFlywayTests {
 
 	@Test
 	void appliesAllProductionMigrations() {
-		assertEquals(29, flyway.info().applied().length);
-		assertEquals("30", flyway.info().current().getVersion().toString());
+		assertEquals(42, flyway.info().applied().length);
+		assertEquals("43", flyway.info().current().getVersion().toString());
 	}
 
 	@Autowired
@@ -63,7 +66,8 @@ class ProductionFlywayTests {
 		var permissions = adminRole.getPermissions().stream().map(permission -> permission.getCode())
 			.collect(java.util.stream.Collectors.toSet());
 		assertTrue(permissions.containsAll(java.util.Set.of("can_establishment_onboard", "can_establishment_read",
-			"can_dashboard_read", "can_license_offer_read", "can_platform_role_update", "can_permission_read")));
+			"can_dashboard_read", "can_license_offer_read", "can_platform_role_update", "can_permission_read",
+			"can_platform_audit_event_read")));
 		assertFalse(permissions.contains("ADMIN_ACCESS"));
 		assertEquals(1, jdbcTemplate.queryForObject("""
 			SELECT COUNT(*) FROM security_role_scopes scope
@@ -79,7 +83,10 @@ class ProductionFlywayTests {
 			.collect(java.util.stream.Collectors.toSet());
 		assertTrue(permissionCodes.containsAll(java.util.Set.of(
 			"can_role_read", "can_role_create", "can_role_update", "can_permission_read", "can_enrollment_update",
-			"can_timetable_read", "can_timetable_create", "can_timetable_update", "can_timetable_delete", "can_timetable_copy", "can_school_year_rollover")));
+			"can_timetable_read", "can_timetable_create", "can_timetable_update", "can_timetable_delete", "can_timetable_copy", "can_school_year_rollover",
+			"can_campus_read", "can_campus_create", "can_campus_update", "can_campus_delete", "can_student_status_update",
+			"can_audit_event_read")));
+		assertFalse(permissionCodes.contains("can_platform_audit_event_read"));
 	}
 
 	@Test

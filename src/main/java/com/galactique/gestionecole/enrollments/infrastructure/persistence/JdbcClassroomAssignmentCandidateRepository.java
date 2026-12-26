@@ -1,9 +1,9 @@
 package com.galactique.gestionecole.enrollments.infrastructure.persistence;
 
+import com.galactique.gestionecole.shared.ResultPage;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
-import java.util.Locale;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -50,11 +50,12 @@ public class JdbcClassroomAssignmentCandidateRepository implements ClassroomAssi
 		}
 		if (search != null) {
 			// Les jokers saisis sont recherchés littéralement, comme dans la recherche des élèves.
-			parameters.addValue("pattern", "%" + search.toLowerCase(Locale.ROOT)
-				.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
+			parameters.addValue("pattern", ResultPage.pattern(search));
 			from.append("""
-				 AND (LOWER(s.first_name || ' ' || s.last_name) LIKE :pattern ESCAPE '!'
-					OR LOWER(s.last_name || ' ' || s.first_name) LIKE :pattern ESCAPE '!'
+				 AND (""" + ResultPage.FOLD + "s.first_name || ' ' || s.last_name" + ResultPage.UNFOLD + """
+					 LIKE :pattern ESCAPE '!'
+					OR """ + ResultPage.FOLD + "s.last_name || ' ' || s.first_name" + ResultPage.UNFOLD + """
+					 LIKE :pattern ESCAPE '!'
 					OR LOWER(s.student_number) LIKE :pattern ESCAPE '!')
 				""");
 		}

@@ -8,13 +8,17 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -24,6 +28,8 @@ import tools.jackson.databind.ObjectMapper;
 import com.galactique.gestionecole.tuition.domain.PaymentPlanTerms;
 import com.galactique.gestionecole.tuition.domain.PaymentScheduleRepository;
 import com.galactique.gestionecole.tuition.application.TuitionNotFoundException;
+
+import com.galactique.gestionecole.enrollments.application.EnrollmentPaymentStatus;
 
 @Repository
 public class JdbcPaymentScheduleRepository implements PaymentScheduleRepository {
@@ -108,6 +114,71 @@ public class JdbcPaymentScheduleRepository implements PaymentScheduleRepository 
     @Override public List<Installment> installments(UUID school, UUID student, UUID charge) {
         return jdbc.query(INSTALLMENTS + "WHERE i.establishment_id=? AND i.student_id=? AND i.charge_id=? ORDER BY i.installment_order,i.created_at,i.id", installmentMapper, school, student, charge);
     }
+    private void eachCharge(String sql, UUID school, Collection<UUID> charges, Map<String, Object> extra, RowCallbackHandler handler) {
+        for (var ids : IdBatches.of(charges)) {
+            named.query(sql, new MapSqlParameterSource(extra).addValue("school", school).addValue("charges", ids), handler);
+        }
+    }
+    @Override public Map<UUID, BigDecimal> paidByCharge(UUID school, Collection<UUID> charges) {
+        Map<UUID, BigDecimal> result = new HashMap<>();
+        eachCharge("SELECT charge_id,SUM(net_amount) AS paid FROM tuition_net_payments WHERE establishment_id=:school AND charge_id IN (:charges) GROUP BY charge_id",
+            school, charges, Map.of(), rs -> { result.put(uuid(rs,"charge_id"), rs.getBigDecimal("paid")); });
+        return result;
+    }
+    @Override public Map<UUID, String> lifecycleByCharge(UUID school, Collection<UUID> charges) {
+        Map<UUID, String> result = new HashMap<>();
+        eachCharge("SELECT charge_id,lifecycle FROM student_payment_schedules WHERE establishment_id=:school AND charge_id IN (:charges)",
+            school, charges, Map.of(), rs -> { result.put(uuid(rs,"charge_id"), rs.getString("lifecycle")); });
+        return result;
+    }
+    @Override public Map<UUID, List<Installment>> installmentsByCharge(UUID school, Collection<UUID> charges) {
+        Map<UUID, List<Installment>> result = new HashMap<>();
+        eachCharge(INSTALLMENTS + "WHERE i.establishment_id=:school AND i.charge_id IN (:charges) ORDER BY i.installment_order,i.created_at,i.id",
+            school, charges, Map.of(), rs -> { result.computeIfAbsent(uuid(rs,"charge_id"), key -> new ArrayList<>()).add(installmentMapper.mapRow(rs, 0)); });
+        return result;
+    }
+    /** Même règle que {@link Installment#overdue(LocalDate)}. */
+    @Override public Map<UUID, DueState> dueStates(UUID school, Collection<UUID> charges, LocalDate today) {
+        Map<UUID, DueState> result = new HashMap<>();
+        eachCharge("SELECT charge_id,SUM(CASE WHEN grace_ends_on<:today THEN remaining ELSE 0 END) AS overdue,MIN(due_on) AS next_due FROM tuition_installment_balances WHERE establishment_id=:school AND charge_id IN (:charges) AND lifecycle='ACTIVE' AND remaining>0 GROUP BY charge_id",
+            school, charges, Map.of("today", today), rs -> { result.put(uuid(rs,"charge_id"), new DueState(rs.getBigDecimal("overdue"), rs.getObject("next_due", LocalDate.class))); });
+        return result;
+    }
+    @Override public Map<UUID, BigDecimal> reversedByPayment(UUID school, Collection<UUID> charges) {
+        Map<UUID, BigDecimal> result = new HashMap<>();
+        eachCharge("SELECT payment_id,SUM(amount) AS reversed FROM tuition_payment_reversals WHERE establishment_id=:school AND charge_id IN (:charges) GROUP BY payment_id",
+            school, charges, Map.of(), rs -> { result.put(uuid(rs,"payment_id"), rs.getBigDecimal("reversed")); });
+        return result;
+    }
+    /** L'annulation d'une inscription trace une opération par créance qu'elle ferme : une créance annulée à la main n'en a pas. */
+    @Override public Set<UUID> closedByEnrollmentCancellation(UUID school, Collection<UUID> charges) {
+        Set<UUID> result = new HashSet<>();
+        eachCharge("""
+            SELECT DISTINCT s.charge_id FROM student_payment_schedules s
+            JOIN enrollments e ON e.student_id=s.student_id AND e.establishment_id=s.establishment_id
+                AND e.academic_year_id=s.academic_year_id AND e.status='CANCELLED' AND (s.enrollment_id IS NULL OR s.enrollment_id=e.id)
+            JOIN tuition_financial_operations o ON o.establishment_id=s.establishment_id
+                AND o.idempotency_key=CONCAT('cancel-',CAST(e.id AS VARCHAR(36)),'-',CAST(s.charge_id AS VARCHAR(36)))
+            WHERE s.establishment_id=:school AND s.charge_id IN (:charges) AND s.lifecycle='CANCELLED'
+            """, school, charges, Map.of(), rs -> { result.add(uuid(rs,"charge_id")); });
+        return result;
+    }
+    @Override public void reopenSchedule(Schedule schedule) {
+        update("UPDATE student_payment_schedules SET enrollment_id=?,plan_id=?,legacy=?,gross_amount=?,discount_amount=?,minimum_at_enrollment=?,terms_snapshot=?,lifecycle=?,created_at=?,created_by=? WHERE charge_id=?",
+            schedule.enrollmentId(), schedule.planId(), schedule.legacy(), schedule.grossAmount(), schedule.discountAmount(), schedule.minimumAtEnrollment(),
+            write(schedule.terms()), schedule.lifecycle(), schedule.createdAt(), schedule.createdBy(), schedule.chargeId());
+    }
+    @Override public Map<UUID, EnrollmentPaymentStatus> paymentStatuses(UUID school, UUID year) {
+        Map<UUID, EnrollmentPaymentStatus> result = new HashMap<>();
+        jdbc.query("""
+            SELECT c.student_id,SUM(CASE WHEN c.amount>COALESCE(p.paid,0) THEN 1 ELSE 0 END) AS open_charges,SUM(COALESCE(p.paid,0)) AS paid
+            FROM student_fee_charges c LEFT JOIN (SELECT charge_id,SUM(net_amount) AS paid FROM tuition_net_payments
+                WHERE establishment_id=? GROUP BY charge_id) p ON p.charge_id=c.id
+            WHERE c.establishment_id=? AND c.academic_year_id=? GROUP BY c.student_id
+            """, rs -> { result.put(uuid(rs,"student_id"), rs.getLong("open_charges")==0 ? EnrollmentPaymentStatus.PAID
+                : rs.getBigDecimal("paid").signum()>0 ? EnrollmentPaymentStatus.PARTIALLY_PAID : EnrollmentPaymentStatus.UNPAID); }, school, school, year);
+        return result;
+    }
     @Override public List<Installment> installments(UUID school, UUID year, Filter filter) {
         var parameters = new MapSqlParameterSource().addValue("school", school).addValue("year", year);
         StringBuilder where = new StringBuilder(" WHERE i.establishment_id=:school AND c.academic_year_id=:year");
@@ -175,8 +246,8 @@ public class JdbcPaymentScheduleRepository implements PaymentScheduleRepository 
     @Override public void credit(Credit c) {
         update("INSERT INTO tuition_credit_entries(id,establishment_id,student_id,currency,amount,kind,receipt_number,reason,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",c.id(),c.establishmentId(),c.studentId(),c.currency(),c.amount(),c.kind(),c.receiptNumber(),c.reason(),c.createdBy(),c.createdAt());
     }
-    @Override public boolean renewal(UUID school, UUID student, UUID currentEnrollment) {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM enrollments WHERE establishment_id=? AND student_id=? AND id<>?",Long.class,school,student,currentEnrollment)>0;
+    @Override public boolean renewal(UUID school, UUID student, UUID currentEnrollment, UUID year) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM enrollments WHERE establishment_id=? AND student_id=? AND id<>? AND NOT (status='CANCELLED' AND academic_year_id=?)",Long.class,school,student,currentEnrollment,year)>0;
     }
     @Override public ReminderSettings reminderSettings(UUID school) {
         return first(jdbc.query("SELECT * FROM tuition_reminder_settings WHERE establishment_id=?",settingsMapper,school))

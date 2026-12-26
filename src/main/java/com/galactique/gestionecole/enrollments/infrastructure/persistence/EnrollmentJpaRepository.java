@@ -17,7 +17,7 @@ public interface EnrollmentJpaRepository extends JpaRepository<EnrollmentEntity,
         @org.springframework.data.repository.query.Param("year") UUID year,
         @org.springframework.data.repository.query.Param("students") java.util.Collection<UUID> students);
 	Optional<EnrollmentEntity> findByIdAndEstablishmentIdAndAcademicYearId(UUID id, UUID establishmentId, UUID academicYearId);
-	boolean existsByStudentIdAndAcademicYearId(UUID studentId, UUID academicYearId);
+	boolean existsByStudentIdAndAcademicYearIdAndStatus(UUID studentId, UUID academicYearId, String status);
 	long countByClassroomIdAndStatus(UUID classroomId, String status);
 
 	List<EnrollmentEntity> findAllByEstablishmentIdAndAcademicYearIdOrderByCreatedAtAsc(
@@ -26,9 +26,7 @@ public interface EnrollmentJpaRepository extends JpaRepository<EnrollmentEntity,
 	List<EnrollmentEntity> findAllByEstablishmentIdAndAcademicYearIdAndSchoolClassIdOrderByCreatedAtAsc(
 		UUID establishmentId, UUID academicYearId, UUID schoolClassId);
 
-	Optional<EnrollmentEntity> findByStudentIdAndAcademicYearId(UUID studentId, UUID academicYearId);
-
-	Optional<EnrollmentEntity> findByEstablishmentIdAndAcademicYearIdAndStudentId(
+	List<EnrollmentEntity> findAllByEstablishmentIdAndAcademicYearIdAndStudentIdOrderByCreatedAtDesc(
 		UUID establishmentId, UUID academicYearId, UUID studentId);
 
 	Optional<EnrollmentEntity> findByIdAndEstablishmentId(UUID id, UUID establishmentId);

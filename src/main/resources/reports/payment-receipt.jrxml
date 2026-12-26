@@ -16,6 +16,7 @@
   <parameter name="ChargeAmount" class="java.lang.String"/>
   <parameter name="Balance" class="java.lang.String"/>
   <parameter name="DueDate" class="java.lang.String"/>
+  <parameter name="Notice" class="java.lang.String"/>
   <detail><band height="520">
     <element kind="rectangle" uuid="c33a6ac9-fa4d-48a0-95f6-b369feb59e35" x="0" y="0" width="372" height="3" mode="Opaque" backcolor="#1F4D3D" forecolor="#1F4D3D"><pen lineWidth="0.0"/></element>
     <element kind="textField" uuid="37bbf919-8780-45a8-bd45-6f97390ad3f9" x="0" y="14" width="254" height="42" style="Base" fontSize="16.0" bold="true" forecolor="#263C33" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA[$P{SchoolName}]]></expression></element>
@@ -24,7 +25,8 @@
     <element kind="textField" uuid="489f6702-b115-4000-9f37-307174288c4a" x="78" y="62" width="294" height="13" style="Base" fontSize="8.0" bold="false" forecolor="#263C33" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA[$P{SchoolCode} + "  |  Année " + $P{AcademicYear}]]></expression></element>
     <element kind="rectangle" uuid="0cc8e658-8ff5-45cf-af21-72495acc22cd" x="0" y="86" width="372" height="1" mode="Opaque" backcolor="#DCE5DF" forecolor="#DCE5DF"><pen lineWidth="0.0"/></element>
     <element kind="textField" uuid="ffdf5ae1-934b-4bbc-8022-e8344721c28c" x="0" y="98" width="372" height="13" style="Base" fontSize="8.0" bold="false" forecolor="#63756C" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA["NUMÉRO DU REÇU"]]></expression></element>
-    <element kind="textField" uuid="5c8527e6-62a1-47f3-a0d8-712bce4391da" x="0" y="113" width="372" height="20" style="Base" fontSize="13.0" bold="true" forecolor="#263C33" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA[$P{ReceiptNumber}]]></expression></element>
+    <element kind="textField" uuid="5c8527e6-62a1-47f3-a0d8-712bce4391da" x="0" y="113" width="180" height="20" style="Base" fontSize="13.0" bold="true" forecolor="#263C33" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA[$P{ReceiptNumber}]]></expression></element>
+    <element kind="textField" uuid="4e0f6a52-3c1b-4d0e-9a77-1b2f5c8d9e10" x="188" y="111" width="184" height="22" mode="Opaque" backcolor="#FBE9E7" style="Base" fontSize="8.0" bold="true" forecolor="#9B1C1C" hTextAlign="Center" vTextAlign="Middle" textAdjust="ScaleFont"><printWhenExpression><![CDATA[$P{Notice} != null]]></printWhenExpression><expression><![CDATA[$P{Notice}]]></expression></element>
     <element kind="rectangle" uuid="5d653bb7-7828-4625-88b7-58c7d48a8e6f" x="0" y="143" width="372" height="67" mode="Opaque" backcolor="#F1F6F2" forecolor="#F1F6F2"><pen lineWidth="0.0"/></element>
     <element kind="textField" uuid="2eac4efe-149f-4d09-806f-99205fa96d38" x="12" y="151" width="348" height="13" style="Base" fontSize="8.0" bold="false" forecolor="#63756C" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA["ÉLÈVE"]]></expression></element>
     <element kind="textField" uuid="414736e1-68e0-4501-8d15-bfb99cab3648" x="12" y="167" width="348" height="25" style="Base" fontSize="11.0" bold="true" forecolor="#263C33" hTextAlign="Left" textAdjust="ScaleFont"><expression><![CDATA[$P{StudentName}]]></expression></element>

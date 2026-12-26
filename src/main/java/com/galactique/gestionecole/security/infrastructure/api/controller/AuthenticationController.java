@@ -2,6 +2,7 @@ package com.galactique.gestionecole.security.infrastructure.api.controller;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -13,6 +14,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.galactique.gestionecole.audit.application.AuditRequestContext;
+import com.galactique.gestionecole.security.application.AuthorizationResolver;
 import com.galactique.gestionecole.security.infrastructure.api.dto.LoginRequest;
 import com.galactique.gestionecole.security.infrastructure.api.dto.RefreshTokenRequest;
 import com.galactique.gestionecole.security.infrastructure.api.dto.TokenResponse;
@@ -22,6 +25,7 @@ import com.galactique.gestionecole.security.infrastructure.jwt.JwtToken;
 import com.galactique.gestionecole.security.infrastructure.jwt.RefreshTokenService;
 
 import jakarta.validation.Valid;
+import com.galactique.gestionecole.security.infrastructure.security.LoginAttemptLimiter;
 
 @RestController
 @RequestMapping("/api/v1")
@@ -30,10 +34,15 @@ public class AuthenticationController {
 
 	private final AuthenticationManager authenticationManager;
 	private final RefreshTokenService refreshTokenService;
+	private final AuthorizationResolver authorizations;
+	private final LoginAttemptLimiter loginAttempts;
 
-	public AuthenticationController(AuthenticationManager authenticationManager, RefreshTokenService refreshTokenService) {
+	public AuthenticationController(AuthenticationManager authenticationManager, RefreshTokenService refreshTokenService,
+		AuthorizationResolver authorizations, LoginAttemptLimiter loginAttempts) {
 		this.authenticationManager = authenticationManager;
 		this.refreshTokenService = refreshTokenService;
+		this.authorizations = authorizations;
+		this.loginAttempts = loginAttempts;
 	}
 
 	/** Authentifie un utilisateur et émet une paire de jetons. */
@@ -41,14 +50,25 @@ public class AuthenticationController {
 	public ResponseEntity<TokenResponse> login(@Valid @RequestBody LoginRequest request) {
 		String safeLogin = request.login().replaceAll("\\p{Cntrl}", "?");
 		logger.debug("Login attempt for identifier '{}'", safeLogin);
+		var blockedFor = loginAttempts.blockedFor(request.login());
+		if (blockedFor.isPresent()) {
+			AuditRequestContext.describe("LOGIN_BLOCKED", null);
+			logger.warn("Login temporarily blocked after repeated failures");
+			return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+				.header(HttpHeaders.RETRY_AFTER, String.valueOf(blockedFor.get().toSeconds() + 1)).build();
+		}
 
 		try {
 			Authentication authentication = authenticationManager.authenticate(
 				UsernamePasswordAuthenticationToken.unauthenticated(request.login(), request.password()));
 			IssuedTokenPair tokenPair = refreshTokenService.issueFor(authentication);
+			loginAttempts.reset(request.login());
+			AuditRequestContext.describe("LOGIN_SUCCEEDED", tokenPair.username());
 			logger.debug("Login succeeded for identifier '{}'", safeLogin);
 			return ResponseEntity.ok(toResponse(tokenPair));
 		} catch (AuthenticationException exception) {
+			AuditRequestContext.describe("LOGIN_FAILED", null);
+			loginAttempts.recordFailure(request.login());
 			logger.warn("Login rejected ({})", exception.getClass().getSimpleName());
 			logger.debug("Login rejected for identifier '{}'", safeLogin);
 			return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
@@ -66,6 +86,13 @@ public class AuthenticationController {
 		}
 	}
 
+	/** Met fin à la session côté serveur. La réponse ne révèle pas si le jeton était connu. */
+	@PostMapping("/logout")
+	public ResponseEntity<Void> logout(@Valid @RequestBody RefreshTokenRequest request) {
+		AuditRequestContext.describe("LOGOUT", refreshTokenService.revoke(request.refreshToken()).orElse(null));
+		return ResponseEntity.noContent().build();
+	}
+
 	private TokenResponse toResponse(IssuedTokenPair tokenPair) {
 		JwtToken accessToken = tokenPair.accessToken();
 		return new TokenResponse(
@@ -73,6 +100,7 @@ public class AuthenticationController {
 			"Bearer",
 			accessToken.expiresInSeconds(),
 			tokenPair.refreshToken(),
-			tokenPair.refreshExpiresInSeconds());
+			tokenPair.refreshExpiresInSeconds(),
+			authorizations.snapshot(tokenPair.username()));
 	}
 }

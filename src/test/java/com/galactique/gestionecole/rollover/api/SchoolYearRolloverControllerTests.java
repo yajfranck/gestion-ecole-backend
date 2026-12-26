@@ -227,7 +227,7 @@ class SchoolYearRolloverControllerTests {
 			.andExpect(jsonPath("$.fees", hasSize(0)));
 		request(f, List.of(f.roomId()), "").andExpect(status().isForbidden());
 		assertEquals(1, classCount(f.school()));
-		accounts.updateEmployeeRoles(f.account(), Set.of("STAFF"));
+		accounts.updateEmployeeRoles(f.account(), Set.of("STAFF"), Set.of());
 		mvc.perform(get(f.url()).with(currentToken(f.email()))).andExpect(status().isForbidden());
 		var g = fixture();
 		jdbc.update("UPDATE platform_licenses SET suspended_at=CURRENT_TIMESTAMP WHERE establishment_id=?", g.school());

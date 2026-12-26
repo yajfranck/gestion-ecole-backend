@@ -6,7 +6,14 @@ import java.util.Objects;
 import java.util.UUID;
 
 public record Classroom(UUID id, UUID establishmentId, UUID academicYearId, UUID schoolClassId,
-	String code, String name, int maxStudents, boolean enabled, Instant createdAt, Instant updatedAt) {
+	String code, String name, int maxStudents, boolean enabled, Instant createdAt, Instant updatedAt,
+	UUID campusId) {
+	/** Salle sans campus. */
+	public Classroom(UUID id, UUID establishmentId, UUID academicYearId, UUID schoolClassId, String code, String name,
+		int maxStudents, boolean enabled, Instant createdAt, Instant updatedAt) {
+		this(id, establishmentId, academicYearId, schoolClassId, code, name, maxStudents, enabled, createdAt, updatedAt, null);
+	}
+
 	public Classroom {
 		Objects.requireNonNull(id);
 		Objects.requireNonNull(establishmentId);

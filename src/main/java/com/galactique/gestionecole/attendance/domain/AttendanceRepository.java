@@ -15,5 +15,9 @@ public interface AttendanceRepository {
 	AttendanceRecord update(AttendanceRecord current, AttendanceStatus status,
 		boolean absenceJustified, String comment, String parentComment, String username);
 
-	List<AttendanceRecord> findByEnrollmentIdAndDateRange(UUID enrollmentId, LocalDate from, LocalDate to);
+	/** Du pointage le plus récent au plus ancien. */
+	com.galactique.gestionecole.shared.ResultPage<AttendanceRecord> findPageByEnrollmentIdsAndDateRange(List<UUID> enrollmentIds,
+		LocalDate from, LocalDate to, int page, int size);
+
+	List<AttendanceRecord> findByEnrollmentIdsAndDateRange(List<UUID> enrollmentIds, LocalDate from, LocalDate to);
 }

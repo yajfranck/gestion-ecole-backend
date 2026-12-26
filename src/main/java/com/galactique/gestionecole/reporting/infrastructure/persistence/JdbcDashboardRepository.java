@@ -77,6 +77,7 @@ public class JdbcDashboardRepository implements DashboardRepository {
 		return jdbc.queryForObject("""
 			SELECT COALESCE(SUM(CASE WHEN a.status = 'PRESENT' THEN 1 ELSE 0 END), 0) AS present,
 			 COALESCE(SUM(CASE WHEN a.status = 'ABSENT' THEN 1 ELSE 0 END), 0) AS absent,
+			 COALESCE(SUM(CASE WHEN a.status = 'LATE' THEN 1 ELSE 0 END), 0) AS late,
 			 COALESCE(SUM(CASE WHEN a.status = 'ABSENT' AND a.absence_justified = TRUE THEN 1 ELSE 0 END), 0) AS justified
 			FROM attendance_records a JOIN enrollments e ON e.id = a.enrollment_id
 			JOIN students s ON s.id = e.student_id AND s.enabled = TRUE
@@ -84,7 +85,8 @@ public class JdbcDashboardRepository implements DashboardRepository {
 			WHERE e.establishment_id = :school AND e.academic_year_id = :year AND a.attendance_date = :date
 			""", parameters(establishmentId, academicYearId).addValue("date", date), (rs, row) ->
 				new Dashboard.AttendanceSummary(date, rs.getLong("present"), rs.getLong("absent"),
-					rs.getLong("justified"), Math.max(0, enrollments - rs.getLong("present") - rs.getLong("absent"))));
+					rs.getLong("justified"), rs.getLong("late"),
+					Math.max(0, enrollments - rs.getLong("present") - rs.getLong("absent") - rs.getLong("late"))));
 	}
 
 	@Override

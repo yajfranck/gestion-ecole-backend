@@ -22,5 +22,6 @@ public record CreateTuitionFeeRequest(
 	UUID schoolClassId,
 	UUID studentId,
 	@Size(min = 1) List<@NotNull UUID> schoolClassIds,
-	PaymentPlanTerms paymentTerms, @Size(max = 500) String description) {
+	PaymentPlanTerms paymentTerms, @Size(max = 500) String description,
+	@Size(max = 1000) String deferralApprovalReason) {
 }

@@ -33,8 +33,8 @@ public class EmployeeExceptionHandler {
 	}
 
 	@ExceptionHandler(EmployeeConflictException.class)
-	ResponseEntity<ProblemDetail> handleConflict() {
-		return problem(HttpStatus.CONFLICT, "Employee email or employee number already exists");
+	ResponseEntity<ProblemDetail> handleConflict(EmployeeConflictException exception) {
+		return problem(HttpStatus.CONFLICT, exception.getMessage());
 	}
 
 	@ExceptionHandler(EstablishmentConflictException.class)

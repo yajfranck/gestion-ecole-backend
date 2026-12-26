@@ -9,6 +9,7 @@ import java.util.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.galactique.gestionecole.campuses.application.CampusApplicationService;
 import com.galactique.gestionecole.employees.domain.EmployeeRepository;
 import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
 import com.galactique.gestionecole.licenses.application.LicenseApplicationService;
@@ -30,11 +31,13 @@ public class SchoolYearRolloverService {
 	private final EmployeeRepository employees;
 	private final EstablishmentRepository schools;
 	private final LicenseApplicationService licenses;
+	private final CampusApplicationService campuses;
 
 	public SchoolYearRolloverService(SchoolYearRolloverRepository repository, SchoolClassRepository classes,
 		ClassroomRepository classrooms, SubjectRepository subjects, ClassSubjectRepository assignments,
 		TuitionRepository tuition, UserAccountRepository accounts, EmployeeRepository employees,
-		EstablishmentRepository schools, LicenseApplicationService licenses) {
+		EstablishmentRepository schools, LicenseApplicationService licenses, CampusApplicationService campuses) {
+		this.campuses = campuses;
 		this.repository = repository; this.classes = classes; this.classrooms = classrooms; this.subjects = subjects;
 		this.assignments = assignments; this.tuition = tuition; this.accounts = accounts;
 		this.employees = employees; this.schools = schools; this.licenses = licenses;
@@ -49,7 +52,8 @@ public class SchoolYearRolloverService {
 			.stream().map(room -> new RoomConfiguration(room, activeSubjects(school, room.schoolClass().id()))).toList();
 		var fees = !finance || context.source() == null ? List.<TuitionFee>of() : configurationFees(school, context.source().id());
 		return new Preview(context.target(), context.source(), rooms, finance, fees,
-			finance ? tuition.findFeeTypes(school) : List.of(), finance ? tuition.findPaymentMethods(school) : List.of());
+			finance ? tuition.findFeeTypes(school) : List.of(), finance ? tuition.findPaymentMethods(school) : List.of(),
+			campuses.findNames(school));
 	}
 
 	@Transactional
@@ -108,7 +112,8 @@ public class SchoolYearRolloverService {
 			}
 			boolean created = target == null;
 			if (created) {
-				target = classrooms.save(school, targetYear, targetClass, source.code(), source.name(), source.maxStudents());
+				target = classrooms.save(school, targetYear, targetClass, source.code(), source.name(), source.maxStudents(),
+					campuses.keepIfActive(school, source.campusId()));
 			}
 			if (linked == null) { repository.linkClassroom(source, target, actor); }
 			copiedRooms.add(new Link(source.id(), target.id(), created));
@@ -210,7 +215,7 @@ public class SchoolYearRolloverService {
 	private record Context(AcademicYear target, AcademicYear source) { }
 	public record RoomConfiguration(SourceClassroom source, List<Subject> subjects) { }
 	public record Preview(AcademicYear targetYear, AcademicYear sourceYear, List<RoomConfiguration> classrooms,
-		boolean financeAvailable, List<TuitionFee> fees, List<TuitionFeeType> feeTypes, List<TuitionPaymentMethod> paymentMethods) { }
+		boolean financeAvailable, List<TuitionFee> fees, List<TuitionFeeType> feeTypes, List<TuitionPaymentMethod> paymentMethods, Map<UUID, String> campusNames) { }
 	public record Link(UUID sourceId, UUID targetId, boolean created) { }
 	public record Result(UUID sourceAcademicYearId, UUID targetAcademicYearId, List<Link> classes, List<Link> classrooms,
 		int subjectAssignmentsCreated, List<UUID> skippedSubjectIds, List<Link> fees, String createdBy) { }

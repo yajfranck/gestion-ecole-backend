@@ -5,6 +5,7 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -14,6 +15,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.galactique.gestionecole.shared.ResultPage;
 import com.galactique.gestionecole.employees.application.EmployeeAccessDeniedException;
 import com.galactique.gestionecole.employees.application.EmployeeActor;
 import com.galactique.gestionecole.employees.application.EmployeeApplicationService;
@@ -35,6 +37,8 @@ import com.galactique.gestionecole.students.application.StudentAccessDeniedExcep
 import com.galactique.gestionecole.students.application.StudentApplicationService;
 import com.galactique.gestionecole.students.application.StudentNotFoundException;
 import com.galactique.gestionecole.students.domain.Student;
+import com.galactique.gestionecole.tuition.domain.OutstandingChargeRepository;
+import com.galactique.gestionecole.tuition.domain.PaymentHistoryRepository;
 import com.galactique.gestionecole.tuition.domain.StudentFeeCharge;
 import com.galactique.gestionecole.tuition.domain.DefaultTuitionFeeType;
 import com.galactique.gestionecole.tuition.domain.TuitionFee;
@@ -47,6 +51,9 @@ import com.galactique.gestionecole.tuition.domain.TuitionRepository;
 
 @Service
 public class TuitionApplicationService {
+	private static final int MAX_OUTSTANDING_PAGE_SIZE = 100;
+	private final OutstandingChargeRepository outstandingCharges;
+	private final PaymentHistoryRepository paymentHistory;
     private final PaymentOrderService paymentOrder;
     private final com.galactique.gestionecole.establishments.domain.EstablishmentRepository establishments;
 	private final TuitionRepository tuitionRepository;
@@ -67,7 +74,8 @@ public class TuitionApplicationService {
 		SchoolCatalogApplicationService schoolCatalogApplicationService,
 		EnrollmentApplicationService enrollmentApplicationService,
 		LicenseApplicationService licenseApplicationService, TuitionPaymentRecorder paymentRecorder,
-		PaymentScheduleManager paymentSchedules, com.galactique.gestionecole.tuition.domain.PaymentScheduleRepository scheduleRepository, PaymentOrderService paymentOrder, com.galactique.gestionecole.establishments.domain.EstablishmentRepository establishments) {
+		PaymentScheduleManager paymentSchedules, com.galactique.gestionecole.tuition.domain.PaymentScheduleRepository scheduleRepository, PaymentOrderService paymentOrder, com.galactique.gestionecole.establishments.domain.EstablishmentRepository establishments, OutstandingChargeRepository outstandingCharges, PaymentHistoryRepository paymentHistory) {
+		this.paymentHistory = paymentHistory;
 		this.tuitionRepository = tuitionRepository;
 		this.employeeApplicationService = employeeApplicationService;
 		this.studentApplicationService = studentApplicationService;
@@ -80,6 +88,7 @@ public class TuitionApplicationService {
 		this.scheduleRepository = scheduleRepository;
         this.paymentOrder = paymentOrder;
         this.establishments = establishments;
+		this.outstandingCharges = outstandingCharges;
 	}
 
 	@Transactional(readOnly = true)
@@ -142,7 +151,7 @@ public class TuitionApplicationService {
         if (command.paymentTerms() != null) {
             paymentSchedules.createFeePlan(fee, command.paymentTerms(), actor.username());
         }
-		int createdCharges = applyFeeToCurrentEnrollments(fee, actor);
+		int createdCharges = applyFeeToCurrentEnrollments(fee, command.deferralApprovalReason(), actor);
 		if (command.studentId() != null && createdCharges == 0) {
 			throw new TuitionValidationException("The selected student must have an active enrollment in this academic year");
 		}
@@ -150,11 +159,12 @@ public class TuitionApplicationService {
 	}
 
 	@Transactional
-	public int applyFee(UUID establishmentId, UUID academicYearId, UUID feeId, EmployeeActor actor) {
+	public int applyFee(UUID establishmentId, UUID academicYearId, UUID feeId, String deferralApprovalReason,
+		EmployeeActor actor) {
 		validateYear(establishmentId, academicYearId, actor);
 		TuitionFee fee = tuitionRepository.findFee(feeId, establishmentId, academicYearId)
 			.filter(TuitionFee::enabled).orElseThrow(TuitionNotFoundException::new);
-		return applyFeeToCurrentEnrollments(fee, actor);
+		return applyFeeToCurrentEnrollments(fee, deferralApprovalReason, actor);
 	}
 
 	@Transactional(readOnly = true)
@@ -170,19 +180,29 @@ public class TuitionApplicationService {
 		requireTuitionLicense(establishmentId);
 		List<StudentFeeCharge> charges = tuitionRepository.findChargesForStudentAndYear(
 			establishmentId, studentId, academicYearId);
-		Map<UUID, List<TuitionPayment>> paymentsByCharge = new java.util.HashMap<>();
-		for (TuitionPayment payment : tuitionRepository.findPaymentsForCharges(
-			charges.stream().map(StudentFeeCharge::id).toList())) {
-			paymentsByCharge.computeIfAbsent(payment.chargeId(), ignored -> new ArrayList<>()).add(payment);
-		}
-		var eligibility = paymentOrder.eligibilities(charges);
-        return paymentOrder.ordered(charges).stream().map(charge -> toBalance(charge,
-			paymentsByCharge.getOrDefault(charge.id(), List.of()), eligibility.get(charge.id()))).toList();
+		return toBalances(paymentOrder.ordered(charges));
 	}
 
 	@Transactional(readOnly = true)
-	public List<TuitionPayment> findPaymentsForGuardian(UUID establishmentId, UUID studentId,
+	public List<PaymentEntry> findPaymentsForGuardian(UUID establishmentId, UUID studentId,
 		UUID academicYearId, UUID chargeId, LocalDate from, LocalDate to) {
+		requireGuardianPeriod(establishmentId, studentId, academicYearId, chargeId, from, to);
+		return withReversals(establishmentId, chargeId, tuitionRepository.findPaymentsForChargeBetween(chargeId, establishmentId,
+			studentId, startOf(from), endOf(to)));
+	}
+
+	@Transactional(readOnly = true)
+	public ResultPage<PaymentEntry> searchPaymentsForGuardian(UUID establishmentId, UUID studentId,
+		UUID academicYearId, UUID chargeId, LocalDate from, LocalDate to, int page, int size) {
+		if (!ResultPage.accepts(page, size, null)) {
+			throw new TuitionValidationException("Invalid page or size");
+		}
+		requireGuardianPeriod(establishmentId, studentId, academicYearId, chargeId, from, to);
+		var result = tuitionRepository.findPaymentPageForChargeBetween(chargeId, establishmentId, studentId, startOf(from), endOf(to), page, size);
+		return new ResultPage<>(withReversals(establishmentId, chargeId, result.content()), page, size, result.totalElements());
+	}
+
+	private void requireGuardianPeriod(UUID establishmentId, UUID studentId, UUID academicYearId, UUID chargeId, LocalDate from, LocalDate to) {
 		requireTuitionLicense(establishmentId);
 		if (from == null || to == null || to.isBefore(from)
 			|| java.time.temporal.ChronoUnit.DAYS.between(from, to) >= 366) {
@@ -190,16 +210,58 @@ public class TuitionApplicationService {
 		}
 		tuitionRepository.findCharge(chargeId, establishmentId, studentId, academicYearId)
 			.orElseThrow(TuitionNotFoundException::new);
-		java.time.Instant start = from.atStartOfDay(ZoneOffset.UTC).toInstant();
-		java.time.Instant end = to.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().minusNanos(1);
-		return tuitionRepository.findPaymentsForChargeBetween(chargeId, establishmentId, studentId, start, end);
 	}
 
+	private List<PaymentEntry> withReversals(UUID establishmentId, UUID chargeId, List<TuitionPayment> payments) {
+		var reversed = scheduleRepository.reversedByPayment(establishmentId, List.of(chargeId));
+		return payments.stream().map(payment -> new PaymentEntry(payment, reversed.getOrDefault(payment.id(), BigDecimal.ZERO))).toList();
+	}
+
+	private static java.time.Instant startOf(LocalDate day) { return day.atStartOfDay(ZoneOffset.UTC).toInstant(); }
+
+	private static java.time.Instant endOf(LocalDate day) { return startOf(day.plusDays(1)).minusNanos(1); }
+
+
+	/** Le nombre de requêtes est constant : seule la page affichée est détaillée, les totaux viennent de la base. */
 	@Transactional(readOnly = true)
-	public List<ChargeBalance> findOutstanding(UUID establishmentId, UUID academicYearId, EmployeeActor actor) {
+	public OutstandingCharges findOutstanding(UUID establishmentId, UUID academicYearId, OutstandingFilter filter,
+		EmployeeActor actor) {
 		validateYear(establishmentId, academicYearId, actor);
-		return toBalances(paymentOrder.ordered(tuitionRepository.findChargesForYear(establishmentId, academicYearId))).stream()
-            .filter(balance -> balance.balance().signum() > 0).toList();
+		String search = searchTerm(filter.search(), filter.page(), filter.size());
+		var query = new OutstandingChargeRepository.Query(establishmentId, academicYearId, search, filter.schoolClassId(),
+			filter.feeTypeId(), filter.dueStatus(), paymentOrder.configuration(establishmentId).enabled(),
+			paymentSchedules.today(establishmentId), filter.page(), filter.size());
+		var totals = outstandingCharges.totals(query);
+		return new OutstandingCharges(toBalances(outstandingCharges.findPage(query)), filter.page(), filter.size(),
+			totals.stream().mapToLong(OutstandingChargeRepository.CurrencyTotal::charges).sum(), totals);
+	}
+
+	/** Les dates sont celles du fuseau de l’établissement, bornes comprises. */
+	@Transactional(readOnly = true)
+	public PaymentHistory findPaymentHistory(UUID establishmentId, UUID academicYearId, PaymentHistoryFilter filter, EmployeeActor actor) {
+		validateYear(establishmentId, academicYearId, actor);
+		String search = searchTerm(filter.search(), filter.page(), filter.size());
+		if (filter.from() != null && filter.to() != null && filter.to().isBefore(filter.from())) {
+			throw new TuitionValidationException("to must not be before from");
+		}
+		var zone = java.time.ZoneId.of(scheduleRepository.reminderSettings(establishmentId).zoneId());
+		var query = new PaymentHistoryRepository.Query(establishmentId, academicYearId, search,
+			filter.schoolClassId(), filter.feeTypeId(), filter.from() == null ? null : filter.from().atStartOfDay(zone).toInstant(),
+			filter.to() == null ? null : filter.to().plusDays(1).atStartOfDay(zone).toInstant(), filter.page(), filter.size());
+		var totals = paymentHistory.totals(query);
+		return new PaymentHistory(paymentHistory.findPage(query), filter.page(), filter.size(),
+			totals.stream().mapToLong(PaymentHistoryRepository.CurrencyTotal::payments).sum(), totals);
+	}
+
+	private static String searchTerm(String value, int page, int size) {
+		if (page < 0 || size < 1 || size > MAX_OUTSTANDING_PAGE_SIZE) {
+			throw new TuitionValidationException("page must be non-negative and size between 1 and " + MAX_OUTSTANDING_PAGE_SIZE);
+		}
+		String search = value == null || value.isBlank() ? null : value.strip();
+		if (search != null && search.length() > 100) {
+			throw new TuitionValidationException("search must not exceed 100 characters");
+		}
+		return search;
 	}
 
 	@Transactional
@@ -230,7 +292,8 @@ public class TuitionApplicationService {
 			.orElseThrow(TuitionNotFoundException::new);
 		StudentFeeCharge charge = tuitionRepository.findChargesForStudentAndYear(establishmentId, payment.studentId(), academicYearId).stream()
 			.filter(item -> item.id().equals(payment.chargeId())).findFirst().orElseThrow(TuitionNotFoundException::new);
-        return new Receipt(payment, charge, payment.balanceAfterPayment());
+        return new Receipt(payment, charge, payment.balanceAfterPayment(),
+			scheduleRepository.reversedByPayment(establishmentId, List.of(charge.id())).getOrDefault(paymentId, BigDecimal.ZERO));
 	}
 
 	@Transactional(readOnly = true)
@@ -304,6 +367,15 @@ public class TuitionApplicationService {
 		}
 	}
 
+	/** Réglage propre à l’école, permis aussi sur les types système. */
+	@Transactional
+	public TuitionFeeType requireFeeTypeForCertificate(UUID establishmentId, UUID feeTypeId, boolean required, EmployeeActor actor) {
+		requireEstablishment(establishmentId, actor);
+		TuitionFeeType current = tuitionRepository.findFeeTypeForUpdate(feeTypeId, establishmentId)
+			.filter(TuitionFeeType::enabled).orElseThrow(TuitionNotFoundException::new);
+		return tuitionRepository.updateFeeTypeCertificateRequired(current.id(), establishmentId, required);
+	}
+
 	@Transactional
 	public void deleteFeeType(UUID establishmentId, UUID feeTypeId, EmployeeActor actor) {
 		requireEstablishment(establishmentId, actor);
@@ -348,10 +420,10 @@ public class TuitionApplicationService {
 		return methods;
 	}
 
-	private int applyFeeToCurrentEnrollments(TuitionFee fee, EmployeeActor actor) {
+	private int applyFeeToCurrentEnrollments(TuitionFee fee, String deferralApprovalReason, EmployeeActor actor) {
 		int count = 0;
 		for (Enrollment enrollment : findEnrollments(fee, actor)) {
-			if (matchesFee(fee, enrollment, actor) && createChargeIfAbsent(fee, enrollment, actor)) {
+			if (matchesFee(fee, enrollment, actor) && createChargeIfAbsent(fee, enrollment, deferralApprovalReason, actor)) {
 				count++;
 			}
 		}
@@ -389,14 +461,16 @@ public class TuitionApplicationService {
 		}
 	}
 
-	private boolean createChargeIfAbsent(TuitionFee fee, Enrollment enrollment, EmployeeActor actor) {
+	private boolean createChargeIfAbsent(TuitionFee fee, Enrollment enrollment, String deferralApprovalReason,
+		EmployeeActor actor) {
 		if (tuitionRepository.existsCharge(fee.id(), enrollment.studentId())) {
 			return false;
 		}
 		try {
 			Student student = studentApplicationService.findById(fee.establishmentId(), enrollment.studentId(), actor);
 			var charge = tuitionRepository.saveCharge(fee, student);
-			paymentSchedules.initialize(charge, enrollment, null, false, actor.username());
+			paymentSchedules.initialize(charge, enrollment,
+				paymentSchedules.deferralApproval(fee, enrollment, null, false, deferralApprovalReason), false, actor.username());
 			return true;
 		} catch (StudentNotFoundException exception) {
 			return false;
@@ -405,16 +479,35 @@ public class TuitionApplicationService {
 		}
 	}
 
-    private List<ChargeBalance> toBalances(List<StudentFeeCharge> charges) {
-        var eligibility=paymentOrder.eligibilities(charges);
-        return charges.stream().map(charge->toBalance(charge,tuitionRepository.findPayments(charge.id()),eligibility.get(charge.id()))).toList();
-    }
-
-	private ChargeBalance toBalance(StudentFeeCharge charge, List<TuitionPayment> payments, com.galactique.gestionecole.tuition.domain.PaymentOrder.Eligibility eligibility) {
-		BigDecimal paid = tuitionRepository.sumPayments(charge.id());
-		return new ChargeBalance(charge, paid, charge.amount().subtract(paid),
-			scheduleRepository.installments(charge.establishmentId(), charge.studentId(), charge.id()).stream()
-				.anyMatch(item -> item.overdue(paymentSchedules.today(charge.establishmentId()))), payments, eligibility);
+	/** Soldes d'une liste de créances d'un même établissement, calculés en lot. */
+	private List<ChargeBalance> toBalances(List<StudentFeeCharge> charges) {
+		if (charges.isEmpty()) {
+			return List.of();
+		}
+		UUID school = charges.getFirst().establishmentId();
+		List<UUID> ids = charges.stream().map(StudentFeeCharge::id).toList();
+		var eligibility = paymentOrder.eligibilities(charges);
+		var payments = tuitionRepository.findPaymentsForCharges(ids).stream()
+			.collect(java.util.stream.Collectors.groupingBy(TuitionPayment::chargeId));
+		var paidByCharge = scheduleRepository.paidByCharge(school, ids);
+		var dueStates = scheduleRepository.dueStates(school, ids, paymentSchedules.today(school));
+		var reversed = scheduleRepository.reversedByPayment(school, ids);
+		// Une créance fermée est ramenée à ce qui a été payé : seules les créances sans solde sont à vérifier.
+		var closed = scheduleRepository.closedByEnrollmentCancellation(school, charges.stream()
+			.filter(charge -> charge.amount().compareTo(paidByCharge.getOrDefault(charge.id(), BigDecimal.ZERO)) == 0)
+			.map(StudentFeeCharge::id).toList());
+		return charges.stream().map(charge -> {
+			BigDecimal paid = paidByCharge.getOrDefault(charge.id(), BigDecimal.ZERO);
+			var due = dueStates.get(charge.id());
+			var chargePayments = payments.getOrDefault(charge.id(), List.of());
+			Map<UUID, BigDecimal> chargeReversals = new HashMap<>();
+			for (var payment : chargePayments) {
+				if (reversed.containsKey(payment.id())) { chargeReversals.put(payment.id(), reversed.get(payment.id())); }
+			}
+			return new ChargeBalance(charge, paid, charge.amount().subtract(paid), due == null ? BigDecimal.ZERO : due.overdueBalance(),
+				due == null || due.nextDueDate() == null ? charge.dueDate() : due.nextDueDate(), closed.contains(charge.id()),
+				chargePayments, chargeReversals, eligibility.get(charge.id()));
+		}).toList();
 	}
 
 	private void validateStudent(UUID establishmentId, UUID studentId, EmployeeActor actor) {
@@ -499,9 +592,27 @@ public class TuitionApplicationService {
 
 	public record FeeCreationResult(TuitionFee fee, int chargesCreated) { }
 	public record PaymentMethodInput(String code, String name) { }
+	/**
+	 * @param overdueBalance part des échéances dont le délai de grâce est dépassé
+	 * @param nextDueDate plus proche échéance non soldée, à défaut la date du frais
+	 * @param closedByCancellation créance fermée par l’annulation de l’inscription, recalculée à la réinscription
+	 * @param reversedByPayment montant annulé ou remboursé, pour les seuls versements concernés
+	 */
 	public record ChargeBalance(StudentFeeCharge charge, BigDecimal paid, BigDecimal balance,
-		boolean overdue, List<TuitionPayment> payments, com.galactique.gestionecole.tuition.domain.PaymentOrder.Eligibility paymentEligibility) { }
+		BigDecimal overdueBalance, LocalDate nextDueDate, boolean closedByCancellation, List<TuitionPayment> payments,
+		Map<UUID, BigDecimal> reversedByPayment, com.galactique.gestionecole.tuition.domain.PaymentOrder.Eligibility paymentEligibility) {
+		public boolean overdue() { return overdueBalance.signum() > 0; }
+	}
+	public record PaymentEntry(TuitionPayment payment, BigDecimal reversedAmount) { }
+	public record OutstandingFilter(String search, UUID schoolClassId, UUID feeTypeId,
+		OutstandingChargeRepository.DueStatus dueStatus, int page, int size) { }
+	public record OutstandingCharges(List<ChargeBalance> content, int page, int size, long totalElements,
+		List<OutstandingChargeRepository.CurrencyTotal> totals) { }
+	public record PaymentHistoryFilter(String search, UUID schoolClassId, UUID feeTypeId, LocalDate from, LocalDate to, int page, int size) { }
+	public record PaymentHistory(List<PaymentHistoryRepository.Entry> content, int page, int size,
+		long totalElements, List<PaymentHistoryRepository.CurrencyTotal> totals) { }
 	public record PaymentResult(TuitionPayment payment, StudentFeeCharge charge,
 		BigDecimal totalPaid, BigDecimal balance) { }
-	public record Receipt(TuitionPayment payment, StudentFeeCharge charge, BigDecimal balanceAfterPayment) { }
+	/** Les montants du reçu restent ceux du versement ; {@code reversedAmount} indique ce qui a été annulé ou remboursé depuis. */
+	public record Receipt(TuitionPayment payment, StudentFeeCharge charge, BigDecimal balanceAfterPayment, BigDecimal reversedAmount) { }
 }

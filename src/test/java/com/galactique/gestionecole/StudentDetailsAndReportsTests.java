@@ -43,7 +43,7 @@ class StudentDetailsAndReportsTests {
     @Autowired com.galactique.gestionecole.enrollments.domain.EnrollmentRepository enrollments;
     @MockitoBean JavaMailSender mailSender;
     private static RequestPostProcessor admin(String... only) {
-        String[] permissions=only.length>0?only:new String[]{"can_student_read","can_student_create","can_student_update","can_guardian_link","can_guardian_read","can_guardian_update","can_tuition_read","can_payment_record","can_payment_refund","can_payment_schedule_read","can_student_report_read","can_enrollment_create"};
+        String[] permissions=only.length>0?only:new String[]{"can_student_read","can_student_create","can_student_update","can_student_health_read","can_guardian_link","can_guardian_read","can_guardian_update","can_tuition_read","can_payment_record","can_payment_refund","can_payment_schedule_read","can_student_report_read","can_enrollment_create"};
         return user("admin-tech").authorities(Arrays.stream(permissions).map(SimpleGrantedAuthority::new).toList());
     }
     private record Fixture(UUID school,UUID year,Student student,UUID classId,UUID room,StudentFeeCharge charge,UUID type) {
@@ -77,6 +77,14 @@ class StudentDetailsAndReportsTests {
         String id=JsonPath.read(result.getResponse().getContentAsString(),"$.id");
         mvc.perform(patch(f.base()+"/students/"+id).with(admin()).contentType(MediaType.APPLICATION_JSON).content("{\"lastName\":\"New\"}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.healthNotes").value("Allergie arachide\nTraitement prescrit"));
+        mvc.perform(get(f.base()+"/students/"+id).with(admin())).andExpect(status().isOk()).andExpect(jsonPath("$.healthNotes").value("Allergie arachide\nTraitement prescrit"));
+        mvc.perform(get(f.base()+"/students/"+id).with(admin("can_student_read"))).andExpect(status().isOk()).andExpect(jsonPath("$.healthNotes").isEmpty());
+        mvc.perform(get(f.base()+"/students").with(admin())).andExpect(status().isOk())
+            .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("Allergie"))));
+        mvc.perform(patch(f.base()+"/students/"+id).with(admin("can_student_update")).contentType(MediaType.APPLICATION_JSON).content("{\"healthNotes\":\"Remplacé\"}"))
+            .andExpect(status().isForbidden());
+        mvc.perform(patch(f.base()+"/students/"+id).with(admin("can_student_update")).contentType(MediaType.APPLICATION_JSON).content("{\"firstName\":\"C\"}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.healthNotes").isEmpty());
         mvc.perform(get(other.base()+"/students/"+id).with(admin())).andExpect(status().isNotFound());
         mvc.perform(patch(f.base()+"/students/"+id).with(admin()).contentType(MediaType.APPLICATION_JSON).content("{\"healthNotes\":\"\"}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.healthNotes").isEmpty());

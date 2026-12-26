@@ -17,7 +17,7 @@ import com.galactique.gestionecole.enrollments.domain.Enrollment;
 
 @Entity
 @Table(name = "enrollments", uniqueConstraints = @UniqueConstraint(
-	name = "uq_enrollments_student_year", columnNames = {"student_id", "academic_year_id"}))
+	name = "uq_enrollments_student_year", columnNames = {"student_id", "academic_year_id", "cancellation_key"}))
 public class EnrollmentEntity {
 	@Id
 	@GeneratedValue(strategy = GenerationType.UUID)
@@ -53,9 +53,12 @@ public class EnrollmentEntity {
     private String cancelledBy;
     @Column(length=1000)
     private String cancellationReason;
+    /** Zéro tant que l’inscription est active, puis son propre identifiant : l’unicité ne porte que sur les inscriptions actives. */
+    @Column(nullable=false)
+    private UUID cancellationKey = new UUID(0, 0);
 
     public void cancel(Instant at,String actor,String reason) {
-        status="CANCELLED";cancelledAt=at;cancelledBy=actor;cancellationReason=reason;
+        status="CANCELLED";cancelledAt=at;cancelledBy=actor;cancellationReason=reason;cancellationKey=id;
     }
 	protected EnrollmentEntity() {
 	}

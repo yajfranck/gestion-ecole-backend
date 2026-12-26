@@ -37,6 +37,7 @@ public class SecurityConfiguration {
 			.authorizeHttpRequests(authorize -> authorize
 				.requestMatchers(HttpMethod.POST, "/api/v1/login").permitAll()
 				.requestMatchers(HttpMethod.POST, "/api/v1/refresh").permitAll()
+				.requestMatchers(HttpMethod.POST, "/api/v1/logout").permitAll()
 				.requestMatchers(HttpMethod.POST, "/api/v1/employees/invitations/accept").permitAll()
 				.requestMatchers(HttpMethod.POST, "/api/v1/guardians/invitations/accept").permitAll()
 				.requestMatchers("/actuator/health").permitAll()
@@ -55,6 +56,7 @@ public class SecurityConfiguration {
 		cors.setAllowedOrigins(allowedOrigins);
 		cors.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
 		cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", "Idempotency-Key"));
+		cors.setExposedHeaders(List.of("Retry-After", "X-Request-Id"));
 		cors.setAllowCredentials(false);
 		cors.setMaxAge(3600L);
 

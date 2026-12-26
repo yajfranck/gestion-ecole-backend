@@ -114,9 +114,7 @@ public class UserAccountEntity {
 
 	void updateEmployeeAccount(String username, Set<RoleEntity> roles) {
 		this.username = username;
-		Set<RoleEntity> updatedRoles = new LinkedHashSet<>(roles);
-		this.roles.stream().filter(role -> "PARENT".equals(role.getCode())).forEach(updatedRoles::add);
-		this.roles = updatedRoles;
+		this.roles = new LinkedHashSet<>(roles);
 	}
 
 	void addRole(RoleEntity role) {
@@ -125,6 +123,14 @@ public class UserAccountEntity {
 
 	void disable() {
 		this.enabled = false;
+	}
+
+	void enable() {
+		this.enabled = true;
+	}
+
+	public void recordLogin(Instant loggedInAt) {
+		this.lastLoginAt = loggedInAt;
 	}
 
 	void changePasswordHash(String passwordHash) {

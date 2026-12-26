@@ -89,7 +89,7 @@ class ClassroomAssignmentControllerTests {
 	}
 
 	private UUID enroll(Fixture f, UUID student, UUID schoolClass, UUID room) {
-		return enrollmentService.createImported(f.school(), f.year(), student, schoolClass, room, ACTOR).id();
+		return enrollmentService.createImported(f.school(), f.year(), student, schoolClass, room, null, ACTOR).id();
 	}
 
 	private ResultActions assign(Fixture f, UUID room, RequestPostProcessor caller, UUID... studentIds) throws Exception {

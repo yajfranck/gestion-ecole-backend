@@ -14,4 +14,9 @@ public interface EmployeeInvitationJpaRepository extends JpaRepository<EmployeeI
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select invitation from EmployeeInvitationEntity invitation where invitation.tokenHash = :tokenHash")
 	Optional<EmployeeInvitationEntity> findByTokenHashForUpdate(@Param("tokenHash") String tokenHash);
+
+	@org.springframework.data.jpa.repository.Modifying(flushAutomatically = true)
+	@Query("delete from EmployeeInvitationEntity invitation where invitation.employeeId = :employeeId "
+		+ "and invitation.acceptedAt is null")
+	int deletePendingByEmployeeId(@Param("employeeId") UUID employeeId);
 }

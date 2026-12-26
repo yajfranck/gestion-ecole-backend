@@ -21,6 +21,9 @@ public interface AttendanceRecordJpaRepository extends JpaRepository<AttendanceR
 	List<AttendanceRecordEntity> findAllForUpdate(@Param("enrollmentIds") List<UUID> enrollmentIds,
 		@Param("attendanceDate") LocalDate attendanceDate);
 
-	List<AttendanceRecordEntity> findAllByEnrollmentIdAndAttendanceDateBetweenOrderByAttendanceDateAsc(
-		UUID enrollmentId, LocalDate from, LocalDate to);
+	org.springframework.data.domain.Page<AttendanceRecordEntity> findAllByEnrollmentIdInAndAttendanceDateBetween(
+		List<UUID> enrollmentIds, LocalDate from, LocalDate to, org.springframework.data.domain.Pageable pageable);
+
+	List<AttendanceRecordEntity> findAllByEnrollmentIdInAndAttendanceDateBetweenOrderByAttendanceDateAsc(
+		java.util.Collection<UUID> enrollmentIds, LocalDate from, LocalDate to);
 }

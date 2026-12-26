@@ -15,6 +15,8 @@ public interface StudentFeeChargeJpaRepository extends JpaRepository<StudentFeeC
 	List<StudentFeeChargeEntity> findAllByEstablishmentIdAndStudentIdOrderByDueDateAsc(UUID establishmentId, UUID studentId);
 	List<StudentFeeChargeEntity> findAllByEstablishmentIdAndStudentIdAndAcademicYearIdOrderByDueDateAsc(
 		UUID establishmentId, UUID studentId, UUID academicYearId);
+	List<StudentFeeChargeEntity> findAllByEstablishmentIdAndAcademicYearIdAndStudentIdInOrderByDueDateAsc(
+		UUID establishmentId, UUID academicYearId, java.util.Collection<UUID> studentIds);
 	List<StudentFeeChargeEntity> findAllByEstablishmentIdAndAcademicYearIdOrderByDueDateAsc(UUID establishmentId, UUID academicYearId);
 	Optional<StudentFeeChargeEntity> findByIdAndEstablishmentIdAndStudentIdAndAcademicYearId(
 		UUID id, UUID establishmentId, UUID studentId, UUID academicYearId);

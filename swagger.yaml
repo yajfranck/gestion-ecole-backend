@@ -37,6 +37,12 @@ tags:
 - name: Emplois du temps
 - name: Reprise annuelle
 - name: Santé
+- name: Campus
+- name: Journal d'audit
+- name: Annonces
+- name: Messagerie
+- name: Cours à distance
+- name: Abonnements SaaS
 paths:
   "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classrooms/rollover":
     parameters:
@@ -795,6 +801,13 @@ paths:
             contraintes de validation.
         '401':
           description: Identifiants invalides. La réponse ne contient pas de corps.
+        '429':
+          description: Trop d'échecs récents pour cet identifiant.
+          headers:
+            Retry-After:
+              description: Attente avant un nouvel essai, en secondes.
+              schema:
+                type: integer
       x-permission-expression: PUBLIC
   "/api/v1/refresh":
     post:
@@ -825,6 +838,28 @@ paths:
         '401':
           description: Refresh token inconnu, expiré, révoqué ou associé à un compte
             inactif.
+      x-permission-expression: PUBLIC
+  "/api/v1/logout":
+    post:
+      tags:
+      - Authentification
+      summary: Terminer la session
+      description: >-
+        Révoque le refresh token fourni et sa famille. La réponse ne révèle pas si le jeton était connu. Le JWT
+        d'accès déjà émis reste valable jusqu'à son expiration.
+      operationId: logout
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/RefreshTokenRequest"
+      responses:
+        '204':
+          description: Session terminée.
+        '400':
+          description: Refresh token absent ou blanc.
       x-permission-expression: PUBLIC
   "/api/v1/user":
     get:
@@ -1144,6 +1179,37 @@ paths:
       x-permission-expression: hasAuthority('can_establishment_delete')
       security:
       - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/reactivation":
+    post:
+      tags:
+      - Établissements
+      summary: Réactiver un établissement
+      description: >-
+        Habilitation PLATFORM obligatoire. Rouvre aussi les employés que la désactivation avait fermés.
+      operationId: reactivateEstablishment
+      parameters:
+      - name: establishmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Établissement réactivé.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/EstablishmentReactivationResponse"
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission fonctionnelle, habilitation de périmètre ou fonctionnalité de licence manquante.
+        '404':
+          description: Établissement absent.
+      x-permission-expression: hasAuthority('can_establishment_delete')
+      security:
+      - bearerAuth: []
   "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/attendance":
     get:
       tags:
@@ -1151,7 +1217,7 @@ paths:
       summary: Consulter la feuille d'appel d'une classe
       description: 'Autorisation fonctionnelle : hasAuthority(''can_attendance_read'').
         Requiert can_attendance_read. Une ligne existe pour chaque élève actif inscrit;
-        status vaut PRESENT, ABSENT ou NON_RENSEIGNE. La date doit être comprise dans
+        status vaut PRESENT, ABSENT, LATE ou NON_RENSEIGNE. La date doit être comprise dans
         l''année scolaire. Le paramètre classroomId facultatif filtre les élèves inscrits
         et tous les totaux à une salle active de cette classe/année/école. Sans filtre,
         toutes les salles sont incluses et classroomId vaut null dans la réponse.'
@@ -1843,7 +1909,7 @@ paths:
           description: Année ou établissement absent, désactivé ou hors périmètre.
         '409':
           description: Code déjà utilisé dans l'année ou collision concurrente; le détail indique l'index.
-      x-permission-expression: hasAuthority('can_school_class_create') and @callerScopeService.hasEstablishmentAccess(authentication.name, #establishmentId)
+      x-permission-expression: "hasAuthority('can_school_class_create') and @callerScopeService.hasEstablishmentAccess(authentication.name, #establishmentId)"
       security:
       - bearerAuth: []
   "/api/v1/establishments/{establishmentId}/classes/{schoolClassId}":
@@ -2916,7 +2982,7 @@ paths:
                   description: Autre conflit métier de solde, inscription ou idempotence.
           description: Inscription déjà existante, salle pleine, surpaiement ou paiement
             ne satisfaisant pas la décision. Un paiement requis renvoie code=ENROLLMENT_PAYMENT_REQUIRED
-            et unpaidFeeIds. Toutes les écritures de la tentative sont annulées.
+            et unpaidFeeIds. Un élève transféré ou sorti renvoie code=STUDENT_REINTEGRATION_REQUIRED. Toutes les écritures de la tentative sont annulées.
       x-permission-expression: 'hasAuthority(''can_enrollment_create'') and (#request.payments()
         == null or #request.payments().isEmpty() or hasAuthority(''can_payment_record''))
         and (!#request.requiresFinancialOverride() or hasAuthority(''can_payment_schedule_override''))'
@@ -3002,7 +3068,7 @@ paths:
         in: query
         required: false
         schema: {type: string, maxLength: 100}
-        description: Nom complet dans les deux ordres ou numéro, insensible à la casse.
+        description: Nom complet dans les deux ordres ou numéro, insensible à la casse et aux accents.
       - name: withoutClassroomOnly
         in: query
         required: false
@@ -3031,6 +3097,7 @@ paths:
           description: Permission, périmètre ou licence manquante.
         '404':
           description: Année, classe ou élève demandé absent, archivé ou hors périmètre.
+      x-permission-expression: "hasAuthority('can_enrollment_read')"
   "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/classrooms/{classroomId}/students":
     put:
       tags:
@@ -3075,6 +3142,7 @@ paths:
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/ClassroomAssignmentProblem'}
+      x-permission-expression: "hasAuthority('can_enrollment_update')"
   "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/student-imports":
     parameters:
     - name: establishmentId
@@ -3111,6 +3179,10 @@ paths:
                 file:
                   type: string
                   format: binary
+                deferralApprovalReason:
+                  type: string
+                  maxLength: 1000
+                  description: Approuve les reports de paiement soumis à accord. Exige can_payment_schedule_override.
       responses:
         '202':
           description: Fichier accepté, import en attente.
@@ -3134,7 +3206,7 @@ paths:
           description: Établissement ou année scolaire absent, inactif ou hors périmètre.
         '413':
           description: Fichier supérieur à la limite d'envoi du serveur.
-      x-permission-expression: hasAuthority('can_student_import') and hasAuthority('can_student_create') and hasAuthority('can_enrollment_create') and hasAuthority('can_guardian_link')
+      x-permission-expression: "hasAuthority('can_student_import') and hasAuthority('can_student_create') and hasAuthority('can_enrollment_create') and hasAuthority('can_guardian_link') and (#deferralApprovalReason == null or hasAuthority('can_payment_schedule_override'))"
       security:
       - bearerAuth: []
   "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/student-imports/{importId}":
@@ -3180,6 +3252,29 @@ paths:
       x-permission-expression: hasAuthority('can_student_import')
       security:
       - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/enrollment-certificate":
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [Élèves]
+      summary: Savoir si le certificat de scolarité peut être délivré
+      description: Exige une inscription active et les types de frais certificateRequired entièrement soldés. Aucun montant n'est renvoyé.
+      operationId: getEnrollmentCertificateAvailability
+      x-permission-expression: hasAuthority('can_enrollment_certificate_read') or hasAuthority('can_enrollment_certificate_send')
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Disponibilité et motif éventuel.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CertificateAvailabilityResponse'}
+        '400': {description: UUID invalide.}
+        '401': {description: Authentification requise.}
+        '403': {description: "Permission, périmètre ou licence refusé."}
+        '404': {description: "Établissement, année, élève ou inscription introuvable."}
   "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/enrollment-certificate/pdf":
     parameters:
     - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
@@ -3209,7 +3304,7 @@ paths:
         '401': {description: Authentification requise.}
         '403': {description: "Permission, périmètre ou licence refusé."}
         '404': {description: "Établissement, année, élève ou inscription introuvable."}
-        '409': {description: "Inscription annulée ; code ENROLLMENT_NOT_ACTIVE."}
+        '409': {description: "Code ENROLLMENT_NOT_ACTIVE, ou REQUIRED_FEES_UNPAID avec unpaidFeeTypes."}
         '500': {description: Échec de génération du PDF.}
   "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/enrollment-certificate/email":
     parameters:
@@ -3239,7 +3334,7 @@ paths:
         '401': {description: Authentification requise.}
         '403': {description: "Permission, périmètre ou licence refusé."}
         '404': {description: "Ressource introuvable, élève archivé ou tuteur non lié."}
-        '409': {description: "Code GUARDIAN_EMAIL_MISSING ou ENROLLMENT_NOT_ACTIVE."}
+        '409': {description: "Code GUARDIAN_EMAIL_MISSING, ENROLLMENT_NOT_ACTIVE, ou REQUIRED_FEES_UNPAID avec unpaidFeeTypes."}
         '500': {description: Échec de génération du PDF.}
         '502': {description: Aucun message n'a pu être envoyé.}
   "/api/v1/establishments/{establishmentId}/students":
@@ -3259,7 +3354,8 @@ paths:
           format: uuid
       - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
       - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
-      - {name: search, in: query, required: false, schema: {type: string, maxLength: 100}, description: 'Nom complet dans les deux ordres, ou numéro ; insensible à la casse.'}
+      - {name: search, in: query, required: false, schema: {type: string, maxLength: 100}, description: 'Nom complet dans les deux ordres, ou numéro ; insensible à la casse et aux accents.'}
+      - {name: status, in: query, required: false, schema: {type: string, enum: [PRE_REGISTERED, ACTIVE, TRANSFERRED, LEFT, ARCHIVED]}, description: 'Sans filtre, toutes les fiches non archivées.'}
       responses:
         '200':
           description: Élèves actifs de l'établissement.
@@ -3413,7 +3509,7 @@ paths:
           description: Élève absent, archivé ou hors périmètre.
         '409':
           description: Numéro d'élève déjà utilisé dans l'établissement.
-      x-permission-expression: hasAuthority('can_student_update')
+      x-permission-expression: "hasAuthority('can_student_update') and (#request.healthNotes() == null or hasAuthority('can_student_health_read'))"
       security:
       - bearerAuth: []
     delete:
@@ -3856,7 +3952,7 @@ paths:
           description: Année, classe ou élève absent ou hors périmètre.
         '409':
           description: Un frais de même nom existe déjà pour l'année.
-      x-permission-expression: "hasAuthority('can_tuition_create') and (#request.paymentTerms() == null or hasAuthority('can_payment_plan_create'))"
+      x-permission-expression: "hasAuthority('can_tuition_create') and (#request.paymentTerms() == null or hasAuthority('can_payment_plan_create')) and (#request.deferralApprovalReason() == null or hasAuthority('can_payment_schedule_override'))"
   "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/{feeId}/apply":
     post:
       tags:
@@ -3887,6 +3983,12 @@ paths:
         schema:
           type: string
           format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/ApplyTuitionFeeRequest"
       responses:
         '200':
           description: Application terminée.
@@ -3901,7 +4003,255 @@ paths:
             de licence manquante.
         '404':
           description: Frais ou année absents ou hors périmètre.
-      x-permission-expression: hasAuthority('can_tuition_apply')
+      x-permission-expression: "hasAuthority('can_tuition_apply') and (#request == null or #request.deferralApprovalReason() == null or hasAuthority('can_payment_schedule_override'))"
+  ? "/api/v1/establishments/{establishmentId}/classes/search"
+  : get:
+      tags:
+      - Catalogue scolaire
+      summary: Rechercher des classes
+      description: "Autorisation fonctionnelle : hasAuthority('can_school_class_read')."
+      operationId: searchSchoolClasses
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_school_class_read')
+      parameters:
+      - {name: search, in: query, required: false, schema: {type: string, maxLength: 100}, description: 'Nom, code ou série.'}
+      - {name: series, in: query, required: false, schema: {type: string, maxLength: 100}, description: 'Libellé exact.'}
+      - {name: academicYearId, in: query, required: false, schema: {type: string, format: uuid}, description: 'Renseigne les indicateurs annuels.'}
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 10}}
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Résultat demandé.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SchoolClassPage'}
+        '400':
+          description: Pagination ou filtre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission, périmètre ou fonctionnalité de licence manquante.
+        '404':
+          description: Ressource absente ou hors périmètre.
+  ? "/api/v1/establishments/{establishmentId}/classes/series"
+  : get:
+      tags:
+      - Catalogue scolaire
+      summary: Lister les séries utilisées
+      description: "Autorisation fonctionnelle : hasAuthority('can_school_class_read')."
+      operationId: getSchoolClassSeries
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_school_class_read')
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Résultat demandé.
+          content:
+            application/json:
+              schema: {type: array, items: {type: string}}
+        '400':
+          description: Pagination ou filtre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission, périmètre ou fonctionnalité de licence manquante.
+        '404':
+          description: Ressource absente ou hors périmètre.
+  ? "/api/v1/establishments/{establishmentId}/employees/search"
+  : get:
+      tags:
+      - Personnel
+      summary: Rechercher dans le personnel
+      description: "Autorisation fonctionnelle : hasAuthority('can_employee_read')."
+      operationId: searchEmployees
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_employee_read')
+      parameters:
+      - {name: search, in: query, required: false, schema: {type: string, maxLength: 100}, description: 'Nom, prénom, matricule ou email.'}
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 10}}
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Résultat demandé.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EmployeePage'}
+        '400':
+          description: Pagination ou filtre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission, périmètre ou fonctionnalité de licence manquante.
+        '404':
+          description: Ressource absente ou hors périmètre.
+  ? "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/payments"
+  : get:
+      tags:
+      - Frais et paiements
+      summary: Rechercher dans les paiements de l’année
+      description: "Autorisation fonctionnelle : hasAuthority('can_tuition_read')."
+      operationId: getPaymentHistory
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_tuition_read')
+      parameters:
+      - {name: search, in: query, required: false, schema: {type: string, maxLength: 100}, description: 'Nom, matricule ou numéro de reçu.'}
+      - {name: schoolClassId, in: query, required: false, schema: {type: string, format: uuid}, description: 'Classe de l’élève.'}
+      - {name: feeTypeId, in: query, required: false, schema: {type: string, format: uuid}, description: 'Type de frais.'}
+      - {name: from, in: query, required: false, schema: {type: string, format: date}, description: 'Début inclus, fuseau de l’établissement.'}
+      - {name: to, in: query, required: false, schema: {type: string, format: date}, description: 'Fin incluse, fuseau de l’établissement.'}
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 10}}
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Résultat demandé.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentHistoryResponse'}
+        '400':
+          description: Pagination ou filtre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission, périmètre ou fonctionnalité de licence manquante.
+        '404':
+          description: Ressource absente ou hors périmètre.
+  ? "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/students/search"
+  : get:
+      tags:
+      - Inscriptions
+      summary: Rechercher des élèves d’une classe
+      description: "Autorisation fonctionnelle : hasAuthority('can_enrollment_read')."
+      operationId: searchClassStudents
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_enrollment_read')
+      parameters:
+      - {name: search, in: query, required: false, schema: {type: string, maxLength: 100}, description: 'Nom, prénom ou matricule.'}
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 10}}
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: schoolClassId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Résultat demandé.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ClassStudentPage'}
+        '400':
+          description: Pagination ou filtre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission, périmètre ou fonctionnalité de licence manquante.
+        '404':
+          description: Ressource absente ou hors périmètre.
+  ? "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/attendance/search"
+  : get:
+      tags:
+      - Présences
+      summary: Rechercher les pointages d’un élève
+      description: "Autorisation fonctionnelle : hasAuthority('can_attendance_read')."
+      operationId: searchStudentAttendance
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_attendance_read')
+      parameters:
+      - {name: from, in: query, required: true, schema: {type: string, format: date}, description: 'Début inclus.'}
+      - {name: to, in: query, required: true, schema: {type: string, format: date}, description: 'Fin incluse.'}
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 10}}
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Résultat demandé.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AttendanceHistoryPage'}
+        '400':
+          description: Pagination ou filtre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission, périmètre ou fonctionnalité de licence manquante.
+        '404':
+          description: Ressource absente ou hors périmètre.
+  ? "/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/tuition-fees/{chargeId}/payments/search"
+  : get:
+      tags:
+      - Parents et tuteurs
+      summary: Rechercher les paiements d’une créance
+      description: "Autorisation fonctionnelle : hasAuthority('can_guardian_read_children')."
+      operationId: searchGuardianChildPayments
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_guardian_read_children')
+      parameters:
+      - {name: from, in: query, required: true, schema: {type: string, format: date}, description: 'Début inclus.'}
+      - {name: to, in: query, required: true, schema: {type: string, format: date}, description: 'Fin incluse.'}
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 10}}
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: chargeId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Résultat demandé.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GuardianPaymentPage'}
+        '400':
+          description: Pagination ou filtre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission, périmètre ou fonctionnalité de licence manquante.
+        '404':
+          description: Ressource absente ou hors périmètre.
+  ? "/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/attendance/search"
+  : get:
+      tags:
+      - Parents et tuteurs
+      summary: Rechercher les présences communiquées au parent
+      description: "Autorisation fonctionnelle : hasAuthority('can_guardian_read_children')."
+      operationId: searchGuardianChildAttendance
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_guardian_read_children')
+      parameters:
+      - {name: from, in: query, required: true, schema: {type: string, format: date}, description: 'Début inclus.'}
+      - {name: to, in: query, required: true, schema: {type: string, format: date}, description: 'Fin incluse.'}
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 10}}
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Résultat demandé.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GuardianAttendancePage'}
+        '400':
+          description: Pagination ou filtre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission, périmètre ou fonctionnalité de licence manquante.
+        '404':
+          description: Ressource absente ou hors périmètre.
   "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/outstanding":
     get:
       tags:
@@ -3909,11 +4259,17 @@ paths:
       summary: Lister les soldes impayés
       description: 'Autorisation fonctionnelle : hasAuthority(''can_tuition_outstanding_read'').
         Requiert can_tuition_outstanding_read; overdue indique si l''échéance est
-        passée.'
+        passée. Tri par ordre de paiement s''il est activé, puis échéance, puis identifiant.'
       operationId: getOutstandingTuitionFees
       security:
       - bearerAuth: []
       parameters:
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      - {name: search, in: query, required: false, schema: {type: string, maxLength: 100}, description: 'Nom complet dans les deux ordres, ou numéro ; insensible à la casse et aux accents.'}
+      - {name: dueStatus, in: query, required: false, schema: {type: string, enum: [OVERDUE, NOT_OVERDUE]}, description: 'Absent, toutes les créances.'}
+      - {name: feeTypeId, in: query, required: false, schema: {type: string, format: uuid}, description: 'Type de frais de la créance.'}
+      - {name: schoolClassId, in: query, required: false, schema: {type: string, format: uuid}, description: 'Classe de l''inscription de l''année.'}
       - name: establishmentId
         in: path
         required: true
@@ -3928,13 +4284,13 @@ paths:
           format: uuid
       responses:
         '200':
-          description: Créances dont le solde est positif.
+          description: Page des créances dont le solde est positif, avec leurs totaux.
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  "$ref": "#/components/schemas/StudentFeeChargeResponse"
+                "$ref": "#/components/schemas/OutstandingChargesResponse"
+        '400':
+          description: Pagination ou filtre invalide.
         '401':
           description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
         '403':
@@ -4067,7 +4423,7 @@ paths:
                 - type: object
                   description: Autre conflit métier de solde, inscription ou idempotence.
           description: Le paiement dépasse le solde dû.
-      x-permission-expression: hasAuthority('can_payment_record')
+      x-permission-expression: "hasAuthority('can_payment_record') and (#request.derogationReason() == null or hasAuthority('can_payment_schedule_override'))"
   "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/payments/{paymentId}/receipt":
     get:
       tags:
@@ -4666,7 +5022,7 @@ paths:
               "$ref": "#/components/schemas/CreateEmployeeRequest"
       responses:
         '201':
-          description: Fiche créée et invitation envoyée.
+          description: Fiche créée ; invitation envoyée ou compte existant rattaché.
           content:
             application/json:
               schema:
@@ -4679,7 +5035,7 @@ paths:
           description: Permission fonctionnelle, habilitation de périmètre ou fonctionnalité
             de licence manquante.
         '409':
-          description: L'email ou le matricule existe déjà.
+          description: L'email ou le matricule existe déjà dans cet établissement.
         '503':
           description: Le service de courriel est indisponible.
       x-permission-expression: hasAuthority('can_employee_create') and (#request.directRoleCodes()
@@ -4787,8 +5143,8 @@ paths:
       - Personnel
       summary: Désactiver une fiche de personnel
       description: 'Autorisation fonctionnelle : hasAuthority(''can_employee_delete'').
-        Soft-delete de la fiche, désactivation du compte associé et révocation de
-        ses refresh tokens.'
+        Soft-delete de la fiche et révocation des refresh tokens. Le compte est fermé
+        s''il ne porte ni autre emploi actif, ni rôle plateforme, ni rôle PARENT.'
       operationId: deactivateEmployee
       parameters:
       - name: establishmentId
@@ -4806,7 +5162,7 @@ paths:
           format: uuid
       responses:
         '204':
-          description: Fiche et compte désactivés.
+          description: Fiche désactivée et accès de cet emploi retirés.
         '401':
           description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
         '403':
@@ -4814,6 +5170,88 @@ paths:
             de licence manquante.
         '404':
           description: Fiche absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_employee_delete')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/employees/{employeeId}/invitation":
+    post:
+      tags:
+      - Personnel
+      summary: Renvoyer l'invitation d'un employé sans compte
+      description: >-
+        Révoque les liens précédents. Rattache le compte existant de cette adresse, sinon envoie un nouveau lien valable 48 heures.
+      operationId: resendEmployeeInvitation
+      parameters:
+      - name: establishmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: employeeId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Invitation envoyée ou compte rattaché.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/EmployeeInvitationResponse"
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission fonctionnelle, habilitation de périmètre ou fonctionnalité de licence manquante.
+        '404':
+          description: Employé absent, désactivé ou hors périmètre.
+        '409':
+          description: L'employé a déjà un compte.
+        '503':
+          description: Le service de courriel est indisponible.
+      x-permission-expression: hasAuthority('can_employee_create')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/employees/{employeeId}/reactivation":
+    post:
+      tags:
+      - Personnel
+      summary: Réactiver un employé désactivé
+      description: >-
+        Rouvre le compte avec les rôles des emplois actifs, ou envoie une invitation si l'employé n'a pas de compte.
+      operationId: reactivateEmployee
+      parameters:
+      - name: establishmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: employeeId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Employé réactivé.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/EmployeeResponse"
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission fonctionnelle, habilitation de périmètre ou fonctionnalité de licence manquante.
+        '404':
+          description: Fiche hors périmètre, poste ou établissement désactivé.
+        '409':
+          description: Employé déjà actif ou compte indisponible.
+        '503':
+          description: Le service de courriel est indisponible.
       x-permission-expression: hasAuthority('can_employee_delete')
       security:
       - bearerAuth: []
@@ -6188,6 +6626,7 @@ paths:
     get:
       tags: [Modalités et échéanciers]
       summary: Préparer le formulaire d'encaissement d'un type de frais
+      description: Une créance ouverte sans versement ni décision propose aussi les modèles créés après elle ; paymentPlanId en simule un, sans rien enregistrer.
       operationId: getFeeCollectionForm
       parameters:
       - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
@@ -6213,6 +6652,7 @@ paths:
     post:
       tags: [Modalités et échéanciers]
       summary: Encaisser un frais selon son modèle de paiement
+      description: Un paymentPlanId différent remplace l'échéancier d'une créance sans versement (événement PLAN_CHANGED) ; 409 si elle est engagée. Le montant règle les tranches dans l'ordre des échéances.
       operationId: collectFee
       parameters:
       - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
@@ -7097,6 +7537,33 @@ paths:
         '409':
           description: État, solde, doublon ou clé d’idempotence incompatible.
 
+  "/api/v1/establishments/{establishmentId}/tuition-fee-types/{feeTypeId}/certificate-requirement":
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: feeTypeId, in: path, required: true, schema: {type: string, format: uuid}}
+    put:
+      tags: [Frais et paiements]
+      summary: Exiger ou non un type de frais pour le certificat de scolarité
+      description: Permis aussi sur un type système.
+      operationId: requireFeeTypeForCertificate
+      x-permission-expression: hasAuthority('can_tuition_fee_type_update')
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CertificateRequirementRequest'}
+      responses:
+        '200':
+          description: Type mis à jour.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TuitionFeeTypeResponse'}
+        '400': {description: Corps ou UUID invalide.}
+        '401': {description: Authentification requise.}
+        '403': {description: "Permission, périmètre ou licence refusé."}
+        '404': {description: "Type absent, désactivé ou hors périmètre."}
   "/api/v1/establishments/{establishmentId}/tuition-fee-types/payment-order":
     parameters:
     - name: establishmentId
@@ -7248,6 +7715,1459 @@ paths:
         '403': {description: Permission, licence ou périmètre refusé.}
         '404': {description: Établissement ou année inaccessible.}
         '500': {description: Le rapport PDF n a pas pu être produit.}
+  "/api/v1/establishments/{establishmentId}/campuses":
+    get:
+      tags:
+      - Campus
+      summary: Lister les campus
+      description: >-
+        Licence MULTI_CAMPUS. Campus actifs, et archivés avec includeArchived.
+      operationId: getCampuses
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: includeArchived, in: query, required: false, schema: {type: boolean, default: false}}
+      responses:
+        '200':
+          description: Campus de l'établissement.
+          content:
+            application/json:
+              schema: {type: array, items: {"$ref": "#/components/schemas/CampusResponse"}}
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission fonctionnelle, habilitation de périmètre ou fonctionnalité de licence manquante.
+        '404':
+          description: Établissement hors périmètre.
+      x-permission-expression: hasAuthority('can_campus_read')
+      security:
+      - bearerAuth: []
+    post:
+      tags:
+      - Campus
+      summary: Créer un campus
+      description: >-
+        Licence MULTI_CAMPUS. Le code est mis en majuscules et reste réservé après archivage.
+      operationId: createCampus
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/CreateCampusRequest"
+      responses:
+        '201':
+          description: Campus créé.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/CampusResponse"}
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission fonctionnelle, habilitation de périmètre ou fonctionnalité de licence manquante.
+        '400':
+          description: Corps invalide.
+        '404':
+          description: Établissement hors périmètre.
+        '409':
+          description: Code déjà utilisé.
+      x-permission-expression: hasAuthority('can_campus_create')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/campuses/summary":
+    get:
+      tags:
+      - Campus
+      summary: Résumer les campus pour une année
+      description: >-
+        Licence MULTI_CAMPUS. Salles, places et inscrits par campus. Une ligne sans campusId regroupe les salles sans campus et les inscriptions sans salle.
+      operationId: getCampusSummary
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: query, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Résumé par campus.
+          content:
+            application/json:
+              schema: {type: array, items: {"$ref": "#/components/schemas/CampusSummaryResponse"}}
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission fonctionnelle, habilitation de périmètre ou fonctionnalité de licence manquante.
+        '400':
+          description: Année absente ou invalide.
+        '404':
+          description: Établissement ou année hors périmètre.
+      x-permission-expression: hasAuthority('can_campus_read')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/campuses/{campusId}":
+    patch:
+      tags:
+      - Campus
+      summary: Modifier un campus
+      description: >-
+        Licence MULTI_CAMPUS. Un champ omis ou null est conservé, un texte vide efface adresse, ville ou téléphone.
+      operationId: updateCampus
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: campusId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/UpdateCampusRequest"
+      responses:
+        '200':
+          description: Campus modifié.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/CampusResponse"}
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission fonctionnelle, habilitation de périmètre ou fonctionnalité de licence manquante.
+        '400':
+          description: Corps invalide.
+        '404':
+          description: Campus absent, archivé ou hors périmètre.
+        '409':
+          description: Code déjà utilisé.
+      x-permission-expression: hasAuthority('can_campus_update')
+      security:
+      - bearerAuth: []
+    delete:
+      tags:
+      - Campus
+      summary: Archiver un campus
+      description: >-
+        Licence MULTI_CAMPUS.
+      operationId: archiveCampus
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: campusId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '204':
+          description: Campus archivé.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission fonctionnelle, habilitation de périmètre ou fonctionnalité de licence manquante.
+        '404':
+          description: Campus absent, déjà archivé ou hors périmètre.
+        '409':
+          description: Des salles actives d'une année ouverte utilisent ce campus.
+      x-permission-expression: hasAuthority('can_campus_delete')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/audit-events":
+    get:
+      tags:
+      - Journal d'audit
+      summary: Consulter le journal d'un établissement
+      description: >-
+        Licence SCHOOL_MANAGEMENT. Du plus récent au plus ancien.
+      operationId: getEstablishmentAuditEvents
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      - {name: from, in: query, required: false, schema: {type: string, format: date}, description: 'Jour inclus, dans le fuseau du journal (timeZone).'}
+      - {name: to, in: query, required: false, schema: {type: string, format: date}, description: 'Jour inclus, dans le fuseau du journal, au plus tôt from.'}
+      - {name: actor, in: query, required: false, schema: {type: string, maxLength: 254}, description: 'Partie du nom de compte, insensible à la casse.'}
+      - {name: action, in: query, required: false, schema: {type: string, maxLength: 100}, description: 'Code exact, par exemple STUDENT_UPDATE.'}
+      - {name: outcome, in: query, required: false, schema: {type: string, enum: [SUCCESS, DENIED, FAILED]}}
+      responses:
+        '200':
+          description: Page d'événements.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AuditEventPage"}
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission fonctionnelle, habilitation de périmètre ou fonctionnalité de licence manquante.
+        '400':
+          description: Filtre ou pagination invalide.
+      x-permission-expression: hasAuthority('can_audit_event_read')
+      security:
+      - bearerAuth: []
+  "/api/v1/admin/audit-events":
+    get:
+      tags:
+      - Journal d'audit
+      summary: Consulter le journal de la plateforme
+      description: >-
+        Habilitation PLATFORM obligatoire. Toutes les écoles et les connexions.
+      operationId: getPlatformAuditEvents
+      parameters:
+      - {name: establishmentId, in: query, required: false, schema: {type: string, format: uuid}}
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      - {name: from, in: query, required: false, schema: {type: string, format: date}, description: 'Jour inclus, dans le fuseau du journal (timeZone).'}
+      - {name: to, in: query, required: false, schema: {type: string, format: date}, description: 'Jour inclus, dans le fuseau du journal, au plus tôt from.'}
+      - {name: actor, in: query, required: false, schema: {type: string, maxLength: 254}, description: 'Partie du nom de compte, insensible à la casse.'}
+      - {name: action, in: query, required: false, schema: {type: string, maxLength: 100}, description: 'Code exact, par exemple STUDENT_UPDATE.'}
+      - {name: outcome, in: query, required: false, schema: {type: string, enum: [SUCCESS, DENIED, FAILED]}}
+      responses:
+        '200':
+          description: Page d'événements.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AuditEventPage"}
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission fonctionnelle, habilitation de périmètre ou fonctionnalité de licence manquante.
+        '400':
+          description: Filtre ou pagination invalide.
+      x-permission-expression: hasAuthority('can_platform_audit_event_read')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/students/{studentId}/status":
+    patch:
+      tags:
+      - Élèves
+      summary: Changer le statut du dossier
+      description: >-
+        Motif obligatoire pour TRANSFERRED et LEFT. ACTIVE est posé par une inscription, jamais par cette route.
+      operationId: changeStudentStatus
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/ChangeStudentStatusRequest"
+      responses:
+        '200':
+          description: Fiche avec son nouveau statut.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/StudentResponse"}
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission fonctionnelle, habilitation de périmètre ou fonctionnalité de licence manquante.
+        '400':
+          description: Statut, motif ou école de destination invalide.
+        '404':
+          description: Élève absent ou hors périmètre.
+        '409':
+          description: Transition interdite ou inscription encore ouverte ; code indique la cause.
+          content:
+            application/problem+json:
+              schema:
+                type: object
+                properties:
+                  detail: {type: string}
+                  code: {type: string, enum: [STUDENT_ACTIVE_ENROLLMENT, STUDENT_ACTIVATION_BY_ENROLLMENT_ONLY, STUDENT_STATUS_UNCHANGED, STUDENT_REINTEGRATION_REQUIRED]}
+      x-permission-expression: hasAuthority('can_student_status_update')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/students/{studentId}/status-history":
+    get:
+      tags:
+      - Élèves
+      summary: Consulter l'historique des statuts
+      description: >-
+        Du plus récent au plus ancien. Fiche archivée incluse.
+      operationId: getStudentStatusHistory
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Changements de statut.
+          content:
+            application/json:
+              schema: {type: array, items: {"$ref": "#/components/schemas/StudentStatusChangeResponse"}}
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission fonctionnelle, habilitation de périmètre ou fonctionnalité de licence manquante.
+        '404':
+          description: Élève absent ou hors périmètre.
+      x-permission-expression: hasAuthority('can_student_read')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/announcements":
+    get:
+      tags: ['Annonces']
+      summary: 'Lister les annonces de l''école'
+      description: 'Licence SCHOOL_MANAGEMENT.'
+      operationId: listAnnouncements
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: status, in: query, required: false, schema: {type: string, enum: [DRAFT, PUBLISHED, ARCHIVED]}}
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AnnouncementPage"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_announcement_read')
+      security:
+      - bearerAuth: []
+    post:
+      tags: ['Annonces']
+      summary: 'Créer un brouillon d''annonce'
+      description: 'Licence SCHOOL_MANAGEMENT.'
+      operationId: createAnnouncement
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/AnnouncementRequest"}
+      responses:
+        '201':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AnnouncementResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante ; code SUBSCRIPTION_READ_ONLY si l''abonnement est en lecture seule.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_announcement_create')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/announcements/{announcementId}":
+    patch:
+      tags: ['Annonces']
+      summary: 'Modifier un brouillon'
+      description: 'Champ null ou omis inchangé ; 409 si l''annonce est déjà publiée.'
+      operationId: updateAnnouncement
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: announcementId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/AnnouncementRequest"}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AnnouncementResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante ; code SUBSCRIPTION_READ_ONLY si l''abonnement est en lecture seule.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+        '409':
+          description: Conflit ; le champ code précise la cause.
+      x-permission-expression: hasAuthority('can_announcement_update')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/announcements/{announcementId}/publish":
+    post:
+      tags: ['Annonces']
+      summary: 'Publier un brouillon'
+      description: '409 ANNOUNCEMENT_STATE_CONFLICT hors brouillon.'
+      operationId: publishAnnouncement
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: announcementId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AnnouncementResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante ; code SUBSCRIPTION_READ_ONLY si l''abonnement est en lecture seule.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+        '409':
+          description: Conflit ; le champ code précise la cause.
+      x-permission-expression: hasAuthority('can_announcement_publish')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/announcements/{announcementId}/archive":
+    post:
+      tags: ['Annonces']
+      summary: 'Archiver une annonce'
+      description: '409 si elle est déjà archivée.'
+      operationId: archiveAnnouncement
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: announcementId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AnnouncementResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante ; code SUBSCRIPTION_READ_ONLY si l''abonnement est en lecture seule.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+        '409':
+          description: Conflit ; le champ code précise la cause.
+      x-permission-expression: hasAuthority('can_announcement_archive')
+      security:
+      - bearerAuth: []
+  "/api/v1/me/announcements":
+    get:
+      tags: ['Annonces']
+      summary: 'Lire mes annonces'
+      description: 'Annonces publiées, non expirées et destinées au compte.'
+      operationId: listMyAnnouncements
+      parameters:
+      - {name: unreadOnly, in: query, required: false, schema: {type: boolean, default: false}}
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/ReceivedAnnouncementPage"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_communication_read_self')
+      security:
+      - bearerAuth: []
+  "/api/v1/me/announcements/{announcementId}/read":
+    post:
+      tags: ['Annonces']
+      summary: 'Marquer une annonce comme lue'
+      description: 'Idempotent ; permis en lecture seule d''abonnement.'
+      operationId: markAnnouncementRead
+      parameters:
+      - {name: announcementId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '204':
+          description: Succès.
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_communication_read_self')
+      security:
+      - bearerAuth: []
+  "/api/v1/me/communication-summary":
+    get:
+      tags: ['Annonces']
+      summary: 'Compter mes éléments non lus'
+      description: 'Annonces et messages non lus du compte.'
+      operationId: getCommunicationSummary
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/CommunicationSummaryResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_communication_read_self')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/conversations":
+    get:
+      tags: ['Messagerie']
+      summary: 'Lister les conversations'
+      description: 'Boîte commune école-tuteur et conversations internes de l''employé.'
+      operationId: listConversations
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: kind, in: query, required: false, schema: {type: string, enum: [SCHOOL_GUARDIAN, INTERNAL]}}
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/ConversationPage"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_conversation_read')
+      security:
+      - bearerAuth: []
+    post:
+      tags: ['Messagerie']
+      summary: 'Ouvrir une conversation'
+      description: '409 CONVERSATION_GUARDIAN_UNREACHABLE si le tuteur ne peut pas la lire.'
+      operationId: startConversation
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/StartConversationRequest"}
+      responses:
+        '201':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/ConversationResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante ; code SUBSCRIPTION_READ_ONLY si l''abonnement est en lecture seule.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+        '409':
+          description: Conflit ; le champ code précise la cause.
+      x-permission-expression: hasAuthority('can_conversation_create')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/conversations/recipients":
+    get:
+      tags: ['Messagerie']
+      summary: 'Rechercher des destinataires'
+      description: 'Au plus 20 employés et 20 tuteurs.'
+      operationId: findConversationRecipients
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: search, in: query, required: false, schema: {type: string}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/ConversationRecipientsResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_conversation_create')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/conversations/{conversationId}/messages":
+    get:
+      tags: ['Messagerie']
+      summary: 'Lire les messages'
+      description: 'Du plus récent au plus ancien.'
+      operationId: listConversationMessages
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: conversationId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/ConversationMessagePage"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_conversation_read')
+      security:
+      - bearerAuth: []
+    post:
+      tags: ['Messagerie']
+      summary: 'Répondre'
+      description: '409 CONVERSATION_CLOSED si la conversation est fermée.'
+      operationId: replyToConversation
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: conversationId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/SendMessageRequest"}
+      responses:
+        '201':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/ConversationMessageResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante ; code SUBSCRIPTION_READ_ONLY si l''abonnement est en lecture seule.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+        '409':
+          description: Conflit ; le champ code précise la cause.
+      x-permission-expression: hasAuthority('can_conversation_reply')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/conversations/{conversationId}/read":
+    post:
+      tags: ['Messagerie']
+      summary: 'Marquer une conversation comme lue'
+      description: 'Permis en lecture seule d''abonnement.'
+      operationId: markConversationRead
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: conversationId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '204':
+          description: Succès.
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_conversation_read')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/conversations/{conversationId}/close":
+    post:
+      tags: ['Messagerie']
+      summary: 'Fermer une conversation'
+      description: '409 si elle est déjà fermée.'
+      operationId: closeConversation
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: conversationId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/ConversationResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante ; code SUBSCRIPTION_READ_ONLY si l''abonnement est en lecture seule.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+        '409':
+          description: Conflit ; le champ code précise la cause.
+      x-permission-expression: hasAuthority('can_conversation_close')
+      security:
+      - bearerAuth: []
+  "/api/v1/guardians/me/conversations":
+    get:
+      tags: ['Messagerie']
+      summary: 'Lister mes conversations de tuteur'
+      description: 'Licence PARENT_PORTAL et lien actif avec l''enfant.'
+      operationId: listGuardianConversations
+      parameters:
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/ConversationPage"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_guardian_read_children')
+      security:
+      - bearerAuth: []
+    post:
+      tags: ['Messagerie']
+      summary: 'Écrire à l''école'
+      description: '404 si l''enfant n''est pas lié au tuteur.'
+      operationId: startGuardianConversation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/StartGuardianConversationRequest"}
+      responses:
+        '201':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/ConversationResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante ; code SUBSCRIPTION_READ_ONLY si l''abonnement est en lecture seule.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_guardian_read_children')
+      security:
+      - bearerAuth: []
+  "/api/v1/guardians/me/conversations/{conversationId}/messages":
+    get:
+      tags: ['Messagerie']
+      summary: 'Lire les messages en tant que tuteur'
+      description: 'Du plus récent au plus ancien.'
+      operationId: listGuardianConversationMessages
+      parameters:
+      - {name: conversationId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/ConversationMessagePage"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_guardian_read_children')
+      security:
+      - bearerAuth: []
+    post:
+      tags: ['Messagerie']
+      summary: 'Répondre à l''école'
+      description: '409 CONVERSATION_CLOSED si la conversation est fermée.'
+      operationId: replyAsGuardian
+      parameters:
+      - {name: conversationId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/SendMessageRequest"}
+      responses:
+        '201':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/ConversationMessageResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante ; code SUBSCRIPTION_READ_ONLY si l''abonnement est en lecture seule.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+        '409':
+          description: Conflit ; le champ code précise la cause.
+      x-permission-expression: hasAuthority('can_guardian_read_children')
+      security:
+      - bearerAuth: []
+  "/api/v1/guardians/me/conversations/{conversationId}/read":
+    post:
+      tags: ['Messagerie']
+      summary: 'Marquer comme lue en tant que tuteur'
+      description: 'Permis en lecture seule d''abonnement.'
+      operationId: markGuardianConversationRead
+      parameters:
+      - {name: conversationId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '204':
+          description: Succès.
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_guardian_read_children')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/remote-sessions":
+    get:
+      tags: ['Cours à distance']
+      summary: 'Lister les séances à distance'
+      description: 'Licence LEARNING_CONTENT. Tri croissant avec from seul, décroissant sinon ; to est inclus.'
+      operationId: listRemoteSessions
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: schoolClassId, in: query, required: false, schema: {type: string, format: uuid}}
+      - {name: from, in: query, required: false, schema: {type: string, format: date}}
+      - {name: to, in: query, required: false, schema: {type: string, format: date}}
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/RemoteSessionPage"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_remote_session_read')
+      security:
+      - bearerAuth: []
+    post:
+      tags: ['Cours à distance']
+      summary: 'Planifier une séance'
+      description: '409 REMOTE_SESSION_OVERLAP si la classe ou l''enseignant est occupé.'
+      operationId: createRemoteSession
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/CreateRemoteSessionRequest"}
+      responses:
+        '201':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/RemoteSessionResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante ; code SUBSCRIPTION_READ_ONLY si l''abonnement est en lecture seule.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+        '409':
+          description: Conflit ; le champ code précise la cause.
+      x-permission-expression: hasAuthority('can_remote_session_create')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/remote-sessions/{sessionId}":
+    get:
+      tags: ['Cours à distance']
+      summary: 'Lire une séance'
+      description: 'Licence LEARNING_CONTENT.'
+      operationId: getRemoteSession
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: sessionId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/RemoteSessionResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_remote_session_read')
+      security:
+      - bearerAuth: []
+    patch:
+      tags: ['Cours à distance']
+      summary: 'Modifier une séance'
+      description: 'Champ null ou omis inchangé ; 409 si chevauchement ou séance annulée.'
+      operationId: updateRemoteSession
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: sessionId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/UpdateRemoteSessionRequest"}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/RemoteSessionResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante ; code SUBSCRIPTION_READ_ONLY si l''abonnement est en lecture seule.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+        '409':
+          description: Conflit ; le champ code précise la cause.
+      x-permission-expression: hasAuthority('can_remote_session_update')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/remote-sessions/{sessionId}/cancel":
+    post:
+      tags: ['Cours à distance']
+      summary: 'Annuler une séance'
+      description: '409 REMOTE_SESSION_CANCELLED si elle est déjà annulée.'
+      operationId: cancelRemoteSession
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: sessionId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/RemoteSessionResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante ; code SUBSCRIPTION_READ_ONLY si l''abonnement est en lecture seule.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+        '409':
+          description: Conflit ; le champ code précise la cause.
+      x-permission-expression: hasAuthority('can_remote_session_cancel')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/remote-sessions/{sessionId}/participation":
+    get:
+      tags: ['Cours à distance']
+      summary: 'Lire la participation'
+      description: 'Élèves inscrits activement et élèves déjà saisis.'
+      operationId: getRemoteSessionParticipation
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: sessionId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {type: array, items: {"$ref": "#/components/schemas/RemoteSessionParticipation"}}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_remote_session_read')
+      security:
+      - bearerAuth: []
+    put:
+      tags: ['Cours à distance']
+      summary: 'Saisir la participation'
+      description: 'Saisie partielle possible ; 409 REMOTE_SESSION_NOT_STARTED avant le début.'
+      operationId: recordRemoteSessionParticipation
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: sessionId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/RecordParticipationRequest"}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {type: array, items: {"$ref": "#/components/schemas/RemoteSessionParticipation"}}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante ; code SUBSCRIPTION_READ_ONLY si l''abonnement est en lecture seule.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+        '409':
+          description: Conflit ; le champ code précise la cause.
+      x-permission-expression: hasAuthority('can_remote_session_attendance_write')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/remote-sessions":
+    get:
+      tags: ['Cours à distance']
+      summary: 'Lister les séances de mon enfant'
+      description: 'Licences PARENT_PORTAL et LEARNING_CONTENT. Tri croissant avec from seul, décroissant sinon ; to est inclus.'
+      operationId: listChildRemoteSessions
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: from, in: query, required: false, schema: {type: string, format: date}}
+      - {name: to, in: query, required: false, schema: {type: string, format: date}}
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/ChildRemoteSessionPage"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_guardian_read_children')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/subscription":
+    get:
+      tags: ['Abonnements SaaS']
+      summary: 'Lire l''abonnement de l''école'
+      description: 'subscription vaut null pour une école sans abonnement.'
+      operationId: getEstablishmentSubscription
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/EstablishmentSubscriptionResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_subscription_read')
+      security:
+      - bearerAuth: []
+  "/api/v1/admin/subscriptions":
+    get:
+      tags: ['Abonnements SaaS']
+      summary: 'Lister les abonnements'
+      description: 'Habilitation plateforme.'
+      operationId: listSubscriptions
+      parameters:
+      - {name: status, in: query, required: false, schema: {type: string, enum: [TRIAL, PENDING_PAYMENT, ACTIVE, PAST_DUE, SUSPENDED, CANCELLED, EXPIRED]}}
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/SubscriptionPage"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_subscription_read_all')
+      security:
+      - bearerAuth: []
+  "/api/v1/admin/establishments/{establishmentId}/subscriptions":
+    post:
+      tags: ['Abonnements SaaS']
+      summary: 'Créer un abonnement et sa première facture'
+      description: '409 SUBSCRIPTION_ALREADY_EXISTS si un abonnement non terminé existe.'
+      operationId: createSubscription
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/CreateSubscriptionRequest"}
+      responses:
+        '201':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/SubscriptionResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+        '409':
+          description: Conflit ; le champ code précise la cause.
+      x-permission-expression: hasAuthority('can_subscription_create')
+      security:
+      - bearerAuth: []
+  "/api/v1/admin/subscriptions/{subscriptionId}/suspend":
+    post:
+      tags: ['Abonnements SaaS']
+      summary: 'Suspendre l''abonnement'
+      description: '409 SUBSCRIPTION_STATE_CONFLICT.'
+      operationId: suspendSubscription
+      parameters:
+      - {name: subscriptionId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/SubscriptionReasonRequest"}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/SubscriptionResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+        '409':
+          description: Conflit ; le champ code précise la cause.
+      x-permission-expression: hasAuthority('can_subscription_update')
+      security:
+      - bearerAuth: []
+  "/api/v1/admin/subscriptions/{subscriptionId}/quotas":
+    put:
+      tags: ['Abonnements SaaS']
+      summary: 'Modifier les limites de l''abonnement'
+      description: 'Remplace les trois limites ; null ou absent = illimité. 409 SUBSCRIPTION_STATE_CONFLICT si l''abonnement est résilié ou expiré.'
+      operationId: updateSubscriptionQuotas
+      parameters:
+      - {name: subscriptionId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/UpdateSubscriptionQuotasRequest"}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/SubscriptionResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+        '409':
+          description: Conflit ; le champ code précise la cause.
+      x-permission-expression: hasAuthority('can_subscription_update')
+      security:
+      - bearerAuth: []
+  "/api/v1/admin/subscriptions/{subscriptionId}/reactivate":
+    post:
+      tags: ['Abonnements SaaS']
+      summary: 'Lever une suspension manuelle de l''abonnement'
+      description: '409 SUBSCRIPTION_STATE_CONFLICT ou SUBSCRIPTION_PAYMENT_REQUIRED.'
+      operationId: reactivateSubscription
+      parameters:
+      - {name: subscriptionId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/SubscriptionReasonRequest"}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/SubscriptionResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+        '409':
+          description: Conflit ; le champ code précise la cause.
+      x-permission-expression: hasAuthority('can_subscription_update')
+      security:
+      - bearerAuth: []
+  "/api/v1/admin/subscriptions/{subscriptionId}/cancel":
+    post:
+      tags: ['Abonnements SaaS']
+      summary: 'Résilier l''abonnement'
+      description: '409 SUBSCRIPTION_STATE_CONFLICT.'
+      operationId: cancelSubscription
+      parameters:
+      - {name: subscriptionId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/SubscriptionReasonRequest"}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/SubscriptionResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+        '409':
+          description: Conflit ; le champ code précise la cause.
+      x-permission-expression: hasAuthority('can_subscription_update')
+      security:
+      - bearerAuth: []
+  "/api/v1/admin/subscriptions/{subscriptionId}/invoices":
+    get:
+      tags: ['Abonnements SaaS']
+      summary: 'Lister les factures'
+      description: 'Factures annulées comprises.'
+      operationId: listSaasInvoices
+      parameters:
+      - {name: subscriptionId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {type: array, items: {"$ref": "#/components/schemas/SaasInvoiceResponse"}}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_subscription_read_all')
+      security:
+      - bearerAuth: []
+    post:
+      tags: ['Abonnements SaaS']
+      summary: 'Émettre la facture suivante'
+      description: '409 SUBSCRIPTION_INVOICE_ALREADY_ISSUED si la prochaine période est déjà facturée et impayée.'
+      operationId: issueSaasInvoice
+      parameters:
+      - {name: subscriptionId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '201':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/SaasInvoiceResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+        '409':
+          description: Conflit ; le champ code précise la cause.
+      x-permission-expression: hasAuthority('can_saas_invoice_create')
+      security:
+      - bearerAuth: []
+  "/api/v1/admin/subscriptions/{subscriptionId}/events":
+    get:
+      tags: ['Abonnements SaaS']
+      summary: 'Lire l''historique'
+      description: 'Décisions, transitions, factures et paiements.'
+      operationId: listSubscriptionEvents
+      parameters:
+      - {name: subscriptionId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {type: array, items: {"$ref": "#/components/schemas/SubscriptionEventResponse"}}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_subscription_read_all')
+      security:
+      - bearerAuth: []
+  "/api/v1/admin/invoices/{invoiceId}/payments":
+    post:
+      tags: ['Abonnements SaaS']
+      summary: 'Enregistrer un paiement manuel'
+      description: '409 SUBSCRIPTION_OVERPAYMENT au-delà du solde.'
+      operationId: recordSaasPayment
+      parameters:
+      - {name: invoiceId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/RecordSaasPaymentRequest"}
+      responses:
+        '201':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/SaasInvoiceResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+        '409':
+          description: Conflit ; le champ code précise la cause.
+      x-permission-expression: hasAuthority('can_saas_payment_record')
+      security:
+      - bearerAuth: []
+  "/api/v1/admin/invoices/{invoiceId}/cancel":
+    post:
+      tags: ['Abonnements SaaS']
+      summary: 'Annuler une facture sans paiement'
+      description: '409 SUBSCRIPTION_INVOICE_PAID si elle porte un paiement.'
+      operationId: cancelSaasInvoice
+      parameters:
+      - {name: invoiceId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/SubscriptionReasonRequest"}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/SaasInvoiceResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+        '409':
+          description: Conflit ; le champ code précise la cause.
+      x-permission-expression: hasAuthority('can_saas_invoice_create')
+      security:
+      - bearerAuth: []
+  "/api/v1/admin/payments/{paymentId}/reversal":
+    post:
+      tags: ['Abonnements SaaS']
+      summary: 'Annuler un paiement'
+      description: 'Annulation compensatoire ; le paiement reste visible.'
+      operationId: reverseSaasPayment
+      parameters:
+      - {name: paymentId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/SubscriptionReasonRequest"}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/SaasInvoiceResponse"}
+        '400':
+          description: Corps ou paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission, périmètre ou fonctionnalité de licence manquante.'
+        '404':
+          description: Ressource absente ou hors périmètre.
+      x-permission-expression: hasAuthority('can_saas_payment_record')
+      security:
+      - bearerAuth: []
 components:
   securitySchemes:
     bearerAuth:
@@ -7256,6 +9176,579 @@ components:
       bearerFormat: JWT
       description: JWT obtenu par POST /api/v1/login.
   schemas:
+    AnnouncementRequest:
+      type: object
+      properties:
+        academicYearId: {type: [string, "null"], format: uuid}
+        title: {type: [string, "null"], maxLength: 160}
+        body: {type: [string, "null"], maxLength: 5000}
+        audience: {type: [string, "null"], enum: [ALL, STAFF, GUARDIANS, null]}
+        schoolClassIds: {type: [array, "null"], items: {type: string, format: uuid}}
+        expiresAt: {type: [string, "null"], format: date-time}
+        clearExpiresAt: {type: [boolean, "null"], description: Efface la date de fin en modification.}
+    AnnouncementResponse:
+      type: object
+      required: [id, establishmentId, academicYearId, title, body, audience, schoolClassIds, status, publishedAt, expiresAt, createdBy, createdAt, updatedAt, readCount, recipientCount]
+      properties:
+        id: {type: string, format: uuid}
+        establishmentId: {type: string, format: uuid}
+        academicYearId: {type: [string, "null"], format: uuid}
+        title: {type: string}
+        body: {type: string}
+        audience: {type: string, enum: [ALL, STAFF, GUARDIANS]}
+        schoolClassIds: {type: array, items: {type: string, format: uuid}}
+        status: {type: string, enum: [DRAFT, PUBLISHED, ARCHIVED]}
+        publishedAt: {type: [string, "null"], format: date-time}
+        expiresAt: {type: [string, "null"], format: date-time}
+        createdBy: {type: string}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        readCount: {type: integer}
+        recipientCount: {type: integer}
+    ReceivedAnnouncementResponse:
+      type: object
+      required: [id, establishmentId, establishmentName, title, body, publishedAt, read]
+      properties:
+        id: {type: string, format: uuid}
+        establishmentId: {type: string, format: uuid}
+        establishmentName: {type: string}
+        title: {type: string}
+        body: {type: string}
+        publishedAt: {type: string, format: date-time}
+        read: {type: boolean}
+    CommunicationSummaryResponse:
+      type: object
+      required: [unreadAnnouncements, unreadMessages]
+      properties:
+        unreadAnnouncements: {type: integer}
+        unreadMessages: {type: integer}
+    ConversationResponse:
+      type: object
+      required: [id, establishmentId, establishmentName, kind, subject, studentId, studentName, guardianName, participantNames, lastMessageAt, lastMessagePreview, unreadCount, closed]
+      properties:
+        id: {type: string, format: uuid}
+        establishmentId: {type: string, format: uuid}
+        establishmentName: {type: string}
+        kind: {type: string, enum: [SCHOOL_GUARDIAN, INTERNAL]}
+        subject: {type: string}
+        studentId: {type: [string, "null"], format: uuid}
+        studentName: {type: [string, "null"]}
+        guardianName: {type: [string, "null"]}
+        participantNames: {type: array, items: {type: string}}
+        lastMessageAt: {type: string, format: date-time}
+        lastMessagePreview: {type: string}
+        unreadCount: {type: integer}
+        closed: {type: boolean}
+    ConversationMessageResponse:
+      type: object
+      required: [id, senderName, mine, fromSchool, body, sentAt]
+      properties:
+        id: {type: string, format: uuid}
+        senderName: {type: string}
+        mine: {type: boolean}
+        fromSchool: {type: boolean}
+        body: {type: string}
+        sentAt: {type: string, format: date-time}
+    ConversationRecipientsResponse:
+      type: object
+      required: [employees, guardians]
+      properties:
+        employees: {type: array, items: {type: object, required: [id, name, position], properties: {id: {type: string, format: uuid}, name: {type: string}, position: {type: string}}}}
+        guardians: {type: array, items: {type: object, required: [guardianId, guardianName, studentId, studentName], properties: {guardianId: {type: string, format: uuid}, guardianName: {type: string}, studentId: {type: string, format: uuid}, studentName: {type: string}}}}
+    StartConversationRequest:
+      type: object
+      required: [kind, subject, body]
+      properties:
+        kind: {type: string, enum: [SCHOOL_GUARDIAN, INTERNAL]}
+        subject: {type: string, maxLength: 160}
+        body: {type: string, maxLength: 4000}
+        studentId: {type: [string, "null"], format: uuid}
+        guardianId: {type: [string, "null"], format: uuid}
+        employeeIds: {type: [array, "null"], items: {type: string, format: uuid}}
+    StartGuardianConversationRequest:
+      type: object
+      required: [establishmentId, studentId, subject, body]
+      properties:
+        establishmentId: {type: string, format: uuid}
+        studentId: {type: string, format: uuid}
+        subject: {type: string, maxLength: 160}
+        body: {type: string, maxLength: 4000}
+    SendMessageRequest:
+      type: object
+      required: [body]
+      properties:
+        body: {type: string, maxLength: 4000}
+    RemoteSessionResponse:
+      type: object
+      required: [id, establishmentId, academicYearId, schoolClassId, schoolClassName, subjectId, subjectName, teacherId, teacherName, title, instructions, startsAt, durationMinutes, meetingUrl, replayUrl, status, phase, createdBy, createdAt, updatedAt]
+      properties:
+        id: {type: string, format: uuid}
+        establishmentId: {type: string, format: uuid}
+        academicYearId: {type: string, format: uuid}
+        schoolClassId: {type: string, format: uuid}
+        schoolClassName: {type: string}
+        subjectId: {type: string, format: uuid}
+        subjectName: {type: string}
+        teacherId: {type: string, format: uuid}
+        teacherName: {type: string}
+        title: {type: string}
+        instructions: {type: [string, "null"]}
+        startsAt: {type: string, format: date-time}
+        durationMinutes: {type: integer}
+        meetingUrl: {type: string}
+        replayUrl: {type: [string, "null"]}
+        status: {type: string, enum: [SCHEDULED, CANCELLED]}
+        phase: {type: string, enum: [UPCOMING, LIVE, PAST]}
+        createdBy: {type: string}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    ChildRemoteSessionResponse:
+      type: object
+      required: [id, establishmentId, academicYearId, schoolClassId, schoolClassName, subjectId, subjectName, teacherId, teacherName, title, instructions, startsAt, durationMinutes, meetingUrl, replayUrl, status, phase, createdBy, createdAt, updatedAt, participationStatus]
+      properties:
+        id: {type: string, format: uuid}
+        establishmentId: {type: string, format: uuid}
+        academicYearId: {type: string, format: uuid}
+        schoolClassId: {type: string, format: uuid}
+        schoolClassName: {type: string}
+        subjectId: {type: string, format: uuid}
+        subjectName: {type: string}
+        teacherId: {type: string, format: uuid}
+        teacherName: {type: string}
+        title: {type: string}
+        instructions: {type: [string, "null"]}
+        startsAt: {type: string, format: date-time}
+        durationMinutes: {type: integer}
+        meetingUrl: {type: string}
+        replayUrl: {type: [string, "null"]}
+        status: {type: string, enum: [SCHEDULED, CANCELLED]}
+        phase: {type: string, enum: [UPCOMING, LIVE, PAST]}
+        createdBy: {type: string}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        participationStatus: {type: [string, "null"], enum: [PRESENT, ABSENT, null]}
+    CreateRemoteSessionRequest:
+      type: object
+      required: [schoolClassId, subjectId, teacherId, title, startsAt, durationMinutes, meetingUrl]
+      properties:
+        schoolClassId: {type: string, format: uuid}
+        subjectId: {type: string, format: uuid}
+        teacherId: {type: string, format: uuid}
+        title: {type: string, maxLength: 160}
+        instructions: {type: [string, "null"], maxLength: 2000}
+        startsAt: {type: string, format: date-time}
+        durationMinutes: {type: integer, minimum: 5, maximum: 480}
+        meetingUrl: {type: string, format: uri, maxLength: 2000, pattern: "^https://"}
+        notifyGuardians: {type: [boolean, "null"], default: true}
+    UpdateRemoteSessionRequest:
+      type: object
+      properties:
+        subjectId: {type: [string, "null"], format: uuid}
+        teacherId: {type: [string, "null"], format: uuid}
+        title: {type: [string, "null"], maxLength: 160}
+        instructions: {type: [string, "null"], maxLength: 2000}
+        startsAt: {type: [string, "null"], format: date-time}
+        durationMinutes: {type: [integer, "null"], minimum: 5, maximum: 480}
+        meetingUrl: {type: [string, "null"], maxLength: 2000}
+        replayUrl: {type: [string, "null"], maxLength: 2000, description: Lien https ; un texte vide efface la valeur.}
+        notifyGuardians: {type: [boolean, "null"]}
+    RemoteSessionParticipation:
+      type: object
+      required: [studentId, studentNumber, studentName, status]
+      properties:
+        studentId: {type: string, format: uuid}
+        studentNumber: {type: string}
+        studentName: {type: string}
+        status: {type: [string, "null"], enum: [PRESENT, ABSENT, null]}
+    RecordParticipationRequest:
+      type: object
+      required: [entries]
+      properties:
+        entries: {type: array, minItems: 1, maxItems: 500, items: {type: object, required: [studentId, status], properties: {studentId: {type: string, format: uuid}, status: {type: string, enum: [PRESENT, ABSENT]}}}}
+    CreateSubscriptionRequest:
+      type: object
+      required: [offerId, price, currency, billingPeriod, startsOn, graceDays, paymentTermDays]
+      properties:
+        offerId: {type: string, format: uuid}
+        price: {type: number, exclusiveMinimum: 0}
+        currency: {type: string, minLength: 3, maxLength: 3}
+        billingPeriod: {type: string, enum: [MONTHLY, QUARTERLY, YEARLY]}
+        startsOn: {type: string, format: date}
+        trialEndsOn: {type: [string, "null"], format: date}
+        graceDays: {type: integer, minimum: 0, maximum: 365}
+        paymentTermDays: {type: integer, minimum: 0, maximum: 365}
+        maxActiveStudents: {type: [integer, "null"], minimum: 0}
+        maxStaff: {type: [integer, "null"], minimum: 0}
+        maxCampuses: {type: [integer, "null"], minimum: 0}
+    UpdateSubscriptionQuotasRequest:
+      type: object
+      properties:
+        maxActiveStudents: {type: integer, minimum: 0, nullable: true}
+        maxStaff: {type: integer, minimum: 0, nullable: true}
+        maxCampuses: {type: integer, minimum: 0, nullable: true}
+    SubscriptionReasonRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: {type: string, minLength: 1, maxLength: 500}
+    SubscriptionResponse:
+      type: object
+      required: [id, establishmentId, establishmentName, offerId, offerCode, offerName, status, price, currency, billingPeriod, startsOn, trialEndsOn, currentPeriodStart, currentPeriodEnd, graceDays, paymentTermDays, maxActiveStudents, maxStaff, maxCampuses, usage, balanceDue, createdBy, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        establishmentId: {type: string, format: uuid}
+        establishmentName: {type: string}
+        offerId: {type: string, format: uuid}
+        offerCode: {type: string}
+        offerName: {type: string}
+        status: {type: string, enum: [TRIAL, PENDING_PAYMENT, ACTIVE, PAST_DUE, SUSPENDED, CANCELLED, EXPIRED]}
+        price: {type: number}
+        currency: {type: string}
+        billingPeriod: {type: string, enum: [MONTHLY, QUARTERLY, YEARLY]}
+        startsOn: {type: string, format: date}
+        trialEndsOn: {type: [string, "null"], format: date}
+        currentPeriodStart: {type: [string, "null"], format: date}
+        currentPeriodEnd: {type: [string, "null"], format: date}
+        graceDays: {type: integer}
+        paymentTermDays: {type: integer}
+        maxActiveStudents: {type: [integer, "null"], minimum: 0}
+        maxStaff: {type: [integer, "null"], minimum: 0}
+        maxCampuses: {type: [integer, "null"], minimum: 0}
+        usage: {type: object, required: [activeStudents, staff, campuses], properties: {activeStudents: {type: integer}, staff: {type: integer}, campuses: {type: integer}}}
+        balanceDue: {type: number}
+        createdBy: {type: string}
+        createdAt: {type: string, format: date-time}
+    SaasPaymentResponse:
+      type: object
+      required: [id, amount, method, reference, paidOn, recordedBy, recordedAt, reversedAt, reversalReason]
+      properties:
+        id: {type: string, format: uuid}
+        amount: {type: number}
+        method: {type: string, enum: [BANK_TRANSFER, DEPOSIT, MOBILE_MONEY, CASH, OTHER]}
+        reference: {type: [string, "null"]}
+        paidOn: {type: string, format: date}
+        recordedBy: {type: string}
+        recordedAt: {type: string, format: date-time}
+        reversedAt: {type: [string, "null"], format: date-time}
+        reversalReason: {type: [string, "null"]}
+    SaasInvoiceResponse:
+      type: object
+      required: [id, number, subscriptionId, periodStart, periodEnd, amount, currency, issuedOn, dueOn, paidAmount, balance, status, payments]
+      properties:
+        id: {type: string, format: uuid}
+        number: {type: string, pattern: "^SAAS-[0-9]{4}-[0-9]{6}$"}
+        subscriptionId: {type: string, format: uuid}
+        periodStart: {type: string, format: date}
+        periodEnd: {type: string, format: date}
+        amount: {type: number}
+        currency: {type: string}
+        issuedOn: {type: string, format: date}
+        dueOn: {type: string, format: date}
+        paidAmount: {type: number}
+        balance: {type: number}
+        status: {type: string, enum: [ISSUED, PARTIALLY_PAID, PAID, CANCELLED]}
+        payments: {type: array, items: {"$ref": "#/components/schemas/SaasPaymentResponse"}}
+    RecordSaasPaymentRequest:
+      type: object
+      required: [amount, method, paidOn]
+      properties:
+        amount: {type: number, exclusiveMinimum: 0}
+        method: {type: string, enum: [BANK_TRANSFER, DEPOSIT, MOBILE_MONEY, CASH, OTHER]}
+        reference: {type: [string, "null"], maxLength: 100}
+        paidOn: {type: string, format: date}
+    SubscriptionEventResponse:
+      type: object
+      required: [id, action, fromStatus, toStatus, actor, details, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        action: {type: string}
+        fromStatus: {type: [string, "null"], enum: [TRIAL, PENDING_PAYMENT, ACTIVE, PAST_DUE, SUSPENDED, CANCELLED, EXPIRED, null]}
+        toStatus: {type: [string, "null"], enum: [TRIAL, PENDING_PAYMENT, ACTIVE, PAST_DUE, SUSPENDED, CANCELLED, EXPIRED, null]}
+        actor: {type: string}
+        details: {type: [string, "null"]}
+        createdAt: {type: string, format: date-time}
+    EstablishmentSubscriptionResponse:
+      type: object
+      required: [subscription, invoices, readOnly, dueSoon]
+      properties:
+        subscription: {oneOf: [{"$ref": "#/components/schemas/SubscriptionResponse"}, {type: "null"}]}
+        invoices: {type: array, items: {"$ref": "#/components/schemas/SaasInvoiceResponse"}}
+        readOnly: {type: boolean}
+        dueSoon: {type: boolean}
+    AnnouncementPage:
+      type: object
+      required: [content, page, first, last, totalElements, totalPages]
+      properties:
+        content: {type: array, items: {"$ref": "#/components/schemas/AnnouncementResponse"}}
+        page: {type: integer}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer}
+        totalPages: {type: integer}
+    ReceivedAnnouncementPage:
+      type: object
+      required: [content, page, first, last, totalElements, totalPages]
+      properties:
+        content: {type: array, items: {"$ref": "#/components/schemas/ReceivedAnnouncementResponse"}}
+        page: {type: integer}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer}
+        totalPages: {type: integer}
+    ConversationPage:
+      type: object
+      required: [content, page, first, last, totalElements, totalPages]
+      properties:
+        content: {type: array, items: {"$ref": "#/components/schemas/ConversationResponse"}}
+        page: {type: integer}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer}
+        totalPages: {type: integer}
+    ConversationMessagePage:
+      type: object
+      required: [content, page, first, last, totalElements, totalPages]
+      properties:
+        content: {type: array, items: {"$ref": "#/components/schemas/ConversationMessageResponse"}}
+        page: {type: integer}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer}
+        totalPages: {type: integer}
+    RemoteSessionPage:
+      type: object
+      required: [content, page, first, last, totalElements, totalPages]
+      properties:
+        content: {type: array, items: {"$ref": "#/components/schemas/RemoteSessionResponse"}}
+        page: {type: integer}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer}
+        totalPages: {type: integer}
+    ChildRemoteSessionPage:
+      type: object
+      required: [content, page, first, last, totalElements, totalPages]
+      properties:
+        content: {type: array, items: {"$ref": "#/components/schemas/ChildRemoteSessionResponse"}}
+        page: {type: integer}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer}
+        totalPages: {type: integer}
+    SubscriptionPage:
+      type: object
+      required: [content, page, first, last, totalElements, totalPages]
+      properties:
+        content: {type: array, items: {"$ref": "#/components/schemas/SubscriptionResponse"}}
+        page: {type: integer}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer}
+        totalPages: {type: integer}
+    CampusResponse:
+      type: object
+      required: [id, establishmentId, code, name, address, city, phone, enabled, createdAt, updatedAt]
+      properties:
+        id: {type: string, format: uuid}
+        establishmentId: {type: string, format: uuid}
+        code: {type: string}
+        name: {type: string}
+        address: {type: [string, "null"]}
+        city: {type: [string, "null"]}
+        phone: {type: [string, "null"]}
+        enabled: {type: boolean}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    CreateCampusRequest:
+      type: object
+      additionalProperties: false
+      required: [code, name]
+      properties:
+        code: {type: string, minLength: 1, maxLength: 40}
+        name: {type: string, minLength: 1, maxLength: 100}
+        address: {type: [string, "null"], maxLength: 255}
+        city: {type: [string, "null"], maxLength: 100}
+        phone: {type: [string, "null"], maxLength: 40}
+    UpdateCampusRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        code: {type: [string, "null"], maxLength: 40}
+        name: {type: [string, "null"], maxLength: 100}
+        address: {type: [string, "null"], maxLength: 255}
+        city: {type: [string, "null"], maxLength: 100}
+        phone: {type: [string, "null"], maxLength: 40}
+    CampusSummaryResponse:
+      type: object
+      required: [campusId, campusName, classroomCount, capacity, enrolledCount]
+      properties:
+        campusId: {type: [string, "null"], format: uuid}
+        campusName: {type: [string, "null"]}
+        classroomCount: {type: integer}
+        capacity: {type: [integer, "null"], description: Null sans salle active.}
+        enrolledCount: {type: integer}
+    AuditEventResponse:
+      type: object
+      required: [id, occurredAt, establishmentId, establishmentName, actor, action, method, route, resourceId, status, outcome, requestId]
+      properties:
+        id: {type: string, format: uuid}
+        occurredAt: {type: string, format: date-time}
+        establishmentId: {type: [string, "null"], format: uuid}
+        establishmentName: {type: [string, "null"]}
+        actor: {type: [string, "null"], description: Compte vérifié ; null pour un échec de connexion.}
+        action: {type: string}
+        method: {type: string, enum: [POST, PUT, PATCH, DELETE]}
+        route: {type: string, description: 'Modèle de route, sans valeur.'}
+        resourceId: {type: [string, "null"]}
+        status: {type: integer}
+        outcome: {type: string, enum: [SUCCESS, DENIED, FAILED]}
+        requestId: {type: string, description: Valeur de l'en-tête X-Request-Id de la réponse.}
+    AuditEventPage:
+      type: object
+      required: [content, page, first, last, totalElements, totalPages, timeZone]
+      properties:
+        content: {type: array, items: {"$ref": "#/components/schemas/AuditEventResponse"}}
+        page: {type: integer}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer}
+        totalPages: {type: integer}
+        timeZone: {type: string, description: 'Fuseau IANA des filtres, à utiliser pour afficher occurredAt.', example: Africa/Douala}
+    ChangeStudentStatusRequest:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: {type: string, enum: [PRE_REGISTERED, ACTIVE, TRANSFERRED, LEFT, ARCHIVED]}
+        reason: {type: [string, "null"], maxLength: 500}
+        effectiveDate: {type: [string, "null"], format: date}
+        destinationSchool: {type: [string, "null"], maxLength: 200}
+    StudentStatusChangeResponse:
+      type: object
+      required: [id, fromStatus, toStatus, reason, effectiveDate, destinationSchool, changedBy, changedAt]
+      properties:
+        id: {type: string, format: uuid}
+        fromStatus: {type: [string, "null"]}
+        toStatus: {type: string, enum: [PRE_REGISTERED, ACTIVE, TRANSFERRED, LEFT, ARCHIVED]}
+        reason: {type: [string, "null"]}
+        effectiveDate: {type: [string, "null"], format: date}
+        destinationSchool: {type: [string, "null"]}
+        changedBy: {type: string}
+        changedAt: {type: string, format: date-time}
+    SchoolClassPage:
+      type: object
+      required: [content, page, first, last, totalElements, totalPages]
+      properties:
+        content: {type: array, items: {$ref: '#/components/schemas/SchoolClassResponse'}}
+        page: {type: integer, minimum: 0}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer, minimum: 0}
+        totalPages: {type: integer, minimum: 0}
+    EmployeePage:
+      type: object
+      required: [content, page, first, last, totalElements, totalPages]
+      properties:
+        content: {type: array, items: {$ref: '#/components/schemas/EmployeeResponse'}}
+        page: {type: integer, minimum: 0}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer, minimum: 0}
+        totalPages: {type: integer, minimum: 0}
+    ClassStudentPage:
+      type: object
+      required: [content, page, first, last, totalElements, totalPages]
+      properties:
+        content: {type: array, items: {$ref: '#/components/schemas/ClassStudentResponse'}}
+        page: {type: integer, minimum: 0}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer, minimum: 0}
+        totalPages: {type: integer, minimum: 0}
+    AttendanceHistoryPage:
+      type: object
+      required: [content, page, first, last, totalElements, totalPages]
+      properties:
+        content: {type: array, items: {$ref: '#/components/schemas/AttendanceHistoryEntryResponse'}}
+        page: {type: integer, minimum: 0}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer, minimum: 0}
+        totalPages: {type: integer, minimum: 0}
+    GuardianPaymentPage:
+      type: object
+      required: [content, page, first, last, totalElements, totalPages]
+      properties:
+        content: {type: array, items: {type: object, properties: {id: {type: string, format: uuid}, receiptNumber: {type: string}, amount: {type: number}, reversedAmount: {type: number}, currency: {type: string}, paymentMethodName: {type: string}, reference: {type: [string, 'null']}, receivedAt: {type: string, format: date-time}, description: {type: [string, 'null']}}}}
+        page: {type: integer, minimum: 0}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer, minimum: 0}
+        totalPages: {type: integer, minimum: 0}
+    GuardianAttendancePage:
+      type: object
+      required: [content, page, first, last, totalElements, totalPages]
+      properties:
+        content: {type: array, items: {type: object, properties: {date: {type: string, format: date}, status: {type: string}, absenceJustified: {type: boolean}, parentComment: {type: [string, 'null']}, createdAt: {type: string, format: date-time}, updatedAt: {type: string, format: date-time}}}}
+        page: {type: integer, minimum: 0}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer, minimum: 0}
+        totalPages: {type: integer, minimum: 0}
+    PaymentHistoryResponse:
+      type: object
+      required: [content, page, first, last, totalElements, totalPages, totals]
+      properties:
+        content: {type: array, items: {$ref: '#/components/schemas/PaymentHistoryEntry'}}
+        page: {type: integer, minimum: 0}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer, minimum: 0}
+        totalPages: {type: integer, minimum: 0}
+        totals: {type: array, description: Totaux de tout le résultat filtré., items: {type: object, required: [currency, received, reversed], properties: {currency: {type: string}, received: {type: number}, reversed: {type: number}}}}
+    PaymentHistoryEntry:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        receiptNumber: {type: string}
+        studentId: {type: string, format: uuid}
+        studentNumber: {type: string}
+        studentFirstName: {type: string}
+        studentLastName: {type: string}
+        schoolClassId: {type: [string, 'null'], format: uuid}
+        schoolClassName: {type: [string, 'null']}
+        chargeId: {type: string, format: uuid}
+        feeId: {type: string, format: uuid}
+        feeName: {type: string}
+        feeTypeName: {type: string}
+        amount: {type: number}
+        reversedAmount: {type: number}
+        currency: {type: string}
+        paymentMethodCode: {type: string}
+        paymentMethodName: {type: string}
+        reference: {type: [string, 'null']}
+        receivedAt: {type: string, format: date-time}
+        recordedBy: {type: string}
+        description: {type: [string, 'null']}
+    OutstandingChargesResponse:
+      type: object
+      required: [content, page, first, last, totalElements, totalPages, totals]
+      properties:
+        content: {type: array, items: {"$ref": "#/components/schemas/StudentFeeChargeResponse"}}
+        page: {type: integer}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer}
+        totalPages: {type: integer}
+        totals: {type: array, description: Totaux de tout le résultat filtré., items: {type: object, required: [currency, balance, overdueBalance], properties: {currency: {type: string}, balance: {type: number}, overdueBalance: {type: number, description: Reste dû des échéances dépassées.}}}}
+    EstablishmentReactivationResponse:
+      allOf:
+      - {"$ref": "#/components/schemas/EstablishmentResponse"}
+      - type: object
+        required: [reactivatedEmployees, skippedEmployees]
+        properties:
+          reactivatedEmployees: {type: integer}
+          skippedEmployees: {type: integer, description: Employés laissés inactifs car leur poste est désactivé ou leur compte indisponible.}
     SchoolYearRolloverFeeOverride:
       type: object
       properties:
@@ -7900,6 +10393,7 @@ components:
       - date
       - present
       - absent
+      - late
       - justifiedAbsent
       - notRecorded
       properties:
@@ -7909,6 +10403,8 @@ components:
         present:
           "$ref": "#/components/schemas/DashboardCount"
         absent:
+          "$ref": "#/components/schemas/DashboardCount"
+        late:
           "$ref": "#/components/schemas/DashboardCount"
         justifiedAbsent:
           "$ref": "#/components/schemas/DashboardCount"
@@ -7969,6 +10465,7 @@ components:
       - TUITION
       - ATTENDANCE
       - LEARNING_CONTENT
+      - MULTI_CAMPUS
     LicenseState:
       type: string
       enum:
@@ -8219,6 +10716,7 @@ components:
       - expiresIn
       - refreshToken
       - refreshExpiresIn
+      - authorization
       properties:
         accessToken:
           type: string
@@ -8240,6 +10738,44 @@ components:
           format: int64
           description: Durée de validité du refresh token en secondes.
           example: 2592000
+        authorization:
+          "$ref": "#/components/schemas/AuthorizationSnapshot"
+    AuthorizationSnapshot:
+      type: object
+      description: Droits effectifs pour l'affichage. Le serveur relit les droits en base à chaque requête.
+      required:
+      - permissions
+      - platformScope
+      - platformPermissions
+      - establishmentPermissions
+      properties:
+        permissions:
+          type: array
+          description: Union de tous les contextes du compte.
+          items:
+            type: string
+        platformScope:
+          type: boolean
+        platformPermissions:
+          type: array
+          description: Valables dans tous les établissements.
+          items:
+            type: string
+        establishmentPermissions:
+          type: object
+          description: Permissions par identifiant d'établissement accessible.
+          additionalProperties:
+            type: array
+            items:
+              type: string
+    ApplyTuitionFeeRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        deferralApprovalReason:
+          type: [string, 'null']
+          maxLength: 1000
+          description: Approuve un report de paiement soumis à accord. Exige can_payment_schedule_override.
     RefreshTokenRequest:
       type: object
       additionalProperties: false
@@ -8407,15 +10943,10 @@ components:
       type: object
       additionalProperties: false
       required:
-      - employeeNumber
       - firstName
       - lastName
       - email
       properties:
-        employeeNumber:
-          type: string
-          minLength: 1
-          maxLength: 40
         firstName:
           type: string
           minLength: 1
@@ -8780,6 +11311,10 @@ components:
         status:
           type: string
           enum: [ACTIVE, CANCELLED]
+        paymentStatus:
+          type: [string, 'null']
+          enum: [NO_FEES, PAID, PARTIALLY_PAID, UNPAID, null]
+          description: Renseigné par la liste seulement ; null sans can_tuition_read, sans TUITION ou si l'inscription est annulée.
         cancelledAt:
           type: [string, 'null']
           format: date-time
@@ -8842,9 +11377,11 @@ components:
       - firstName
       - lastName
       - enabled
+      - status
       - createdAt
       - updatedAt
       properties:
+        status: {type: string, enum: [PRE_REGISTERED, ACTIVE, TRANSFERRED, LEFT, ARCHIVED]}
         dateOfBirth:
           type: [string, "null"]
           format: date
@@ -8852,7 +11389,7 @@ components:
         healthNotes:
           type: [string, "null"]
           maxLength: 4000
-          description: Notes de santé facultatives. En PATCH, omission/null conserve et chaîne blanche efface.
+          description: Notes de santé, null sans can_student_health_read et toujours null dans les listes.
         id:
           type: string
           format: uuid
@@ -8887,6 +11424,10 @@ components:
           type: [string, 'null']
           maxLength: 500
           description: Obligatoire pour le type système AUTRES.
+        deferralApprovalReason:
+          type: [string, 'null']
+          maxLength: 1000
+          description: Approuve un report de paiement soumis à accord. Exige can_payment_schedule_override.
         paymentTerms:
           anyOf:
           - "$ref": "#/components/schemas/PaymentPlanTerms"
@@ -9042,6 +11583,7 @@ components:
       properties:
         paymentPriority: {type: integer, minimum: 1}
         paymentBlocking: {type: boolean}
+        certificateRequired: {type: boolean, description: À solder avant la délivrance du certificat de scolarité.}
         id:
           type: string
           format: uuid
@@ -9106,6 +11648,7 @@ components:
           enum:
           - PRESENT
           - ABSENT
+          - LATE
         absenceJustified:
           type: boolean
           default: false
@@ -9164,6 +11707,7 @@ components:
           enum:
           - PRESENT
           - ABSENT
+          - LATE
           - NON_RENSEIGNE
         absenceJustified:
           type: boolean
@@ -9199,6 +11743,7 @@ components:
       - date
       - presentCount
       - absentCount
+      - lateCount
       - unreportedCount
       - entries
       properties:
@@ -9218,6 +11763,9 @@ components:
           type: integer
           minimum: 0
         absentCount:
+          type: integer
+          minimum: 0
+        lateCount:
           type: integer
           minimum: 0
         unreportedCount:
@@ -9254,6 +11802,7 @@ components:
           enum:
           - PRESENT
           - ABSENT
+          - LATE
         absenceJustified:
           type: boolean
         comment:
@@ -9407,6 +11956,7 @@ components:
         id:
           type: string
           format: uuid
+        reversedAmount: {type: number, minimum: 0, description: 'Part du paiement annulée ou remboursée ; 0 sinon.'}
         receiptNumber:
           type: string
         amount:
@@ -9480,6 +12030,9 @@ components:
           type: number
         balance:
           type: number
+        overdueBalance: {type: number, minimum: 0, description: 'Reste dû des seules échéances dépassées.'}
+        nextDueDate: {type: [string, 'null'], format: date, description: 'Prochaine échéance non soldée.'}
+        closedByCancellation: {type: boolean, description: 'Solde fermé par une annulation d''inscription, non réglé.'}
         overdue:
           type: boolean
         payments:
@@ -9510,6 +12063,7 @@ components:
           type: [string, "null"]
           maxLength: 500
           description: Obligatoire et non blanche pour le moyen OTHER ; distincte de reference et conservée sur chaque versement.
+        reversedAmount: {type: number, minimum: 0, description: 'Part du paiement annulée ou remboursée ; 0 sinon.'}
         receiptNumber:
           type: string
         paymentId:
@@ -9574,6 +12128,19 @@ components:
           type: string
           format: email
           maxLength: 254
+    CertificateAvailabilityResponse:
+      type: object
+      required: [available, reason, unpaidFeeTypes]
+      properties:
+        available: {type: boolean}
+        reason: {type: [string, "null"], enum: [ENROLLMENT_NOT_ACTIVE, REQUIRED_FEES_UNPAID, null]}
+        unpaidFeeTypes: {type: array, items: {type: string}, description: Libellés des types exigés et non soldés.}
+    CertificateRequirementRequest:
+      type: object
+      additionalProperties: false
+      required: [required]
+      properties:
+        required: {type: boolean}
     SendEnrollmentCertificateRequest:
       type: object
       properties:
@@ -9606,7 +12173,7 @@ components:
         withoutClassroomCount: {type: integer, minimum: 0, description: "Élèves importés dans leur classe, à affecter ensuite à une salle."}
         invitationCount: {type: integer, minimum: 0}
         failedInvitationCount: {type: integer, minimum: 0, description: "Peut évoluer juste après COMPLETED."}
-        failureCode: {type: [string, "null"], enum: [INVALID_ROWS, ACCESS_DENIED, INTERRUPTED, INTERNAL_ERROR, null]}
+        failureCode: {type: [string, "null"], enum: [INVALID_ROWS, ACCESS_DENIED, QUOTA_EXCEEDED, INTERRUPTED, INTERNAL_ERROR, null]}
         requestedBy: {type: string}
         createdAt: {type: string, format: date-time}
         startedAt: {type: [string, "null"], format: date-time}
@@ -9793,6 +12360,7 @@ components:
           type: integer
           minimum: 1
           description: Capacité maximale positive en élèves.
+        campusId: {type: [string, "null"], format: uuid, description: Campus actif ; exige MULTI_CAMPUS.}
     UpdateClassroomRequest:
       type: object
       additionalProperties: false
@@ -9817,6 +12385,8 @@ components:
           - 'null'
           minimum: 1
           description: Capacité positive si fournie; omis ou null conserve la valeur.
+        campusId: {type: [string, "null"], format: uuid, description: Campus actif ; exige MULTI_CAMPUS. Omis ou null conserve la valeur.}
+        clearCampus: {type: boolean, default: false, description: true retire le campus ; incompatible avec campusId.}
     ClassroomResponse:
       type: object
       required:
@@ -9866,6 +12436,8 @@ components:
           type: [integer, "null"]
           minimum: 0
           description: max(0, maxStudents - occupiedSeats) ; null quand occupiedSeats l'est.
+        campusId: {type: [string, "null"], format: uuid}
+        campusName: {type: [string, "null"]}
     CreateSchoolClassRequest:
       type: object
       additionalProperties: false
@@ -10234,16 +12806,11 @@ components:
       type: object
       additionalProperties: false
       required:
-      - employeeNumber
       - firstName
       - lastName
       - email
       - positionId
       properties:
-        employeeNumber:
-          type: string
-          minLength: 1
-          maxLength: 40
         firstName:
           type: string
           minLength: 1
@@ -10273,11 +12840,6 @@ components:
       additionalProperties: false
       minProperties: 1
       properties:
-        employeeNumber:
-          type: string
-          minLength: 1
-          maxLength: 40
-          pattern: ".*\\S.*"
         firstName:
           type: string
           minLength: 1
@@ -10337,6 +12899,8 @@ components:
           format: uuid
         employeeNumber:
           type: string
+          readOnly: true
+          description: Attribué par le serveur, jamais modifiable.
         firstName:
           type: string
         lastName:
@@ -10390,7 +12954,9 @@ components:
           format: uuid
         status:
           type: string
-          const: INVITATION_SENT
+          enum:
+          - INVITATION_SENT
+          - ACCESS_ALREADY_ACTIVE
     AcceptEmployeeInvitationRequest:
       type: object
       additionalProperties: false

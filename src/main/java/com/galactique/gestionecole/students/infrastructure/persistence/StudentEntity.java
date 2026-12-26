@@ -4,7 +4,11 @@ import java.time.Instant;
 import java.util.UUID;
 
 import jakarta.persistence.Column;
+import com.galactique.gestionecole.students.domain.StudentStatus;
+
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -35,6 +39,10 @@ public class StudentEntity {
 
 	@Column(nullable = false)
 	private boolean enabled = true;
+
+	@Enumerated(EnumType.STRING)
+	@Column(nullable = false, length = 20)
+	private StudentStatus status = StudentStatus.PRE_REGISTERED;
 
 	private java.time.LocalDate dateOfBirth;
     @Column(length=4000) private String healthNotes;
@@ -77,6 +85,7 @@ public class StudentEntity {
 	public java.time.LocalDate getDateOfBirth() { return dateOfBirth; }
 	public void setDateOfBirth(java.time.LocalDate dateOfBirth) { this.dateOfBirth = dateOfBirth; }
 	public boolean isEnabled() { return enabled; }
+	public StudentStatus getStatus() { return status; }
 	public Instant getCreatedAt() { return createdAt; }
 	public Instant getUpdatedAt() { return updatedAt; }
 
@@ -86,6 +95,11 @@ public class StudentEntity {
 	}
 
 	public void archive() {
-		this.enabled = false;
+		changeStatus(StudentStatus.ARCHIVED);
+	}
+
+	public void changeStatus(StudentStatus status) {
+		this.status = status;
+		this.enabled = status != StudentStatus.ARCHIVED;
 	}
 }

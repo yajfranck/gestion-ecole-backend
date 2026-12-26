@@ -92,6 +92,9 @@ class ClassroomControllerTests {
 		mvc.perform(post(fixture.enrollments()).with(admin("can_enrollment_create"))
 			.contentType(MediaType.APPLICATION_JSON).content(enrollment(fixture, studentId, secondId)))
 			.andExpect(status().isNotFound());
+		mvc.perform(delete(fixture.classItemUrl()).with(admin("can_school_class_delete"))).andExpect(status().isConflict());
+		mvc.perform(delete(fixture.rooms() + "/" + firstRoomId).with(admin("can_school_class_delete")))
+			.andExpect(status().isNoContent());
 		mvc.perform(delete(fixture.classItemUrl()).with(admin("can_school_class_delete"))).andExpect(status().isNoContent());
 		mvc.perform(get(fixture.rooms()).with(admin("can_school_class_read"))).andExpect(status().isNotFound());
 	}

@@ -1,5 +1,6 @@
 package com.galactique.gestionecole.schoolclasses.infrastructure.persistence;
 
+import com.galactique.gestionecole.shared.ResultPage;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -30,11 +31,13 @@ public interface SubjectJpaRepository extends JpaRepository<SubjectEntity, UUID>
 
 	@Query(value = """
 		select s from SubjectEntity s where s.establishmentId = :school and s.enabled = true
-		and (lower(s.name) like :pattern escape '!' or lower(s.code) like :pattern escape '!')
+		and (""" + ResultPage.JPQL_FOLD + "s.name" + ResultPage.JPQL_UNFOLD + """
+			 like :pattern escape '!' or lower(s.code) like :pattern escape '!')
 		order by trim(s.name), s.code, s.id
 		""", countQuery = """
 		select count(s) from SubjectEntity s where s.establishmentId = :school and s.enabled = true
-		and (lower(s.name) like :pattern escape '!' or lower(s.code) like :pattern escape '!')
+		and (""" + ResultPage.JPQL_FOLD + "s.name" + ResultPage.JPQL_UNFOLD + """
+			 like :pattern escape '!' or lower(s.code) like :pattern escape '!')
 		""")
 	Page<SubjectEntity> search(@Param("school") UUID school, @Param("pattern") String pattern, Pageable pageable);
 }

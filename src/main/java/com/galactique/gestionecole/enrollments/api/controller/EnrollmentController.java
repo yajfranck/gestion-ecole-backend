@@ -23,6 +23,7 @@ import com.galactique.gestionecole.enrollments.api.dto.EnrollmentResponse;
 import com.galactique.gestionecole.enrollments.application.CreateEnrollmentCommand;
 import com.galactique.gestionecole.enrollments.application.EnrollmentApplicationService;
 import com.galactique.gestionecole.enrollments.application.EnrollmentPaymentInput;
+import com.galactique.gestionecole.enrollments.application.EnrollmentPaymentStatus;
 
 import jakarta.validation.Valid;
 
@@ -40,8 +41,11 @@ public class EnrollmentController {
 	@PreAuthorize("hasAuthority('can_enrollment_read')")
 	public List<EnrollmentResponse> getEnrollments(@PathVariable UUID establishmentId,
 		@PathVariable UUID academicYearId, Authentication authentication) {
+		var statuses = authentication.getAuthorities().stream().anyMatch(authority -> "can_tuition_read".equals(authority.getAuthority()))
+			? enrollmentApplicationService.findPaymentStatuses(establishmentId, academicYearId, toActor(authentication)) : null;
 		return enrollmentApplicationService.findAll(establishmentId, academicYearId, toActor(authentication)).stream()
-			.map(EnrollmentResponse::from).toList();
+			.map(enrollment -> EnrollmentResponse.from(enrollment, statuses == null ? null
+				: statuses.getOrDefault(enrollment.studentId(), EnrollmentPaymentStatus.NO_FEES))).toList();
 	}
 
 	/** Inscrit un élève dans une classe pour l’année scolaire indiquée. */

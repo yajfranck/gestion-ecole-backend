@@ -49,7 +49,7 @@ public class PaymentReminderService {
                         kind="DUE_SOON";
                     }
                     repository.notification(new Notification(UUID.randomUUID(),item.id(),school,item.studentId(),kind,today,
-                        item.feeName()+" · "+item.label()+" : solde "+item.balance().toPlainString()+" "+item.currency()+", échéance le "+item.dueOn()+ (kind.equals("OVERDUE")?" (délai de grâce expiré)":""),clock.instant()));
+                        item.feeName()+" · "+item.label()+" : solde "+com.galactique.gestionecole.shared.DisplayMoney.format(item.balance(),item.currency())+", échéance le "+item.dueOn()+ (kind.equals("OVERDUE")?" (délai de grâce expiré)":""),clock.instant()));
                     count++;
                 }
                 if(items.size()<100) { break; }

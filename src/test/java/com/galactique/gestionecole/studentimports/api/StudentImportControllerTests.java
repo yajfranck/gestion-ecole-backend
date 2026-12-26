@@ -283,6 +283,35 @@ class StudentImportControllerTests {
 			.andExpect(jsonPath("$.failureCode").value("INTERRUPTED"));
 	}
 
+	@Autowired com.galactique.gestionecole.tuition.application.PaymentScheduleManager paymentSchedules;
+
+	@Test
+	void anImportWithADeferralToApproveNeedsAReasonAndTheOverridePermission() throws Exception {
+		var fixture = fixture();
+		var feeType = tuition.createFeeType(fixture.schoolId(), "CUSTOM", "Custom", ACTOR);
+		var terms = new com.galactique.gestionecole.tuition.domain.PaymentPlanTerms(
+			com.galactique.gestionecole.tuition.domain.PaymentPlanTerms.Mode.DEFERRED,
+			com.galactique.gestionecole.tuition.domain.PaymentPlanTerms.ChargeMode.ANNUAL, null, null, false, null, null, true, false,
+			List.of(new com.galactique.gestionecole.tuition.domain.PaymentPlanTerms.Item("Solde", null,
+				new com.galactique.gestionecole.tuition.domain.PaymentPlanTerms.DateRule(
+					com.galactique.gestionecole.tuition.domain.PaymentPlanTerms.Anchor.FIXED, LocalDate.of(2027, 5, 15), null), false, 5)),
+			null, null, null, null, null, 5);
+		var fee = tuition.createFee(fixture.schoolId(), fixture.yearId(), new CreateTuitionFeeCommand("Annual", new BigDecimal("100"),
+			"USD", LocalDate.of(2027, 5, 15), feeType.id(), null, null, null), ACTOR).fee();
+		paymentSchedules.createFeePlan(fee, terms, "admin-tech");
+		String csv = HEADER + "Un;Eleve;;6A;Tuteur;T;;\n";
+		awaitFinished(fixture, submit(fixture, csv)).andExpect(jsonPath("$.status").value("FAILED"));
+		assertNothingSaved(fixture);
+
+		var withReason = multipart(fixture.url()).file(file(csv)).param("deferralApprovalReason", "Accord de la direction");
+		mvc.perform(withReason.with(admin(PERMISSIONS))).andExpect(status().isForbidden());
+		String[] granted = Arrays.copyOf(PERMISSIONS, PERMISSIONS.length + 1);
+		granted[PERMISSIONS.length] = "can_payment_schedule_override";
+		String response = mvc.perform(multipart(fixture.url()).file(file(csv)).param("deferralApprovalReason", "Accord de la direction")
+			.with(admin(granted))).andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
+		awaitFinished(fixture, JsonPath.read(response, "$.id")).andExpect(jsonPath("$.status").value("COMPLETED"));
+	}
+
 	private Fixture fixture() {
 		var school = LicensedEstablishmentFixture.create(schools, licenses, "IMP-" + UUID.randomUUID().toString().substring(0, 8), "Import School");
 		var year = years.save(school.id(), "2026-2027", LocalDate.of(2026, 9, 1), LocalDate.of(2027, 6, 30));

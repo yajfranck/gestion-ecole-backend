@@ -172,8 +172,9 @@ class TuitionControllerTests {
 		mockMvc.perform(get(base + "/school-years/" + academicYearId + "/tuition-fees/outstanding")
 			.with(admin("can_tuition_outstanding_read")))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$", hasSize(1)))
-			.andExpect(jsonPath("$[0].balance").value(50.00));
+			.andExpect(jsonPath("$.content", hasSize(1)))
+			.andExpect(jsonPath("$.content[0].balance").value(50.00))
+			.andExpect(jsonPath("$.totals[0].balance").value(50.00));
 
 		mockMvc.perform(post(base + "/school-years/" + academicYearId + "/students/" + studentId + "/tuition-fees/" + chargeId + "/payments")
 			.with(admin("can_payment_record"))

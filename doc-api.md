@@ -16,7 +16,7 @@ Le périmètre plateforme est attribué explicitement dans `security_role_scopes
 
 Les identifiants de chemin sont des UUID, sauf `licenseId` (entier). `academicYearId` représente l’année scolaire. Lorsqu’une ressource est annuelle, l’établissement et l’année sont obligatoires ; aucune année par défaut n’est choisie. Les dossiers élèves et les paramètres communs à l’école restent indépendants de l’année. JWT absent/invalide ou compte désactivé/verrouillé : `401` ; permission, licence ou habilitation manquante : `403` ; ressource ou année absente, inactive ou étrangère au contexte : `404` (un refus de périmètre peut être rendu `403`). Entrée invalide : `400` ; conflit métier : `409`.
 
-La correspondance complète des routes, des anciennes autorisations et des permissions actuelles figure dans [authorization-migration.md](authorization-migration.md). Appliquer Flyway V18 avant ce backend. Les anciennes routes du personnel et les routes annuelles sans contexte sont retirées ; les clients doivent utiliser les chemins ci-dessous. Connexion, renouvellement et acceptation d’invitation restent publics et valident leurs secrets propres.
+La correspondance complète des routes, des anciennes autorisations et des permissions actuelles figure dans [authorization-migration.md](authorization-migration.md). Appliquer Flyway V18 avant ce backend. Les anciennes routes du personnel et les routes annuelles sans contexte sont retirées ; les clients doivent utiliser les chemins ci-dessous. Connexion, renouvellement, déconnexion et acceptation d’invitation restent publics et valident leurs secrets propres.
 
 ## Authentification
 
@@ -48,9 +48,23 @@ Le compte `admin-tech` est créé uniquement avec les migrations locales; il n�
 	"tokenType": "Bearer",
 	"expiresIn": 900,
 	"refreshToken": "<refresh-token>",
-	"refreshExpiresIn": 2592000
+	"refreshExpiresIn": 2592000,
+	"authorization": {
+		"permissions": ["can_student_read", "can_tuition_read"],
+		"platformScope": false,
+		"platformPermissions": [],
+		"establishmentPermissions": {"<uuid-etablissement>": ["can_student_read", "can_tuition_read"]}
+	}
 }
 ```
+
+`authorization` décrit les droits effectifs, pour que le client adapte ses écrans sans décoder le JWT ni déduire les droits des rôles :
+
+- `permissions` : union de tous les contextes du compte ;
+- `platformScope` et `platformPermissions` : habilitation plateforme et permissions qui en viennent. Elles valent dans tous les établissements ;
+- `establishmentPermissions` : permissions par établissement accessible, écoles des enfants d’un tuteur comprises. Pour un compte plateforme, la liste se limite à ses propres emplois.
+
+Cet instantané n’accorde rien : le serveur relit les droits en base à chaque requête. Il est renouvelé par `POST /api/v1/refresh`.
 
 `expiresIn` et `refreshExpiresIn` sont des durées en secondes. Par défaut, le JWT d’accès expire après 900 secondes (15 minutes) et le refresh token après 2 592 000 secondes (30 jours). Le refresh token est opaque et ne doit pas être journalisé. Le client doit le remplacer à chaque renouvellement.
 
@@ -60,6 +74,9 @@ Le compte `admin-tech` est créé uniquement avec les migrations locales; il n�
 | --- | --- |
 | `400 Bad Request` | Corps JSON absent/invalide ou violation des contraintes de validation. |
 | `401 Unauthorized` | Identifiants invalides. La réponse est vide. |
+| `429 Too Many Requests` | Trop d’échecs pour cet identifiant (10 en 15 minutes par défaut), que le compte existe ou non. L’en-tête `Retry-After` donne l’attente en secondes. Le compteur est en base : il est commun à toutes les instances et survit à un redémarrage. |
+
+Une connexion réussie remet le compteur à zéro. Les seuils se règlent avec `app.security.login.max-failures` et `app.security.login.failure-window`.
 
 Pour appeler une route protégée, transmettre le jeton reçu dans l’en-tête :
 
@@ -84,6 +101,12 @@ Renouvelle le JWT d’accès à partir d’un refresh token. Cette route n’exi
 **Succès `200 OK`** : retourne le même format que `POST /api/v1/login`.
 
 **Erreur `401 Unauthorized`** : refresh token absent de la base, expiré, déjà utilisé ou associé à un compte désactivé/verrouillé. La réutilisation d’un ancien token révoque les refresh tokens encore actifs de sa famille.
+
+### `POST /api/v1/logout`
+
+Termine la session côté serveur en révoquant le refresh token fourni et ceux de sa famille. Route publique, sans JWT. Corps identique à `POST /api/v1/refresh`.
+
+Réponse `204 No Content`, y compris pour un token inconnu ou déjà révoqué ; `400` si le token est absent ou blanc. Le JWT d’accès déjà émis reste valable jusqu’à son expiration (15 minutes au plus) : le client doit l’effacer.
 
 ### `PUT /api/v1/user/me/password`
 
@@ -181,6 +204,8 @@ Les JWT déjà émis restent cryptographiquement valides jusqu’à leur expirat
 
 Requiert `can_role_read` et l’appartenance du demandeur à l’établissement. Retourne les rôles système consultables et les rôles personnalisés de cet établissement. Le champ `editable` vaut `false` pour un rôle système et `true` pour un rôle local.
 
+Rôles système livrés pour une école : `ESTABLISHMENT_ADMIN`, `STAFF` (profil, annonces reçues, année et périodes), `TEACHER` (V42 : classes, matières, élèves, inscriptions, emploi du temps, présences, cours, devoirs et séances à distance) et `PARENT` (portail de ses propres enfants). `TEACHER` s’attribue par les rôles d’un poste, pas comme rôle direct.
+
 ### `POST /api/v1/establishments/{establishmentId}/roles`
 
 Requiert `can_role_create`. Crée un rôle personnalisé pour l’établissement avec les permissions choisies dans le catalogue assignable.
@@ -250,7 +275,6 @@ Le rôle global `ADMIN` par défaut reçoit `can_establishment_onboard` et le sc
 	"city": "Douala",
 	"types": ["PRIMAIRE", "COLLEGE"],
 	"administrator": {
-		"employeeNumber": "ADM-001",
 		"firstName": "Alex",
 		"lastName": "Exemple",
 		"email": "alex@example.org"
@@ -294,7 +318,7 @@ Ils sont créés de façon synchrone dans la transaction de l’établissement e
 
 Une matière partagée par plusieurs cycles, comme `FRANCAIS` entre `COLLEGE` et `LYCEE`, n’est créée qu’une fois : son code est unique dans l’établissement. Les deux sous-systèmes gardent leurs propres matières ; un établissement bilingue reçoit `FRANCAIS` et `ENGLISH` côte à côte, et chaque classe ne reçoit que les matières de son sous-système. Ce catalogue n’est qu’un point de départ : l’administrateur peut ensuite ajouter, modifier ou archiver classes et matières par les routes de gestion correspondantes.
 
-Réponse `201 Created` avec l’établissement et `administratorInvitation` (`employeeId`, `status: "INVITATION_SENT"`). Le premier administrateur reçoit une invitation pour définir son mot de passe. Le matricule et l’email sont uniques dans l’établissement. Un compte existant actif peut recevoir un second rattachement (`status: ACCOUNT_LINKED`) sans modifier son mot de passe ; une invitation non acceptée avec le même email ou un code d’école déjà utilisé renvoie `409 Conflict`; un échec SMTP renvoie `503 Service Unavailable`.
+Réponse `201 Created` avec l’établissement et `administratorInvitation` (`employeeId`, `status: "INVITATION_SENT"`). Le premier administrateur reçoit une invitation pour définir son mot de passe. Son matricule est attribué par le serveur. L’email est unique dans l’établissement. Un compte existant actif peut recevoir un second rattachement (`status: ACCOUNT_LINKED`) sans modifier son mot de passe ; deux écoles peuvent inviter la même adresse avant la première acceptation, qui rattache alors tous ces emplois au nouveau compte ; un code d’école déjà utilisé renvoie `409 Conflict`; un échec SMTP renvoie `503 Service Unavailable`.
 
 ### `PATCH /api/v1/establishments/{establishmentId}`
 
@@ -308,9 +332,15 @@ Requiert `can_establishment_update` et un rattachement actif au même établisse
 
 ### `DELETE /api/v1/establishments/{establishmentId}`
 
-Désactive logiquement un établissement. Toutes ses fiches de personnel et leurs comptes sont également désactivés, et leurs refresh tokens sont révoqués. Cette opération exige `can_establishment_delete` et le périmètre de l’établissement. Les comptes qui possèdent un autre rattachement actif sont conservés ; les autres comptes et leurs refresh tokens sont désactivés/révoqués.
+Désactive logiquement un établissement. Toutes ses fiches de personnel sont également désactivées et les refresh tokens de leurs comptes révoqués. Cette opération exige `can_establishment_delete` et le périmètre de l’établissement. Les comptes qui possèdent un autre rattachement actif, un rôle plateforme ou le rôle `PARENT` restent ouverts sans les rôles de cette école ; les autres sont fermés.
 
 Réponse `204 No Content`; un établissement absent renvoie `404 Not Found`.
+
+### `POST /api/v1/establishments/{establishmentId}/reactivation`
+
+Réactive un établissement désactivé. Requiert `can_establishment_delete` et l’habilitation plateforme. Aucun corps. Réponse `200 OK` avec la fiche, complétée de `reactivatedEmployees` et `skippedEmployees` ; `404` si l’établissement est absent.
+
+Les employés que la désactivation de l’établissement avait fermés sont rouverts dans la même transaction, avec les rôles de leurs emplois actifs. Un employé dont le poste est désactivé ou dont le compte est indisponible reste inactif et compte dans `skippedEmployees`. Un employé désactivé individuellement, avant ou après, n’est jamais rouvert par cette route : utiliser `POST .../employees/{employeeId}/reactivation`. Il en va de même des employés fermés avant la migration V33. Aucune invitation n’est envoyée à un employé sans compte.
 
 ## Dashboard administrateur
 
@@ -342,7 +372,7 @@ Ces filtres sont refusés pour la vue plateforme. Fournir `date` explicitement s
 - `license` : `state` (`ACTIVE`, `SUSPENDED`, `EXPIRED`, `UPCOMING`, `UNLICENSED`), `offerCode`, `validFrom`, `validUntil`, `features`. La période en cours prime, puis la prochaine période, puis la plus récente période passée. Une licence future ne masque pas la licence courante. `features` est vide sans période et offre actives.
 - `counts` : nombres de fiches actives `students`, `employees`, `subjects` et `classes` pour l’établissement entier ; `enrollments` pour l’année sélectionnée. `classes` est passé au périmètre établissement : une classe est désormais un niveau permanent, indépendant de l’année. Les inscriptions comptées concernent des élèves et classes actifs. Ces compteurs de gestion et la licence restent consultables même sans fonctionnalité métier active.
 - `classes` : liste triée par nom puis identifiant, avec `id`, `code`, `name`, `series` (libellé facultatif, `null` si aucune série), `students` (élèves actifs inscrits). Les classes actives sans élève sont incluses avec zéro.
-- `attendance` : `date`, `present`, `absent`, `justifiedAbsent` (sous-ensemble des absents), `notRecorded` (inscriptions actives sans pointage ce jour). Aucun commentaire ni identité d’élève n’est exposé. Vaut `null` si `ATTENDANCE` n’est pas actif.
+- `attendance` : `date`, `present`, `absent`, `late` (retards, comptés à part), `justifiedAbsent` (sous-ensemble des absents), `notRecorded` (inscriptions actives sans pointage ce jour). Aucun commentaire ni identité d’élève n’est exposé. Vaut `null` si `ATTENDANCE` n’est pas actif.
 - `finance` : un élément par devise, trié par devise, avec `currency`, `amountBilled`, `amountPaid`, `balance`, `overdueBalance`. Les créances et paiements historiques sont conservés dans le calcul même si l’élève ou sa classe ont été archivés. Les paiements sont agrégés par créance avant sommation pour éviter de multiplier le montant facturé en cas de paiements partiels. Une échéance est en retard si elle précède strictement `date`. Les devises ne sont jamais additionnées entre elles. Vaut `[]` sans créances et `null` si `TUITION` n’est pas actif.
 - `learning` : `draftLessons`, `publishedLessons`, `draftAssignments`, `publishedAssignments` pour les classes actives de l’année ; les contenus archivés sont exclus. Vaut `null` si `LEARNING_CONTENT` n’est pas actif.
 
@@ -542,10 +572,12 @@ Une classe est un **niveau permanent de l’établissement** (« Sixième ») : 
 
 - `GET /api/v1/establishments/{establishmentId}/classes` — permission `can_school_class_read`; liste les classes actives de l’établissement. Le paramètre de requête facultatif `academicYearId` (UUID) renseigne les indicateurs annuels `classroomCount` (salles actives), `totalCapacity` (somme de leurs capacités), `enrolledStudentCount` (élèves inscrits pour cette année) et `unassignedStudentCount` (inscrits actifs de la classe sans salle, en général après un import CSV ; voir [Rattacher des élèves inscrits à une salle](#rattacher-des-élèves-inscrits-à-une-salle)). Sans ce paramètre, ces quatre compteurs valent `0`, car ils n’ont pas de sens hors d’une année.
 - `GET /api/v1/establishments/{establishmentId}/classes/{schoolClassId}` — `can_school_class_read`; fiche de classe, avec le même paramètre `academicYearId` facultatif.
+- `GET /api/v1/establishments/{establishmentId}/classes/search` — `can_school_class_read` ; recherche paginée des classes actives : `search` (100 caractères au plus ; nom, code ou série), `series` (libellé exact), `academicYearId` (mêmes indicateurs que la liste), `page` (défaut 0) et `size` (défaut 10, de 1 à 100). Réponse paginée ; paramètre invalide : `400`.
+- `GET /api/v1/establishments/{establishmentId}/classes/series` — `can_school_class_read` ; tableau des séries utilisées, pour le filtre précédent.
 - `POST /api/v1/establishments/{establishmentId}/classes` — `can_school_class_create`; crée une classe sans salle. Réponse `201 Created` avec la classe. Un code déjà utilisé dans l’établissement renvoie `409`.
 - `POST /api/v1/establishments/{establishmentId}/classes/bulk` — `can_school_class_create`; crée atomiquement 1 à 100 classes sans salle. Réponse `201 Created` avec le tableau des classes créées.
 - `PATCH /api/v1/establishments/{establishmentId}/classes/{schoolClassId}` — `can_school_class_update`; modifie le code, le nom ou la série, indépendamment. Réponse `200 OK` avec la classe mise à jour, dont les compteurs annuels valent `0`.
-- `DELETE /api/v1/establishments/{establishmentId}/classes/{schoolClassId}` — `can_school_class_delete`; archive la classe.
+- `DELETE /api/v1/establishments/{establishmentId}/classes/{schoolClassId}` — `can_school_class_delete`; archive la classe. Renvoie `409` tant que la classe a, dans une année active non terminée, une inscription, une salle ou un créneau actifs.
 
 Les paramètres de chemin `establishmentId`, `academicYearId` et, pour une fiche, `schoolClassId` sont des UUID. L’année doit être active et appartenir au même établissement que la classe. Ces routes requièrent un JWT valide, la permission indiquée, l’accès à cet établissement et la fonctionnalité `SCHOOL_MANAGEMENT` active dans sa licence. L’administrateur d’établissement reste limité à son école.
 
@@ -603,11 +635,35 @@ Les réponses de création, modification et consultation contiennent `id`, `esta
 
 Erreurs : UUID/corps/code/nom/capacité invalide (capacité absente, non entière ou inférieure à 1) : `400` ; JWT absent, invalide ou expiré : `401` ; permission ou licence insuffisante : `403` ; établissement, année, classe ou salle absent, archivé ou hors périmètre : `404` ; code déjà utilisé dans la classe, capacité réduite sous l’effectif inscrit ou archivage d’une salle référencée : `409`. Les données d’une autre classe, année ou école ne peuvent pas être sélectionnées en modifiant les UUID.
 
+**Campus d’une salle.** `campusId` est facultatif à la création et à la modification ; il désigne un campus actif de l’établissement (`404` sinon) et exige la fonctionnalité `MULTI_CAMPUS` (`403` sinon). Dans un `PATCH`, `campusId` omis ou `null` conserve la valeur et `clearCampus: true` retire le campus, même sans `MULTI_CAMPUS` ; fournir les deux renvoie `400`. Les réponses ajoutent `campusId` et `campusName`, `null` sans campus. La reprise d’année conserve le campus d’une salle s’il est encore actif, sinon la nouvelle salle n’en a pas.
+
+## Campus
+
+Base : `/api/v1/establishments/{establishmentId}/campuses`. Toutes les routes exigent l’accès à l’établissement et la fonctionnalité `MULTI_CAMPUS`, absente des offres existantes : la plateforme doit l’ajouter à une offre.
+
+| Méthode et URL | Permission | Réponse et effet |
+|---|---|---|
+| `GET /campuses?includeArchived=false` | `can_campus_read` | `200` : tableau des campus. |
+| `GET /campuses/summary?academicYearId={uuid}` | `can_campus_read` | `200` : `campusId`, `campusName`, `classroomCount`, `capacity`, `enrolledCount` par campus. |
+| `POST /campuses` | `can_campus_create` | `201` : création. |
+| `PATCH /campuses/{campusId}` | `can_campus_update` | `200` : modification d’un campus actif. |
+| `DELETE /campuses/{campusId}` | `can_campus_delete` | `204` : archivage. |
+
+```json
+{"code":"NORD","name":"Campus Nord","address":"Rue 12","city":"Douala","phone":null}
+```
+
+`code` (40 caractères, mis en majuscules) et `name` (100) sont obligatoires à la création ; `address` (255), `city` (100) et `phone` (40) sont facultatifs. Dans un `PATCH`, un champ omis ou `null` est conservé et une chaîne vide efface un champ facultatif. Le code reste réservé après l’archivage. Un campus archivé ne peut pas être rouvert par l’API.
+
+Dans le résumé, une ligne avec `campusId: null` regroupe les salles sans campus et les inscriptions sans salle ; un campus archivé reste visible s’il est utilisé dans l’année. `capacity` vaut `null` sans salle active.
+
+Erreurs : `400` corps ou paramètre invalide ; `403` permission ou fonctionnalité ; `404` campus, année ou établissement absent ou hors périmètre ; `409` code déjà utilisé, ou archivage d’un campus dont une salle active appartient à une année ouverte.
+
 ### Affectations classe-matière
 
 - `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/subjects` — permission `can_class_subject_read`.
 - `PUT /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/subjects/{subjectId}` — `can_class_subject_assign`; affecte ou réactive l’association. Réponse `200 OK` avec l’affectation.
-- `DELETE /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/subjects/{subjectId}` — `can_class_subject_unassign`; archive l’association.
+- `DELETE /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/subjects/{subjectId}` — `can_class_subject_unassign`; archive l’association. Renvoie `409` tant que des créneaux actifs utilisent cette matière dans la classe.
 
 La classe et la matière doivent appartenir au même établissement. Réaffecter une paire déjà active renvoie `409`; une référence absente ou hors périmètre renvoie `404`.
 
@@ -690,7 +746,7 @@ Les emplois du temps sont définis pour une salle/groupe d’élèves (`classroo
 
 Base des routes par salle, notée `B` ci-dessous : `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/classrooms/{classroomId}/timetable`.
 
-Tous les identifiants de chemin sont des UUID. Le compte authentifié doit être actif, non verrouillé, rattaché à un membre du personnel actif de cette école, avec la permission de l’action. Le lien au compte, les rôles actifs et les permissions actuelles sont revérifiés en base ; un JWT contenant une ancienne permission ne suffit pas après révocation. La fonctionnalité `SCHOOL_MANAGEMENT` doit être active. L’école, l’année, la classe et la salle doivent être actives et cohérentes. Aucun accès parent n’est ajouté. Le rôle plateforme `ADMIN` n’obtient pas ces permissions par défaut.
+Tous les identifiants de chemin sont des UUID. Le compte authentifié doit être actif, non verrouillé, rattaché à un membre du personnel actif de cette école ou habilité plateforme, avec la permission de l’action. Le lien au compte, les rôles actifs et les permissions actuelles sont revérifiés en base ; un JWT contenant une ancienne permission ne suffit pas après révocation. La fonctionnalité `SCHOOL_MANAGEMENT` doit être active. L’école, l’année, la classe et la salle doivent être actives et cohérentes. Aucun accès parent n’est ajouté. Le rôle plateforme `ADMIN` n’obtient pas ces permissions par défaut.
 
 La migration V9 attribue `can_timetable_read`, `can_timetable_create`, `can_timetable_update`, `can_timetable_delete` et `can_timetable_copy` à `ESTABLISHMENT_ADMIN`. Ces droits sont assignables via les rôles locaux. Les autorités sont résolues en base à chaque requête.
 
@@ -806,7 +862,7 @@ Une inscription rattache un élève actif à une classe et à une seule salle po
 
 ### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollments`
 
-Requiert `can_enrollment_read`. Retourne les inscriptions de l’année, triées par date de création, avec leur `classroomId` unique, `null` pour un élève importé qui n’a pas encore de salle. Réponse `200 OK` : tableau d’objets `id`, `establishmentId`, `studentId`, `academicYearId`, `schoolClassId`, `classroomId`, `advanceAccepted`, `paymentDecisionBy`, `createdAt`. `advanceAccepted` conserve l’autorisation donnée à la création ; il n’est pas recalculé lorsque le solde est réglé plus tard. Pour une inscription antérieure à V8, ce drapeau vaut `false` et l’auteur vaut `null`, sans attester d’un règlement intégral historique.
+Requiert `can_enrollment_read`. Retourne les inscriptions de l’année, triées par date de création, avec leur `classroomId` unique, `null` pour un élève importé qui n’a pas encore de salle. Réponse `200 OK` : tableau d’objets `id`, `establishmentId`, `studentId`, `academicYearId`, `schoolClassId`, `classroomId`, `advanceAccepted`, `paymentDecisionBy`, `createdAt`, `status`, `cancelledAt`, `cancelledBy`, `cancellationReason`, `paymentStatus`. Une année peut contenir plusieurs lignes pour un élève réinscrit : une seule `ACTIVE`, les autres `CANCELLED`. `paymentStatus` vaut `NO_FEES`, `PAID`, `PARTIALLY_PAID` ou `UNPAID` ; il est `null` sans `can_tuition_read`, sans la fonctionnalité `TUITION` et pour une inscription annulée. `advanceAccepted` conserve l’autorisation donnée à la création ; il n’est pas recalculé lorsque le solde est réglé plus tard. Pour une inscription antérieure à V8, ce drapeau vaut `false` et l’auteur vaut `null`, sans attester d’un règlement intégral historique.
 
 ### `POST /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollments`
 
@@ -843,7 +899,7 @@ La transaction crée l’inscription, génère/réutilise ses créances, enregis
 
 Réponse `201 Created` avec les champs d’inscription ci-dessus et `payments`, tableau des encaissements créés par cette requête. Chaque paiement contient `id`, `feeId`, `chargeId`, `receiptNumber`, `amount`, `currency`, `paymentMethodCode`, `paymentMethodName`, `reference`, `receivedAt`, `recordedBy`, `totalPaid` et `balance`. `totalPaid` et `balance` concernent sa créance, dans sa devise. Le reçu détaillé reste consultable via `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/payments/{paymentId}/receipt` avec `can_payment_receipt_read`. Les versements ultérieurs utilisent l’endpoint existant de paiement d’une créance.
 
-Erreurs : corps/UUID/montant invalide, mode de paiement inactif/inconnu, doublon de `feeId` ou liste invalide : `400` ; JWT absent/invalide/expiré : `401` ; permission, licence ou périmètre du compte insuffisant : `403` ; élève, année, classe, salle ou frais absent, archivé ou hors périmètre : `404` ; inscription déjà existante, salle à sa capacité maximale, surpaiement ou paiement ne satisfaisant pas la décision : `409`. Un refus de paiement obligatoire renvoie un `ProblemDetail` avec `code: "ENROLLMENT_PAYMENT_REQUIRED"` et `unpaidFeeIds` (frais non soldés par la tentative). Aucun paiement de la tentative n’est conservé ; renvoyer l’ensemble des versements souhaités après correction.
+Erreurs : corps/UUID/montant invalide, mode de paiement inactif/inconnu, doublon de `feeId` ou liste invalide : `400` ; JWT absent/invalide/expiré : `401` ; permission, licence ou périmètre du compte insuffisant : `403` ; élève, année, classe, salle ou frais absent, archivé ou hors périmètre : `404` ; inscription déjà existante, salle à sa capacité maximale, surpaiement ou paiement ne satisfaisant pas la décision : `409`. Un dossier `TRANSFERRED` ou `LEFT` renvoie `409` avec `code: "STUDENT_REINTEGRATION_REQUIRED"` : le remettre d’abord en `PRE_REGISTERED`. Un refus de paiement obligatoire renvoie un `ProblemDetail` avec `code: "ENROLLMENT_PAYMENT_REQUIRED"` et `unpaidFeeIds` (frais non soldés par la tentative). Aucun paiement de la tentative n’est conservé ; renvoyer l’ensemble des versements souhaités après correction.
 
 La migration V8 préserve les inscriptions et paiements antérieurs, sans inventer de règlement ni d’auteur. Les nouveaux frais créés après une inscription restent des créances à régler ; ils n’annulent pas rétroactivement l’inscription existante. Les contrôles du paiement concernent la création, et un changement de salle ne rejoue aucun encaissement.
 
@@ -865,6 +921,10 @@ Erreurs : corps/UUID invalide ou `classroomId` absent/null : `400` ; JWT absent/
 
 Requiert `can_enrollment_read`. Retourne les élèves actifs inscrits dans cette classe pour l’année indiquée. Le paramètre de requête facultatif `classroomId` (UUID) limite le résultat aux élèves de cette salle ; sans filtre, toutes les salles de la classe sont incluses. Exemple : `GET .../classes/{schoolClassId}/students?classroomId={uuid-salle}`. Réponse `200 OK` : tableau de `id`, `studentNumber`, `firstName`, `lastName`. Une classe ou salle absente, archivée ou hors périmètre renvoie `404` ; filtre UUID invalide : `400` ; JWT absent/invalide : `401` ; permission ou licence insuffisante : `403`.
 
+### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/students/search`
+
+Requiert `can_enrollment_read`. Recherche paginée des élèves inscrits dans la classe : `search` (100 caractères au plus ; nom, prénom ou matricule), `page` (défaut 0) et `size` (défaut 10, de 1 à 100). Réponse paginée des mêmes objets que la liste ci-dessus ; mêmes erreurs, et `400` pour un paramètre invalide.
+
 ## Rattacher des élèves inscrits à une salle
 
 Ces deux routes placent dans une salle des élèves **déjà inscrits** dans la classe pour l’année : élèves importés sans salle (`classroomId: null`) ou élèves à déplacer depuis une autre salle de la même classe. Elles ne créent **aucune** inscription, créance ni paiement ; l’inscription reste `POST .../enrollments`. Le changement de classe n’est pas pris en charge. Conception détaillée : [docs/affectation-eleves-salle.md](docs/affectation-eleves-salle.md) ; contrat client : [docs/contrat-api-rattachement-salle.md](docs/contrat-api-rattachement-salle.md).
@@ -879,7 +939,7 @@ Requiert `can_enrollment_read`. Liste les candidats au rattachement et indique p
 
 | Paramètre | Défaut | Règles |
 |---|---|---|
-| `search` | — | Facultatif, 100 caractères au plus après nettoyage. Nom complet dans les deux ordres ou numéro, insensible à la casse ; les caractères `%` et `_` sont cherchés littéralement. |
+| `search` | — | Facultatif, 100 caractères au plus après nettoyage. Nom complet dans les deux ordres ou numéro, insensible à la casse et aux accents ; les caractères `%` et `_` sont cherchés littéralement. |
 | `withoutClassroomOnly` | `false` | `true` : seulement les inscrits sans salle. |
 | `studentId` | — | UUID répété de 1 à 100 fois. Change le mode de lecture (voir ci-dessous). |
 | `page` | `0` | Entier ≥ 0. |
@@ -979,11 +1039,11 @@ Les refus sont évalués dans l’ordre du tableau ; seul le premier est renvoy�
 
 Un pointage est journalier et rattaché à l’inscription, sans granularité par cours ou demi-journée. `can_attendance_read` permet la lecture; `can_attendance_write` permet la saisie et la correction. Ces permissions sont attribuées par défaut à `ESTABLISHMENT_ADMIN` et sont assignables au personnel via les rôles et les postes. Le compte doit être actif et rattaché à l’établissement; les permissions du rôle global `ADMIN` ne donnent pas accès aux présences. Aucun accès parent n’est exposé.
 
-Les états enregistrés sont `PRESENT` et `ABSENT`. L’état `NON_RENSEIGNE` est calculé pour un élève sans ligne de pointage et ne peut pas être transmis à l’API. Aucun calendrier de jours ouvrés ou fériés n’est appliqué. La date doit seulement être comprise dans les bornes de l’année scolaire.
+Les états enregistrés sont `PRESENT`, `ABSENT` et `LATE` (retard, depuis V31). Un retard n’est compté ni dans les présents ni dans les absents. L’état `NON_RENSEIGNE` est calculé pour un élève sans ligne de pointage et ne peut pas être transmis à l’API. Aucun calendrier de jours ouvrés ou fériés n’est appliqué. La date doit seulement être comprise dans les bornes de l’année scolaire.
 
 ### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/attendance?date=YYYY-MM-DD`
 
-Requiert `can_attendance_read`. Retourne une ligne par élève actif inscrit dans la classe et les totaux présents, absents et non renseignés. Le paramètre de requête facultatif `classroomId` (UUID) limite les élèves et tous les compteurs à cette salle active de la classe, de l’année et de l’établissement demandés. Exemple : `GET .../attendance?date=2026-02-12&classroomId=<uuid-salle>`. Sans filtre, toutes les salles sont incluses. Le champ `classroomId` de la réponse indique le filtre ou vaut `null` pour la classe entière.
+Requiert `can_attendance_read`. Retourne une ligne par élève actif inscrit dans la classe et les totaux présents, absents, en retard (`lateCount`) et non renseignés. Le paramètre de requête facultatif `classroomId` (UUID) limite les élèves et tous les compteurs à cette salle active de la classe, de l’année et de l’établissement demandés. Exemple : `GET .../attendance?date=2026-02-12&classroomId=<uuid-salle>`. Sans filtre, toutes les salles sont incluses. Le champ `classroomId` de la réponse indique le filtre ou vaut `null` pour la classe entière.
 
 ```json
 {
@@ -994,6 +1054,7 @@ Requiert `can_attendance_read`. Retourne une ligne par élève actif inscrit dan
 	"date": "2026-02-12",
 	"presentCount": 1,
 	"absentCount": 1,
+	"lateCount": 0,
 	"unreportedCount": 0,
 	"entries": [
 		{"studentId":"<uuid-eleve-1>","studentNumber":"STU-00000001","firstName":"Ada","lastName":"Lovelace","status":"PRESENT","absenceJustified":false,"comment":null,"createdBy":"teacher@example.org","updatedBy":"teacher@example.org","createdAt":"2026-02-12T08:05:00Z","updatedAt":"2026-02-12T08:05:00Z"},
@@ -1045,6 +1106,10 @@ Requiert `can_attendance_read`. Les bornes sont inclusives, ordonnées, situées
 
 Élève sans inscription dans l’année, établissement ou année absents : `404`; plage invalide, hors année ou supérieure à 366 jours : `400`; permission absente ou établissement hors périmètre : `403`.
 
+### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/attendance/search?from=YYYY-MM-DD&to=YYYY-MM-DD`
+
+Requiert `can_attendance_read`. Mêmes règles et mêmes erreurs, avec `page` (défaut 0) et `size` (défaut 10, de 1 à 100). Réponse paginée des pointages (`content`), du plus récent au plus ancien.
+
 ## Frais et paiements scolaires
 
 Les types de frais sont communs à toutes les années d’un établissement. Les six types système sont garantis lors de la création d’une année et restent immuables (`system: true`). Les types personnalisés (`system: false`) sont créables et renommables ; seule leur suppression est interdite dès qu’une définition de frais les référence, même sans créance ni paiement, même si le frais est désactivé ou l’année archivée. Chaque nouvelle définition de frais doit référencer un type actif (`feeTypeId`); le code et le nom du type sont copiés dans la définition pour préserver l’historique. Les frais sont définis dans le périmètre d’une année scolaire, avec une portée facultative sur une ou plusieurs classes, ou sur un élève. `schoolClassIds` permet de sélectionner plusieurs classes simultanément ; l’ancien champ `schoolClassId` reste accepté pour une seule classe. Un frais sans sélection de classes ni `studentId` s’applique à toute l’année. Sa création crée immédiatement une créance pour chaque élève actuellement inscrit qui correspond à la portée. Une créance conserve une copie du montant, de la devise, de l’échéance et des informations de l’élève; le frais d’origine n’est pas modifiable par l’API. Les nouvelles inscriptions appliquent automatiquement les frais de leur classe ; `POST .../apply` permet également de les réappliquer sans créer de doublons.
@@ -1089,6 +1154,12 @@ Réponse `201 Created` avec les mêmes champs que les éléments de la liste. Co
 Requiert `can_tuition_fee_type_update`. Renomme un type personnalisé actif avec `{"name":"Transport annuel"}` (`name` non vide, 100 caractères maximum, espaces externes retirés). Le code reste inchangé. Le renommage reste possible si le type est utilisé ; le libellé déjà copié dans les définitions de frais et l’historique financier reste inchangé.
 
 Réponse `200 OK` avec le type mis à jour. Type système, libellé déjà utilisé ou réservé : `409 Conflict`. Pour un type système, le détail est `System fee types cannot be modified or deleted` ; aucune modification n’est enregistrée.
+
+### `PUT /api/v1/establishments/{establishmentId}/tuition-fee-types/{feeTypeId}/certificate-requirement`
+
+Requiert `can_tuition_fee_type_update`. Corps : `{"required": true}` (booléen obligatoire). Exige, ou non, que ce type de frais soit soldé avant la délivrance du certificat de scolarité. Permis aussi sur un type système, dont le code et le libellé restent protégés.
+
+Réponse `200 OK` avec le type mis à jour (`certificateRequired`). Corps invalide : `400`. Type absent, désactivé ou hors périmètre : `404`.
 
 ### `DELETE /api/v1/establishments/{establishmentId}/tuition-fee-types/{feeTypeId}`
 
@@ -1135,6 +1206,8 @@ Crée un seul frais et ses créances pour les élèves inscrits correspondants.
 
 Le corps accepte aussi `paymentTerms` (facultatif), de la forme `PaymentPlanTerms` décrite dans la section des règles de paiement (`mode`, `chargeMode`, acompte, conditions, échéances et périodicité). Sa présence exige **également** `can_payment_plan_create` ; sans cette permission, réponse `403` avant toute écriture. Si fourni, le serveur crée une version par défaut propre au nouveau frais et à son année, puis initialise les échéanciers des élèves déjà inscrits avec ces règles. Le frais, la version et toutes les créances/échéances sont enregistrés dans une seule transaction : toute incohérence (dont un total de tranches incomplet) renvoie `400` et annule l’ensemble. Les futures inscriptions réutilisent ces règles par défaut. Les portées du frais s’appliquent sans ressaisie dans les règles. Aucun frais ni échéancier préexistant n’est modifié. Sans `paymentTerms`, le contrat et le comportement historiques sont conservés.
 
+`deferralApprovalReason` (facultatif, 1 000 caractères) vaut accord écrit lorsque la modalité applicable reporte le paiement et exige une approbation. Sa présence exige `can_payment_schedule_override` (`403` sinon) et le motif est tracé dans l’échéancier. Sans lui, une créance soumise à approbation renvoie `400` et rien n’est enregistré.
+
 Exemple de règlement intégré : `"paymentTerms":{"mode":"DEFERRED","chargeMode":"ANNUAL","installments":[{"label":"Solde","due":{"anchor":"FIXED","date":"2026-10-31"}}]}`.
 
  `description` (500 caractères maximum) est facultative, sauf pour le type système `AUTRES` (`400`, `code: FEE_DESCRIPTION_REQUIRED`). Elle distingue les achats divers (tenues, APE) et figure dans les réponses.
@@ -1169,13 +1242,40 @@ Erreurs : corps/UUID/montant/devise/échéance invalide, tableau vide ou contena
 
 Requiert `can_tuition_apply`. Applique la définition aux inscriptions présentes de toutes les classes ciblées, utile après l’ajout de nouveaux élèves. La sélection de classes persistée est réutilisée ; un frais pour plusieurs classes ne devient jamais annuel lors de la réapplication. L’opération est idempotente : une créance existante n’est pas dupliquée. Réponse `200 OK` avec `chargesCreated`, total des nouvelles créances.
 
+Corps facultatif : `{"deferralApprovalReason":"Accord de la direction"}`, avec les mêmes règles qu’à la création du frais (`can_payment_schedule_override` requis).
+
 ### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/tuition-fees`
 
-Requiert `can_tuition_read`. Retourne les créances de l’élève, leurs paiements, le total payé, le solde et l’indicateur `overdue`.
+Requiert `can_tuition_read`. Retourne les créances de l’élève, leurs paiements, le total payé, le solde et l’indicateur `overdue`, triées par prochaine échéance.
+
+- `overdueBalance` : reste dû des seules échéances dépassées, délai de grâce compris ; `balance` reste le solde total.
+- `nextDueDate` : prochaine échéance non soldée, `null` si rien n’est dû. `dueDate` reste la date générale du frais.
+- `closedByCancellation` : `true` si le solde a été fermé par l’annulation de l’inscription, et non réglé. Une réinscription recalcule alors le reste à payer.
+- `payments[].reversedAmount` : part annulée ou remboursée, `0` sinon.
 
 ### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/outstanding`
 
-Requiert `can_tuition_outstanding_read`. Retourne toutes les créances avec un solde positif de l’année; `overdue` distingue celles dont l’échéance est passée.
+Requiert `can_tuition_outstanding_read`. Retourne une page des créances de l’année dont le solde est positif ; `overdue` distingue celles dont une échéance est dépassée, délai de grâce compris.
+
+| Paramètre | Défaut | Règles |
+|---|---|---|
+| `page`, `size` | `0`, `20` | Entier ≥ 0 ; entier de 1 à 100. |
+| `search` | — | 100 caractères au plus. Nom complet dans les deux ordres ou numéro, insensible à la casse et aux accents ; `%` et `_` sont cherchés littéralement. |
+| `dueStatus` | — | `OVERDUE` : créances en retard ; `NOT_OVERDUE` : les autres ; absent : toutes. Toute autre valeur : `400`. |
+| `feeTypeId` | — | Type de frais de la créance. Un type d’un autre établissement ne donne aucun résultat. |
+| `schoolClassId` | — | Classe de l’inscription non annulée de l’élève pour l’année. |
+
+Tri : ordre de paiement s’il est activé, puis prochaine échéance, puis identifiant.
+
+```json
+{
+  "content": [],
+  "page": 0, "first": true, "last": true, "totalElements": 0, "totalPages": 0,
+  "totals": [{"currency": "XAF", "balance": 150000.00, "overdueBalance": 50000.00}]
+}
+```
+
+`content` contient les mêmes objets que la liste des créances d’un élève. `totals` porte sur tout le résultat filtré, une ligne par devise, pas seulement sur la page ; `overdueBalance` est le reste dû des seules échéances dépassées. Erreurs : `400` pagination ou filtre invalide ; `403` permission ou licence ; `404` établissement ou année hors périmètre. Changement de contrat : cette route renvoyait auparavant un tableau JSON.
 
 ### `POST /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/tuition-fees/{chargeId}/payments`
 
@@ -1191,15 +1291,45 @@ Requiert `can_payment_record`. Enregistre un paiement partiel ou total avec une 
 
 Réponse `201 Created` avec le paiement, son `receiptNumber` et ses informations d’enregistrement. Créance absente ou hors périmètre : `404`; dépassement du solde : `409`; méthode inconnue ou montant invalide : `400`.
 
+### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/payments`
+
+Requiert `can_tuition_read` et la fonctionnalité `TUITION`. Historique paginé des versements de l’année, du plus récent au plus ancien.
+
+| Paramètre | Défaut | Règles |
+|---|---|---|
+| `page`, `size` | `0`, `10` | Entier ≥ 0 ; entier de 1 à 100. |
+| `search` | — | 100 caractères au plus. Nom dans les deux ordres, matricule ou numéro de reçu, sans tenir compte de la casse ni des accents. |
+| `schoolClassId` | — | Classe de l’élève pour l’année. |
+| `feeTypeId` | — | Type du frais réglé. |
+| `from`, `to` | — | `YYYY-MM-DD`, facultatifs et indépendants, bornes comprises, dans le fuseau de l’établissement. `from` après `to` : `400`. |
+
+```json
+{
+  "content": [{
+    "id": "<uuid>", "receiptNumber": "REC-000001",
+    "studentId": "<uuid>", "studentNumber": "STU-00000001", "studentFirstName": "Alex", "studentLastName": "Exemple",
+    "schoolClassId": "<uuid>", "schoolClassName": "Sixième",
+    "chargeId": "<uuid>", "feeId": "<uuid>", "feeName": "Scolarité", "feeTypeName": "Scolarité",
+    "amount": 50000, "reversedAmount": 0, "currency": "XAF",
+    "paymentMethodCode": "CASH", "paymentMethodName": "Espèces", "reference": null,
+    "receivedAt": "2026-10-02T08:30:00Z", "recordedBy": "caisse@example.org", "description": null
+  }],
+  "page": 0, "first": true, "last": true, "totalElements": 1, "totalPages": 1,
+  "totals": [{"currency": "XAF", "received": 50000, "reversed": 0}]
+}
+```
+
+`totals` porte sur tout le résultat filtré, par devise. Un élève réinscrit n’apparaît qu’une fois par versement. Erreurs : `400` filtre invalide ; `403` permission ou licence ; `404` établissement ou année hors périmètre.
+
 ### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/payments/{paymentId}/receipt`
 
-Requiert `can_payment_receipt_read`. Retourne le reçu JSON immuable : numéro unique, élève et frais tels qu’enregistrés, montant reçu, méthode, référence, auteur et solde après ce paiement. Le reçu peut être retrouvé par l’identifiant du paiement; la réponse ne modifie pas l’historique.
+Requiert `can_payment_receipt_read`. Retourne le reçu JSON immuable : numéro unique, élève et frais tels qu’enregistrés, montant reçu, méthode, référence, auteur et solde après ce paiement. `reversedAmount` est la seule valeur actuelle : part du paiement annulée ou remboursée depuis, `0` sinon. Le reçu peut être retrouvé par l’identifiant du paiement; la réponse ne modifie pas l’historique.
 
 ### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/payments/{paymentId}/receipt/pdf`
 
 Télécharge le reçu PDF d’un paiement déjà enregistré. JWT Bearer et `can_payment_receipt_read` requis, avec les mêmes contrôles de périmètre, année active et licence `TUITION` que le reçu JSON. Les trois paramètres de chemin sont des UUID obligatoires. Aucun paramètre de requête ni corps.
 
-Réponse `200` : corps binaire `application/pdf`, `Content-Disposition: attachment` avec un nom `recu-<numéro>.pdf` nettoyé, `Content-Length` et `Cache-Control: no-store`. Le PDF A5 présente l’établissement, l’année, le numéro du reçu, l’élève et son matricule, le frais, la date et le moyen de paiement, la référence, l’auteur, le montant encaissé et le solde historique après ce paiement. La date de paiement utilise le fuseau configuré de l’établissement. Le nom/code actuels de l’établissement et le nom de l’année servent d’en-tête ; les montants, le moyen et les données de l’élève proviennent du reçu enregistré, sans recalcul selon les paiements suivants ni les remboursements. Aucune écriture financière ni nouveau numéro n’est créé lors d’un téléchargement.
+Réponse `200` : corps binaire `application/pdf`, `Content-Disposition: attachment` avec un nom `recu-<numéro>.pdf` nettoyé, `Content-Length` et `Cache-Control: no-store`. Le PDF A5 présente l’établissement, l’année, le numéro du reçu, l’élève et son matricule, le frais, la date et le moyen de paiement, la référence, l’auteur, le montant encaissé et le solde historique après ce paiement. La date de paiement utilise le fuseau configuré de l’établissement. Le nom/code actuels de l’établissement et le nom de l’année servent d’en-tête ; les montants, le moyen et les données de l’élève proviennent du reçu enregistré, sans recalcul selon les paiements suivants. Un paiement corrigé depuis porte une mention : « PAIEMENT ANNULÉ OU REMBOURSÉ EN TOTALITÉ », ou « Remboursé en partie » avec le montant. Aucune écriture financière ni nouveau numéro n’est créé lors d’un téléchargement.
 
 Erreurs : `400` pour UUID invalide ; `401` sans authentification ; `403` pour permission/licence/périmètre refusés ; `404` pour paiement absent ou hors du contexte établissement/année ; `500` si la génération échoue, avec un message générique sans détail technique. Les erreurs utilisent le format habituel `application/problem+json`.
 
@@ -1250,7 +1380,7 @@ Les élèves sont gérés par établissement par des employés autorisés. Le nu
 
 Requiert `can_student_read`. Retourne une page des élèves actifs de l’établissement, triés par nom, prénom et numéro. Le service vérifie le périmètre du responsable.
 
-Paramètres de requête facultatifs : `page` (entier ≥ 0, défaut `0`), `size` (1 à 100, défaut `20`) et `search` (100 caractères maximum, sinon `400`), qui filtre sur le nom complet dans les deux ordres ou sur le numéro, sans tenir compte de la casse. Exemple : `GET .../students?search=diallo aw&page=0&size=10`.
+Paramètres de requête facultatifs : `page` (entier ≥ 0, défaut `0`), `size` (1 à 100, défaut `20`) et `search` (100 caractères maximum, sinon `400`), qui filtre sur le nom complet dans les deux ordres ou sur le numéro, sans tenir compte de la casse. Exemple : `GET .../students?search=diallo aw&page=0&size=10`. `status` limite la liste à un statut du dossier ; `status=ARCHIVED` est le seul moyen de lister les fiches archivées. Les notes de santé ne figurent jamais dans la liste (`healthNotes` vaut `null`).
 
 Réponse `200 OK` :
 
@@ -1265,6 +1395,7 @@ Réponse `200 OK` :
       "lastName": "Charlie",
       "dateOfBirth": null,
       "enabled": true,
+      "status": "ACTIVE",
       "createdAt": "2026-10-25T12:00:00Z",
       "updatedAt": "2026-10-25T12:00:00Z"
     }
@@ -1277,7 +1408,7 @@ Réponse `200 OK` :
 }
 ```
 
-`content` contient des objets identiques à ceux de `GET /students/{studentId}`. Une page au-delà de la dernière renvoie `content` vide et `last: true`. Erreurs : `400` si `page` < 0, `size` hors de 1–100 ou non numérique ; `401` JWT absent/invalide ; `403` permission, licence ou périmètre insuffisant. Changement de contrat : cette route renvoyait auparavant un tableau JSON.
+`content` contient des objets de même forme que `GET /students/{studentId}`. Une page au-delà de la dernière renvoie `content` vide et `last: true`. Erreurs : `400` si `page` < 0, `size` hors de 1–100 ou non numérique ; `401` JWT absent/invalide ; `403` permission, licence ou périmètre insuffisant. Changement de contrat : cette route renvoyait auparavant un tableau JSON.
 
 ### `POST /api/v1/establishments/{establishmentId}/students`
 
@@ -1301,7 +1432,7 @@ Réponse `201 Created` avec la fiche créée, sa `dateOfBirth` (ou `null`) et so
 
 ### `GET /api/v1/establishments/{establishmentId}/students/{studentId}`
 
-Requiert `can_student_read`. Retourne la fiche; une fiche absente, archivée ou hors périmètre renvoie `404`.
+Requiert `can_student_read`. Retourne la fiche; `healthNotes` n’est renseigné que pour un appelant ayant aussi `can_student_health_read`, sinon il vaut `null`. Une fiche absente, archivée ou hors périmètre renvoie `404`.
 
 ### `PATCH /api/v1/establishments/{establishmentId}/students/{studentId}`
 
@@ -1315,7 +1446,37 @@ Requiert `can_student_update`. Modifie partiellement `firstName`, `lastName`, `d
 
 ### `DELETE /api/v1/establishments/{establishmentId}/students/{studentId}`
 
-Requiert `can_student_delete`. Archive l’élève sans supprimer son historique. Réponse `204 No Content`; fiche absente, déjà archivée ou hors périmètre renvoie `404`.
+Requiert `can_student_delete`. Archive l’élève sans supprimer son historique. Réponse `204 No Content`; fiche absente, déjà archivée ou hors périmètre renvoie `404`. Un élève inscrit dans une année non terminée renvoie `409` : annuler d’abord l’inscription.
+
+### `PATCH /api/v1/establishments/{establishmentId}/students/{studentId}/status`
+
+Requiert `can_student_status_update`. Change le statut du dossier : `PRE_REGISTERED`, `ACTIVE`, `TRANSFERRED`, `LEFT` ou `ARCHIVED`.
+
+```json
+{"status":"TRANSFERRED","reason":"Déménagement","effectiveDate":"2026-12-01","destinationSchool":"École B"}
+```
+
+`reason` (500 caractères) est obligatoire pour `TRANSFERRED` et `LEFT`. `destinationSchool` (200 caractères) n’est accepté que pour `TRANSFERRED`. `effectiveDate` est facultative. Réponse `200 OK` avec la fiche.
+
+- `ACTIVE` ne se choisit pas : toute inscription (création, encaissement ou import) active le dossier. L’annulation de la dernière inscription le ramène à `PRE_REGISTERED`.
+- Une inscription active dans une année non terminée interdit tout départ ou archivage : `409`, annuler d’abord l’inscription.
+- Un dossier `TRANSFERRED` ou `LEFT` doit repasser à `PRE_REGISTERED` avant une nouvelle inscription ; sinon l’inscription renvoie `409` avec `code: "STUDENT_REINTEGRATION_REQUIRED"`.
+- Un dossier `ARCHIVED` ne peut que revenir à `PRE_REGISTERED`. `ARCHIVED` équivaut à `enabled: false` et à `DELETE .../students/{studentId}`.
+
+Chaque `409` porte un `code` stable, à utiliser plutôt que `detail` :
+
+| `code` | Situation |
+|---|---|
+| `STUDENT_ACTIVE_ENROLLMENT` | Une inscription active doit d’abord être annulée. Aussi renvoyé par `DELETE .../students/{studentId}`. |
+| `STUDENT_ACTIVATION_BY_ENROLLMENT_ONLY` | `ACTIVE` demandé, quel que soit le statut actuel. |
+| `STUDENT_STATUS_UNCHANGED` | Le dossier a déjà ce statut. |
+| `STUDENT_REINTEGRATION_REQUIRED` | Dossier `ARCHIVED` à remettre d’abord en `PRE_REGISTERED`. |
+
+Erreurs : `400` corps invalide ; `403` permission ou licence ; `404` élève absent ou hors périmètre.
+
+### `GET /api/v1/establishments/{establishmentId}/students/{studentId}/status-history`
+
+Requiert `can_student_read`. Réponse `200 OK` : tableau, du plus récent au plus ancien, de `id`, `fromStatus` (`null` à la création), `toStatus`, `reason` (`null` pour un changement automatique), `effectiveDate`, `destinationSchool`, `changedBy` et `changedAt`. L’historique commence avec la migration V35 : aucun changement antérieur n’est reconstitué. `404` si l’élève est absent ou hors périmètre.
 
 ## Import d’élèves par fichier CSV (V26)
 
@@ -1352,7 +1513,7 @@ Modèle;Marc;;Cinquième;Modèle;Jean;Oncle;
 
 ### `POST /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/student-imports`
 
-Dépose un fichier en `multipart/form-data`, dans la partie `file`.
+Dépose un fichier en `multipart/form-data`, dans la partie `file`. Le paramètre facultatif `deferralApprovalReason` (1 000 caractères) approuve les reports de paiement soumis à accord ; il exige `can_payment_schedule_override`. Sans lui, un tel report fait échouer l’import, sans rien enregistrer.
 
 Requiert `can_student_import`, `can_student_create`, `can_enrollment_create` et `can_guardian_link`. `can_student_import` est attribuée à `ESTABLISHMENT_ADMIN` ; les autres rôles doivent la recevoir explicitement. Les fonctionnalités de licence `STUDENT_RECORDS` et `SCHOOL_MANAGEMENT` doivent être actives, ainsi que `TUITION` si des frais s’appliquent. Le périmètre et la licence sont revérifiés pendant l’exécution.
 
@@ -1398,7 +1559,7 @@ Retourne l’avancement ou le résultat. Requiert `can_student_import`, avec le 
 ```
 
 - `status` : `PENDING`, `PROCESSING`, `COMPLETED` ou `FAILED`.
-- `failureCode`, `null` sauf en cas d’échec : `INVALID_ROWS` (voir `errors`), `ACCESS_DENIED` (accès, licence ou ressource manquants à l’exécution, par exemple `TUITION` alors que des frais s’appliquent), `INTERRUPTED` ou `INTERNAL_ERROR`.
+- `failureCode`, `null` sauf en cas d’échec : `INVALID_ROWS` (voir `errors`), `ACCESS_DENIED` (accès, licence ou ressource manquants à l’exécution, par exemple `TUITION` alors que des frais s’appliquent), `QUOTA_EXCEEDED` (le fichier dépasse le nombre d’élèves permis par l’abonnement), `INTERRUPTED` ou `INTERNAL_ERROR`.
 - `invitationCount` : invitations à envoyer. Les e-mails partent après l’enregistrement des élèves ; `failedInvitationCount` compte les envois refusés et peut encore évoluer juste après `COMPLETED`. Ces échecs n’annulent pas l’import.
 - `errors[].line` : numéro de ligne dans le fichier, en-tête compris. `column` vaut `null` si l’erreur concerne toute la ligne.
 - `errors[].code` : `REQUIRED`, `INVALID_VALUE`, `TOO_MANY_COLUMNS`, `UNKNOWN_CLASS`, `AMBIGUOUS_CLASS`, `DUPLICATE_IN_FILE`, `STUDENT_ALREADY_EXISTS`, `GUARDIAN_CONFLICT` ou `PAYMENT_PLAN_CONFLICT` (plusieurs modalités de paiement sans choix par défaut, ou report soumis à accord). `CLASSROOM_REQUIRED`, `CLASS_WITHOUT_CLASSROOM` et `CLASSROOM_FULL` ne sont plus produits mais restent lisibles dans les anciens imports.
@@ -1408,6 +1569,25 @@ Erreurs : `401`, `403`, et `404` si l’import n’existe pas dans cet établiss
 ## Certificat de scolarité (V27)
 
 Les permissions `can_enrollment_certificate_read` et `can_enrollment_certificate_send` sont distinctes et attribuées à `ESTABLISHMENT_ADMIN` ; les autres rôles doivent les recevoir explicitement. Le modèle Jasper est `src/main/resources/reports/enrollment-certificate.jrxml`. Les deux routes renvoient aussi `401` sans jeton valide et `403` si la permission, le périmètre ou la licence manque. Aucun certificat n’est conservé ni numéroté.
+
+### Frais exigés
+
+Le certificat n’est délivré que si l’élève a **entièrement soldé** les types de frais exigés par l’établissement (`certificateRequired`, réglé par `PUT .../tuition-fee-types/{feeTypeId}/certificate-requirement`). Au départ, seul le type système `INSCRIPTION` est exigé. La règle s’applique au téléchargement et à l’envoi, y compris pour une année passée.
+
+- Un paiement partiel, une avance acceptée ou un report ne suffit pas ; un remboursement retire de nouveau le certificat.
+- Un frais actif du type exigé, applicable à l’élève mais pas encore appliqué, est considéré comme dû.
+- Une créance annulée ou exonérée ne bloque pas, ni un type exigé pour lequel aucun frais ne concerne l’élève.
+- Sans la fonctionnalité de licence `TUITION`, aucun frais n’est exigé.
+
+### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/enrollment-certificate`
+
+Permission : `can_enrollment_certificate_read` ou `can_enrollment_certificate_send`. Mêmes licences que le téléchargement. Indique si le certificat peut être délivré, sans révéler de montant :
+
+```json
+{ "available": false, "reason": "REQUIRED_FEES_UNPAID", "unpaidFeeTypes": ["Inscription"] }
+```
+
+`reason` vaut `null`, `REQUIRED_FEES_UNPAID` ou `ENROLLMENT_NOT_ACTIVE`. `404` : établissement, année, élève ou inscription introuvable.
 
 ### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/enrollment-certificate/pdf`
 
@@ -1425,6 +1605,7 @@ Le PDF contient le nom et le code de l'établissement, le nom et le prénom de l
 |---|---|
 | `404` | Établissement, année, élève ou inscription introuvable |
 | `409`, `code: "ENROLLMENT_NOT_ACTIVE"` | L'inscription de cette année a été annulée |
+| `409`, `code: "REQUIRED_FEES_UNPAID"` | Frais exigés non soldés ; `unpaidFeeTypes` donne leurs libellés |
 | `500` | Échec de génération du PDF |
 
 ### `POST /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/enrollment-certificate/email`
@@ -1440,6 +1621,8 @@ Le corps est facultatif. Sans corps, ou avec une liste vide, le certificat part 
 Les identifiants viennent de `GET .../students/{studentId}/guardians`. Il n'est pas possible d'envoyer le certificat à une adresse libre. Chaque tuteur reçoit un message séparé, avec le PDF en pièce jointe.
 
 Le PDF envoyé porte en plus la mention « Fait le 12 décembre 2026 à Douala ». La date est celle du jour dans le fuseau de l'établissement ; la ville est le champ `city` de l'établissement. Tant que la ville n'est pas renseignée, la mention se limite à « Fait le 12 décembre 2026 » et l'envoi reste possible.
+
+À l'emplacement de la signature, le PDF envoyé porte les **initiales de l'administrateur** de l'établissement (« Jean-Marc Ngo » : « J.M.N. »). S'il y a plusieurs administrateurs actifs, c'est le plus ancien. Sans administrateur, l'emplacement « (signature et cachet) » reste vide. Ces initiales ne sont pas une signature électronique certifiée. Le PDF téléchargé garde toujours l'emplacement vide, pour une signature manuscrite.
 
 Réponse `200 OK` si au moins un message est parti :
 
@@ -1464,6 +1647,7 @@ Réponse `200 OK` si au moins un message est parti :
 | `404` | Ressource introuvable, élève archivé ou tuteur non lié à cet élève |
 | `409`, `code: "GUARDIAN_EMAIL_MISSING"` | Aucun tuteur choisi n'a d'adresse, ou l'élève n'a pas de tuteur |
 | `409`, `code: "ENROLLMENT_NOT_ACTIVE"` | L'inscription de cette année a été annulée |
+| `409`, `code: "REQUIRED_FEES_UNPAID"` | Frais exigés non soldés ; `unpaidFeeTypes` donne leurs libellés |
 | `502` | Aucun message n'a pu partir ; réessayer plus tard |
 
 L'envoi est synchrone : désactiver le bouton pendant l'appel, car chaque nouvel appel renvoie un message.
@@ -1585,6 +1769,10 @@ Toutes les routes ci-dessous requièrent `can_guardian_read_children`. Chaque re
 - `GET /api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/tuition-fees` — créances de l’enfant pour l’année avec paiements et soldes, sans identité ou audit interne.
 - `GET /api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/tuition-fees/{chargeId}/payments?from=YYYY-MM-DD&to=YYYY-MM-DD` — paiements d’une créance; dates inclusives, plage limitée à 366 jours.
 - `GET /api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/attendance?from=YYYY-MM-DD&to=YYYY-MM-DD` — pointages d’inscriptions, plage inclusive maximale de 366 jours.
+- `GET /api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/tuition-fees/{chargeId}/payments/search?from=YYYY-MM-DD&to=YYYY-MM-DD` — mêmes paiements, paginés : `page` (défaut 0) et `size` (défaut 10, de 1 à 100).
+- `GET /api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/attendance/search?from=YYYY-MM-DD&to=YYYY-MM-DD` — mêmes pointages, paginés, du plus récent au plus ancien : `page` (défaut 0) et `size` (défaut 10, de 1 à 100).
+
+Les frais exposent aussi `overdueBalance` et `nextDueDate`, et chaque paiement `reversedAmount`.
 
 Les réponses de présence exposent seulement `parentComment` comme commentaire destiné à la famille. Le commentaire interne, `createdBy` et `updatedBy` ne sont jamais retournés. Une relation absente, inactive ou hors périmètre renvoie `404`; permission/licence refusée `403`; période invalide `400`.
 
@@ -1638,7 +1826,7 @@ Les routes parent réutilisent `can_guardian_read_children` et réévaluent le l
 
 ## Licences plateforme
 
-L’établissement est le titulaire du droit d’accès, conformément au modèle SaaS du README. Aucun prix, quota ou essai n’est fixé par cette tranche. Une offre contient un ensemble de capacités (`SCHOOL_MANAGEMENT`, `STUDENT_RECORDS`, `PARENT_PORTAL`, `TUITION`, `ATTENDANCE`, `LEARNING_CONTENT`). Une licence possède une période `[validFrom, validUntil)` (fin facultative) et peut être suspendue. L’état retourné est `UPCOMING`, `ACTIVE`, `EXPIRED` ou `SUSPENDED`. Les événements d’attribution, remplacement, suspension et réactivation sont audités.
+L’établissement est le titulaire du droit d’accès, conformément au modèle SaaS du README. Aucun prix, quota ou essai n’est fixé par cette tranche. Une offre contient un ensemble de capacités (`SCHOOL_MANAGEMENT`, `STUDENT_RECORDS`, `PARENT_PORTAL`, `TUITION`, `ATTENDANCE`, `LEARNING_CONTENT`, `MULTI_CAMPUS`). Une licence possède une période `[validFrom, validUntil)` (fin facultative) et peut être suspendue. L’état retourné est `UPCOMING`, `ACTIVE`, `EXPIRED` ou `SUSPENDED`. Les événements d’attribution, remplacement, suspension et réactivation sont audités.
 
 La baseline V1 crée l’offre de référence `LEGACY_FULL_ACCESS`, sans établissement ni licence de test préchargés. Les nouveaux établissements ne reçoivent pas de licence implicite : un administrateur plateforme doit en attribuer une. Les changements de licence verrouillent la ligne établissement et refusent les chevauchements avec une licence future; une licence antérieure chevauchante est terminée au début de sa remplaçante.
 
@@ -1663,7 +1851,6 @@ Crée une fiche de personnel et envoie une invitation par courriel. L’attribut
 
 ```json
 {
-	"employeeNumber": "STAFF-001",
 	"firstName": "Alex",
 	"lastName": "Exemple",
 	"email": "alex@example.org",
@@ -1672,7 +1859,7 @@ Crée une fiche de personnel et envoie une invitation par courriel. L’attribut
 }
 ```
 
-L’établissement est déterminé par le poste. Réponse : `201 Created` avec `employeeId` et `status: "INVITATION_SENT"`. Un matricule ou email déjà utilisé renvoie `409 Conflict`; l’envoi SMTP indisponible renvoie `503 Service Unavailable`.
+L’établissement est déterminé par le poste. Réponse : `201 Created` avec `employeeId` et `status: "INVITATION_SENT"`. Si l’adresse possède déjà un compte, celui-ci est rattaché sans e-mail ni changement de mot de passe et `status` vaut `ACCESS_ALREADY_ACTIVE`. Le serveur attribue le matricule (`EMP-` suivi de huit chiffres), renvoyé par la fiche et jamais modifiable ; un `employeeNumber` envoyé par un ancien client est ignoré, et les matricules existants sont conservés. L’email est unique dans l’établissement, pas entre écoles : un doublon local renvoie `409 Conflict`; l’envoi SMTP indisponible renvoie `503 Service Unavailable`.
 
 ### `POST /api/v1/employees/invitations/accept`
 
@@ -1685,7 +1872,15 @@ Accepte une invitation sans JWT. Le token reçu par courriel est à usage unique
 }
 ```
 
-Réponse : `204 No Content`. Un token invalide, expiré ou déjà utilisé renvoie `401 Unauthorized`.
+Réponse : `204 No Content`. Un token invalide, expiré ou déjà utilisé renvoie `401 Unauthorized`. Si d’autres écoles ont aussi invité cette adresse, l’acceptation rattache tous ces emplois et leurs liens cessent de fonctionner.
+
+### `POST /api/v1/establishments/{establishmentId}/employees/{employeeId}/invitation`
+
+Renvoie l’invitation d’un employé actif sans compte, par exemple après expiration. Requiert `can_employee_create`. Aucun corps. Les liens précédents deviennent inutilisables. Réponse `200 OK` avec `employeeId` et `status` (`INVITATION_SENT`, ou `ACCESS_ALREADY_ACTIVE` si un compte existait et vient d’être rattaché). `409` si l’employé a déjà un compte ; `404` s’il est absent, désactivé ou hors périmètre ; `503` si l’envoi échoue.
+
+### `POST /api/v1/establishments/{establishmentId}/employees/{employeeId}/reactivation`
+
+Réactive un employé désactivé. Requiert `can_employee_delete`. Aucun corps. Son compte est rouvert avec les rôles de ses emplois actifs ; sans compte, une invitation est envoyée. Réponse `200 OK` avec la fiche. `409` s’il est déjà actif ; `404` si la fiche est hors périmètre, ou si son poste ou l’établissement est désactivé.
 
 ### `GET /api/v1/establishments/{establishmentId}/employees/me`
 
@@ -1695,13 +1890,17 @@ Retourne la fiche associée au compte connecté. Requiert `can_employee_read_sel
 
 Requiert la permission de l’opération indiquée dans le tableau ci-dessous et le périmètre explicite de l’établissement. Retourne le personnel visible dans le périmètre de l’appelant : uniquement l’établissement indiqué dans le chemin, même pour un compte habilité plateforme.
 
+### `GET /api/v1/establishments/{establishmentId}/employees/search`
+
+Requiert `can_employee_read`, avec le même périmètre que la liste. Recherche paginée par le serveur : `search` (100 caractères au plus ; nom, prénom, matricule ou email, sans tenir compte de la casse ni des accents), `page` (défaut 0) et `size` (défaut 10, de 1 à 100). Réponse : `content` (mêmes fiches que la liste), `page`, `first`, `last`, `totalElements`, `totalPages`. Paramètre invalide : `400`.
+
 ### `GET /api/v1/establishments/{establishmentId}/employees/{employeeId}`
 
 Retourne une fiche dans le périmètre de l’appelant. Une fiche hors périmètre est masquée par `404 Not Found`.
 
 ### `PATCH /api/v1/establishments/{establishmentId}/employees/{employeeId}`
 
-Requiert la permission de l’opération indiquée dans le tableau ci-dessous et le périmètre explicite de l’établissement. Met à jour partiellement le matricule, le prénom, le nom, l’email ou le poste avec `positionId`. Le nouveau poste doit appartenir au même établissement. Au moins un champ doit être fourni. L’email est également utilisé comme login; sa modification synchronise le compte de sécurité et un changement de poste recalcule ses rôles effectifs. Le rôle `PARENT` et les liens tuteur/enfant existants sont conservés.
+Requiert la permission de l’opération indiquée dans le tableau ci-dessous et le périmètre explicite de l’établissement. Met à jour partiellement le prénom, le nom, l’email ou le poste avec `positionId`. Le nouveau poste doit appartenir au même établissement. Au moins un champ doit être fourni. L’email est également utilisé comme login; sa modification synchronise le compte de sécurité et un changement de poste recalcule ses rôles effectifs. Le rôle `PARENT`, les rôles plateforme, ceux des emplois actifs dans d’autres écoles et les liens tuteur/enfant sont conservés. Modifier l’email d’un employé pas encore inscrit annule son ancien lien et invite la nouvelle adresse.
 
 ```json
 {
@@ -1709,11 +1908,11 @@ Requiert la permission de l’opération indiquée dans le tableau ci-dessous et
 }
 ```
 
-Réponse `200 OK` avec la fiche à jour. Une fiche hors périmètre renvoie `404`; un matricule ou email déjà utilisé renvoie `409`.
+Réponse `200 OK` avec la fiche à jour. Une fiche hors périmètre renvoie `404`; un email déjà utilisé dans l’établissement renvoie `409`, de même que le changement d’email d’un compte partagé avec un emploi actif d’une autre école.
 
 ### `PUT /api/v1/establishments/{establishmentId}/employees/{employeeId}/roles`
 
-Remplace les rôles directs du membre. Les valeurs acceptées pour les rôles directs restent `STAFF` et `ESTABLISHMENT_ADMIN`; les rôles effectifs incluent aussi les rôles personnalisés hérités du poste. Les rôles personnalisés se gèrent au niveau des postes, pas via cette route. Le rôle `PARENT`, ajouté par un rattachement comme tuteur, est conservé lors de la synchronisation des rôles du personnel ou du poste.
+Remplace les rôles directs du membre. Les valeurs acceptées pour les rôles directs restent `STAFF` et `ESTABLISHMENT_ADMIN`; les rôles effectifs incluent aussi les rôles personnalisés hérités du poste. Les rôles personnalisés se gèrent au niveau des postes, pas via cette route. Le rôle `PARENT`, ajouté par un rattachement comme tuteur, est conservé lors de la synchronisation des rôles du personnel ou du poste, comme les rôles plateforme et ceux des autres emplois actifs.
 
 ```json
 {
@@ -1725,13 +1924,13 @@ Réponse `200 OK` avec la fiche mise à jour. Les rôles inconnus ou le rôle `A
 
 ### `DELETE /api/v1/establishments/{establishmentId}/employees/{employeeId}`
 
-Désactive le membre sans supprimer sa fiche. Le compte de sécurité est également désactivé et ses refresh tokens révoqués. Requiert `can_employee_delete` et le périmètre demandé.
+Désactive le membre sans supprimer sa fiche. Le compte perd les rôles de cet emploi et ses refresh tokens sont révoqués. Il reste ouvert s’il porte un autre emploi actif, un rôle plateforme ou le rôle `PARENT` ; sinon il est fermé. Requiert `can_employee_delete` et le périmètre demandé.
 
 Réponse `204 No Content`; une fiche hors périmètre renvoie `404`.
 
 ## SMTP
 
-Configurer `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_AUTH`, `SMTP_STARTTLS`, `EMPLOYEE_INVITATION_FROM`, `EMPLOYEE_INVITATION_ACCEPT_URL`, `GUARDIAN_INVITATION_FROM` et `GUARDIAN_INVITATION_ACCEPT_URL` selon l’environnement. Les anciennes variables `STAFF_INVITATION_FROM` et `STAFF_INVITATION_ACCEPT_URL` restent acceptées en fallback. Les URL d’acceptation doivent pointer vers les écrans fournis par le client web; le dépôt actuel expose seulement l’API. Le token est placé dans le fragment de l’URL (`#token=...`) afin qu’il ne soit pas envoyé aux journaux HTTP du serveur frontal. Le client lit ce fragment puis appelle la route d’acceptation correspondante avec le token et le mot de passe choisi.
+Par défaut (`MAIL_DELIVERY=log`), les messages sont écrits dans les logs et non envoyés ; `MAIL_DELIVERY=smtp` les envoie ; les réponses de l’API sont les mêmes. Configurer `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_AUTH`, `SMTP_STARTTLS`, `EMPLOYEE_INVITATION_FROM`, `EMPLOYEE_INVITATION_ACCEPT_URL`, `GUARDIAN_INVITATION_FROM` et `GUARDIAN_INVITATION_ACCEPT_URL` selon l’environnement. Les anciennes variables `STAFF_INVITATION_FROM` et `STAFF_INVITATION_ACCEPT_URL` restent acceptées en fallback. Les URL d’acceptation doivent pointer vers les écrans fournis par le client web; le dépôt actuel expose seulement l’API. Le token est placé dans le fragment de l’URL (`#token=...`) afin qu’il ne soit pas envoyé aux journaux HTTP du serveur frontal. Le client lit ce fragment puis appelle la route d’acceptation correspondante avec le token et le mot de passe choisi.
 
 L’origine de ces liens se configure dans `src/main/resources/application.yaml`, sous `app.invitations.scheme` (`http` par défaut), `app.invitations.host` (`localhost`) et `app.invitations.port` (`4200`). Les variables `INVITATION_SCHEME`, `INVITATION_HOST` et `INVITATION_PORT` permettent de remplacer ces valeurs par environnement. L’hôte doit être renseigné sans protocole, port ni chemin ; le port est celui du client web, distinct de l’API et de SMTP. Par exemple, `https`, `ecole.example.org`, `443` donnent `https://ecole.example.org:443/accept-invitation#token=...` pour le personnel et le premier administrateur d’école, et `https://ecole.example.org:443/accept-guardian-invitation#token=...` pour les tuteurs. Une URL complète fournie par `EMPLOYEE_INVITATION_ACCEPT_URL` (prioritaire sur `STAFF_INVITATION_ACCEPT_URL`) ou `GUARDIAN_INVITATION_ACCEPT_URL` remplace entièrement cette construction.
 
@@ -1749,6 +1948,152 @@ Retourne l’état de santé de l’application. Cette route est accessible sans
 }
 ```
 
+## Journal d’audit (V36)
+
+Le serveur enregistre chaque `POST`, `PUT`, `PATCH` et `DELETE` de l’API qui atteint un point d’entrée, y compris refusé ou en échec, ainsi que les connexions : `LOGIN_SUCCEEDED`, `LOGIN_FAILED`, `LOGIN_BLOCKED`, `LOGOUT`. Le journal ne contient jamais de corps, de paramètre de requête, de jeton, de montant ni de donnée personnelle, hors le compte de l’acteur. L’identifiant saisi lors d’un échec de connexion n’est pas conservé. Aucune route ne modifie ni ne supprime un événement.
+
+Les événements sont conservés 1 an, puis supprimés définitivement par une purge quotidienne. Réglages dans `application.yaml` :
+
+| Propriété | Variable | Défaut | Rôle |
+| --- | --- | --- | --- |
+| `app.audit.retention` | `AUDIT_RETENTION` | `P1Y` | Conservation, en jours, mois ou années (`P90D`, `P18M`, `P2Y`). Une durée nulle, négative ou illisible empêche le démarrage. |
+| `app.audit.purge-interval` | `AUDIT_PURGE_INTERVAL` | `PT24H` | Délai entre deux purges ; la première a lieu 5 minutes après le démarrage. |
+| `app.audit.time-zone` | `AUDIT_TIME_ZONE` | `Africa/Douala` | Fuseau des filtres `from` et `to`, renvoyé dans `timeZone`. |
+
+Ne sont pas journalisés : les lectures, `POST /api/v1/refresh`, les requêtes sans jeton valide et les routes inconnues. L’écriture se fait dans une transaction séparée ; si elle échoue, l’opération reste acquise et l’erreur est tracée dans les logs.
+
+### `GET /api/v1/establishments/{establishmentId}/audit-events`
+
+Requiert `can_audit_event_read`, l’accès à l’établissement et `SCHOOL_MANAGEMENT`.
+
+### `GET /api/v1/admin/audit-events`
+
+Requiert `can_platform_audit_event_read` et l’habilitation plateforme. Mêmes filtres, plus `establishmentId` facultatif. Les connexions, sans établissement, n’apparaissent qu’ici.
+
+Paramètres facultatifs : `page` (défaut `0`), `size` (1 à 100, défaut `20`), `from` et `to` (jours `AAAA-MM-JJ` inclus, dans le fuseau du journal), `actor` (partie du nom de compte, insensible à la casse), `action` (code exact) et `outcome` (`SUCCESS`, `DENIED`, `FAILED`). Réponse `200 OK`, enveloppe paginée complétée par `timeZone` (par exemple `"Africa/Douala"`), du plus récent au plus ancien. `occurredAt` reste un instant UTC, à afficher dans ce fuseau. Chaque événement :
+
+```json
+{
+  "id": "0b7e0c52-5c4e-4d0e-9a57-1a2f3b4c5d6e",
+  "occurredAt": "2026-12-24T10:00:00Z",
+  "establishmentId": "7d2f4a10-8c3b-4e55-b1a9-2c6d7e8f9a0b",
+  "establishmentName": "École Démonstration",
+  "actor": "directeur@example.test",
+  "action": "STUDENT_UPDATE",
+  "method": "PATCH",
+  "route": "/api/v1/establishments/{establishmentId}/students/{studentId}",
+  "resourceId": "11111111-1111-4111-8111-111111111111",
+  "status": 200,
+  "outcome": "SUCCESS",
+  "requestId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+}
+```
+
+`action` est la première permission exigée, sans `can_` et en majuscules, sinon le nom de l’opération. `resourceId` est le dernier identifiant de la route, `null` pour une création. `DENIED` couvre les codes `401`, `403` et `429` ; `FAILED` les autres erreurs. `requestId` est aussi renvoyé dans l’en-tête `X-Request-Id` de la réponse. Erreurs : `400` filtre ou pagination invalide, `to` antérieur à `from` ; `403` permission, licence ou périmètre.
+
+## Annonces et messagerie (V37)
+
+Les routes de l’école exigent `SCHOOL_MANAGEMENT` et l’accès à l’établissement ; celles du tuteur exigent `PARENT_PORTAL` et un lien actif avec l’enfant. Aucun courriel ni SMS n’est envoyé. Les listes sont paginées (`page`, `size` de 1 à 100).
+
+### Annonces
+
+| Méthode et route | Permission | Réponse |
+| --- | --- | --- |
+| `GET /establishments/{establishmentId}/announcements` | `can_announcement_read` | `200` : Lister les annonces de l'école. |
+| `POST /establishments/{establishmentId}/announcements` | `can_announcement_create` | `201` : Créer un brouillon d'annonce. |
+| `PATCH /establishments/{establishmentId}/announcements/{announcementId}` | `can_announcement_update` | `200` : Modifier un brouillon. |
+| `POST /establishments/{establishmentId}/announcements/{announcementId}/publish` | `can_announcement_publish` | `200` : Publier un brouillon. |
+| `POST /establishments/{establishmentId}/announcements/{announcementId}/archive` | `can_announcement_archive` | `200` : Archiver une annonce. |
+| `GET /me/announcements` | `can_communication_read_self` | `200` : Lire mes annonces. |
+| `POST /me/announcements/{announcementId}/read` | `can_communication_read_self` | `204` : Marquer une annonce comme lue. |
+| `GET /me/communication-summary` | `can_communication_read_self` | `200` : Compter mes éléments non lus. |
+
+Création : `title` (160), `body` (5000), `audience` (`ALL`, `STAFF`, `GUARDIANS`), `schoolClassIds`, `academicYearId` et `expiresAt` futur facultatifs. Des classes exigent `academicYearId` et l’audience `GUARDIANS`. En modification, un champ omis ou `null` est conservé et `clearExpiresAt: true` retire la date de fin. Seul un brouillon se modifie ou se publie (`409 ANNOUNCEMENT_STATE_CONFLICT`).
+
+Les destinataires sont recalculés à chaque lecture. Une personne à la fois parent et employée ne reçoit l’annonce qu’une fois. Une annonce expirée ou archivée disparaît. `recipientCount` et `readCount` comptent des comptes : une personne sans compte n’est pas comptée.
+
+### Messagerie
+
+| Méthode et route | Permission | Réponse |
+| --- | --- | --- |
+| `GET /establishments/{establishmentId}/conversations` | `can_conversation_read` | `200` : Lister les conversations. |
+| `POST /establishments/{establishmentId}/conversations` | `can_conversation_create` | `201` : Ouvrir une conversation. |
+| `GET /establishments/{establishmentId}/conversations/recipients` | `can_conversation_create` | `200` : Rechercher des destinataires. |
+| `GET /establishments/{establishmentId}/conversations/{conversationId}/messages` | `can_conversation_read` | `200` : Lire les messages. |
+| `POST /establishments/{establishmentId}/conversations/{conversationId}/messages` | `can_conversation_reply` | `201` : Répondre. |
+| `POST /establishments/{establishmentId}/conversations/{conversationId}/read` | `can_conversation_read` | `204` : Marquer une conversation comme lue. |
+| `POST /establishments/{establishmentId}/conversations/{conversationId}/close` | `can_conversation_close` | `200` : Fermer une conversation. |
+| `GET /guardians/me/conversations` | `can_guardian_read_children` | `200` : Lister mes conversations de tuteur. |
+| `POST /guardians/me/conversations` | `can_guardian_read_children` | `201` : Écrire à l'école. |
+| `GET /guardians/me/conversations/{conversationId}/messages` | `can_guardian_read_children` | `200` : Lire les messages en tant que tuteur. |
+| `POST /guardians/me/conversations/{conversationId}/messages` | `can_guardian_read_children` | `201` : Répondre à l'école. |
+| `POST /guardians/me/conversations/{conversationId}/read` | `can_guardian_read_children` | `204` : Marquer comme lue en tant que tuteur. |
+
+Ouverture par l’école : `{"kind":"SCHOOL_GUARDIAN","subject":"Absence","body":"Bonjour","studentId":"…","guardianId":"…"}` ou `{"kind":"INTERNAL","subject":"Conseil","body":"Bonjour","employeeIds":["…"]}`. Sujet : 160 caractères ; message : 4000 ; 50 participants au plus.
+
+La messagerie de l’école est réservée à ses employés actifs : un administrateur plateforme non membre reçoit `403`. Une conversation `SCHOOL_GUARDIAN` est partagée par les membres habilités. Une conversation `INTERNAL` n’existe que pour ses participants ; pour tout autre compte, même administrateur, elle renvoie `404`. Le retrait du lien tuteur coupe l’accès. Les non-lus sont propres à chaque compte et répondre vaut lecture.
+
+## Cours à distance (V38)
+
+| Méthode et route | Permission | Réponse |
+| --- | --- | --- |
+| `GET /establishments/{establishmentId}/school-years/{academicYearId}/remote-sessions` | `can_remote_session_read` | `200` : Lister les séances à distance. |
+| `POST /establishments/{establishmentId}/school-years/{academicYearId}/remote-sessions` | `can_remote_session_create` | `201` : Planifier une séance. |
+| `GET /establishments/{establishmentId}/school-years/{academicYearId}/remote-sessions/{sessionId}` | `can_remote_session_read` | `200` : Lire une séance. |
+| `PATCH /establishments/{establishmentId}/school-years/{academicYearId}/remote-sessions/{sessionId}` | `can_remote_session_update` | `200` : Modifier une séance. |
+| `POST /establishments/{establishmentId}/school-years/{academicYearId}/remote-sessions/{sessionId}/cancel` | `can_remote_session_cancel` | `200` : Annuler une séance. |
+| `GET /establishments/{establishmentId}/school-years/{academicYearId}/remote-sessions/{sessionId}/participation` | `can_remote_session_read` | `200` : Lire la participation. |
+| `PUT /establishments/{establishmentId}/school-years/{academicYearId}/remote-sessions/{sessionId}/participation` | `can_remote_session_attendance_write` | `200` : Saisir la participation. |
+| `GET /establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/remote-sessions` | `can_guardian_read_children` | `200` : Lister les séances de mon enfant. |
+
+Le service ne crée pas de réunion : `meetingUrl` et `replayUrl` sont des liens `https` externes de 2000 caractères au plus, sans identifiants. La matière doit être affectée à la classe, l’enseignant être actif et la date appartenir à l’année (`400` sinon). Une classe ou un enseignant ne peut pas avoir deux séances qui se chevauchent (`409 REMOTE_SESSION_OVERLAP`).
+
+`from` et `to` sont des jours inclus, au fuseau de l’école. **Tri** : avec `from` sans `to`, de la séance la plus proche à la plus lointaine ; sinon de la plus récente à la plus ancienne. La même règle vaut pour la vue du tuteur.
+
+En modification, un champ omis ou `null` est conservé ; un texte vide efface `instructions` ou `replayUrl` ; la classe ne change pas. Une séance annulée ne se modifie plus. `notifyGuardians` (défaut `true`) est mémorisé : une annonce est publiée pour la classe à la création, au changement d’horaire, de durée ou de lien et à l’annulation, sans jamais contenir le lien.
+
+Participation : `{"entries":[{"studentId":"…","status":"PRESENT"}]}`, dès le début de la séance (`409 REMOTE_SESSION_NOT_STARTED` avant). Les élèves absents du corps gardent leur état. Le tuteur ne voit les séances que si l’enfant a une inscription active ; `participationStatus` vaut `null` sans saisie.
+
+## Abonnements SaaS (V39)
+
+Ces montants sont ceux dus à l’éditeur ; ils sont séparés des frais scolaires. Les routes `/admin` exigent aussi l’habilitation plateforme.
+
+| Méthode et route | Permission | Réponse |
+| --- | --- | --- |
+| `GET /establishments/{establishmentId}/subscription` | `can_subscription_read` | `200` : Lire l'abonnement de l'école. |
+| `GET /admin/subscriptions` | `can_subscription_read_all` | `200` : Lister les abonnements. |
+| `POST /admin/establishments/{establishmentId}/subscriptions` | `can_subscription_create` | `201` : Créer un abonnement et sa première facture. |
+| `POST /admin/subscriptions/{subscriptionId}/suspend` | `can_subscription_update` | `200` : Suspendre l'abonnement. |
+| `POST /admin/subscriptions/{subscriptionId}/reactivate` | `can_subscription_update` | `200` : Lever une suspension manuelle de l'abonnement. |
+| `POST /admin/subscriptions/{subscriptionId}/cancel` | `can_subscription_update` | `200` : Résilier l'abonnement. |
+| `PUT /admin/subscriptions/{subscriptionId}/quotas` | `can_subscription_update` | `200` : Modifier les limites. Corps `{"maxActiveStudents":300,"maxStaff":40,"maxCampuses":null}` : entiers ≥ 0, `null` ou absent = illimité ; les trois valeurs sont remplacées. Une limite sous l’usage actuel est acceptée et ne bloque que les ajouts. `409 SUBSCRIPTION_STATE_CONFLICT` pour un abonnement résilié ou expiré. |
+| `GET /admin/subscriptions/{subscriptionId}/invoices` | `can_subscription_read_all` | `200` : Lister les factures. |
+| `POST /admin/subscriptions/{subscriptionId}/invoices` | `can_saas_invoice_create` | `201` : Émettre la facture suivante. |
+| `GET /admin/subscriptions/{subscriptionId}/events` | `can_subscription_read_all` | `200` : Lire l'historique. |
+| `POST /admin/invoices/{invoiceId}/payments` | `can_saas_payment_record` | `201` : Enregistrer un paiement manuel. |
+| `POST /admin/invoices/{invoiceId}/cancel` | `can_saas_invoice_create` | `200` : Annuler une facture sans paiement. |
+| `POST /admin/payments/{paymentId}/reversal` | `can_saas_payment_record` | `200` : Annuler un paiement. |
+
+```json
+{"offerId":"c51d6db7-309f-4e85-b884-000000000001","price":50000,"currency":"XAF","billingPeriod":"MONTHLY","startsOn":"2027-01-01","trialEndsOn":"2027-01-31","graceDays":7,"paymentTermDays":15,"maxActiveStudents":500,"maxStaff":null,"maxCampuses":null}
+```
+
+**Cycle.** `trialEndsOn` est le premier jour de la période payante. La première facture est émise à la création ; `dueOn` vaut l’émission ou le début de période, selon le plus tardif, plus `paymentTermDays`. Une facture entièrement payée donne `ACTIVE`. Après `dueOn` : `PAST_DUE` ; après `graceDays` jours de plus : `SUSPENDED`. Une période payée terminée sans facture suivante donne `EXPIRED`, que seul le règlement d’une nouvelle facture lève. Les transitions sont appliquées par une tâche planifiée et avant chaque écriture. Il n’y a aucun prélèvement automatique.
+
+**Accès.** L’essai ou le paiement ouvre la licence de l’offre. Sans essai ni paiement, aucune licence n’est ouverte ; annuler le paiement qui l’avait ouverte la retire. Une suspension manuelle se lève par `/reactivate`, pas par un paiement ; `409 SUBSCRIPTION_PAYMENT_REQUIRED` si un impayé la maintient.
+
+**Lecture seule.** En `SUSPENDED`, `CANCELLED` ou `EXPIRED`, toute écriture sous `/establishments/{establishmentId}/**` et l’envoi de messages par un tuteur renvoient `403 SUBSCRIPTION_READ_ONLY`. Restent permis : lectures, exports, connexion, routes `/admin`, fermeture et réouverture de l’école par la plateforme (`DELETE /establishments/{establishmentId}`, `POST …/reactivation`) et accusés de lecture (`POST …/conversations/{id}/read` côté école et tuteur, `POST /me/announcements/{id}/read`). Une école sans abonnement n’est pas concernée.
+
+**Factures et paiements.** Rien n’est effacé. Un paiement supérieur au solde est refusé (`409 SUBSCRIPTION_OVERPAYMENT`), comme une date `paidOn` future (`400`). Une annulation reste visible avec son motif. Une facture portant un paiement effectif ne s’annule pas (`409 SUBSCRIPTION_INVOICE_PAID`) ; la période d’une facture annulée peut être facturée à nouveau.
+
+**Quotas.** Une limite `null` est illimitée. Sont comptés : les élèves ayant une inscription active dans une année non terminée, les employés actifs et les campus actifs. Un dépassement renvoie `409` :
+
+```json
+{"status":409,"code":"SUBSCRIPTION_QUOTA_EXCEEDED","resource":"ACTIVE_STUDENTS","limit":500,"used":500}
+```
+
+`resource` vaut `ACTIVE_STUDENTS`, `STAFF` ou `CAMPUSES`. Contrôlés : inscription, invitation, acceptation et réactivation d’un employé, réouverture d’une école (refusée en entier) et création de campus. Un import trop grand n’enregistre rien et se termine avec `failureCode: QUOTA_EXCEEDED`.
+
 ## Interface de développement
 
 La console H2 est une interface Web, pas une route REST. Elle est activée uniquement avec le profil `local` et accessible à `http://localhost:8080/h2-console`. Connexion locale : URL JDBC `jdbc:h2:mem:gestion_ecole`, utilisateur `sa`, mot de passe vide.
@@ -1762,15 +2107,56 @@ Ce tableau décrit le contrôle fonctionnel de chaque méthode. Les sections pr�
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/attendance` | `hasAuthority('can_attendance_read')` |
 | PUT | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/attendance/{date}` | `hasAuthority('can_attendance_write')` |
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/attendance` | `hasAuthority('can_attendance_read')` |
+| GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/attendance/search` | `hasAuthority('can_attendance_read')` |
 | POST | `/api/v1/establishments/{establishmentId}/employees` | `hasAuthority('can_employee_create') and (#request.directRoleCodes() == null or !#request.directRoleCodes().contains('ESTABLISHMENT_ADMIN') or hasAuthority('can_employee_assign_administrator'))` |
 | PATCH | `/api/v1/establishments/{establishmentId}/employees/{employeeId}` | `hasAuthority('can_employee_update')` |
 | PUT | `/api/v1/establishments/{establishmentId}/employees/{employeeId}/roles` | `hasAuthority('can_employee_assign_roles') and (!#request.roleCodes().contains('ESTABLISHMENT_ADMIN') or hasAuthority('can_employee_assign_administrator'))` |
 | DELETE | `/api/v1/establishments/{establishmentId}/employees/{employeeId}` | `hasAuthority('can_employee_delete')` |
+| POST | `/api/v1/establishments/{establishmentId}/employees/{employeeId}/invitation` | `hasAuthority('can_employee_create')` |
+| POST | `/api/v1/establishments/{establishmentId}/employees/{employeeId}/reactivation` | `hasAuthority('can_employee_delete')` |
+| POST | `/api/v1/establishments/{establishmentId}/reactivation` | `hasAuthority('can_establishment_delete')` |
+| GET | `/api/v1/establishments/{establishmentId}/campuses` | `hasAuthority('can_campus_read')` |
+| GET | `/api/v1/establishments/{establishmentId}/campuses/summary` | `hasAuthority('can_campus_read')` |
+| POST | `/api/v1/establishments/{establishmentId}/campuses` | `hasAuthority('can_campus_create')` |
+| PATCH | `/api/v1/establishments/{establishmentId}/campuses/{campusId}` | `hasAuthority('can_campus_update')` |
+| DELETE | `/api/v1/establishments/{establishmentId}/campuses/{campusId}` | `hasAuthority('can_campus_delete')` |
+| PATCH | `/api/v1/establishments/{establishmentId}/students/{studentId}/status` | `hasAuthority('can_student_status_update')` |
+| GET | `/api/v1/establishments/{establishmentId}/students/{studentId}/status-history` | `hasAuthority('can_student_read')` |
+| GET | `/api/v1/establishments/{establishmentId}/audit-events` | `hasAuthority('can_audit_event_read')` |
+| GET | `/api/v1/admin/audit-events` | `hasAuthority('can_platform_audit_event_read')` |
+| POST | `/api/v1/logout` | `PUBLIC` |
+| GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/classroom-assignment-candidates` | `hasAuthority('can_enrollment_read')` |
+| PUT | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/classrooms/{classroomId}/students` | `hasAuthority('can_enrollment_update')` |
+| GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/payments/{paymentId}/receipt/pdf` | `hasAuthority('can_payment_receipt_read')` |
+| PUT | `/api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}` | `hasAuthority('can_guardian_update')` |
+| GET | `/api/v1/establishments/{establishmentId}/payment-plans` | `hasAuthority('can_payment_plan_read')` |
+| POST | `/api/v1/establishments/{establishmentId}/payment-plans` | `hasAuthority('can_payment_plan_create')` |
+| DELETE | `/api/v1/establishments/{establishmentId}/payment-plans/{planId}` | `hasAuthority('can_payment_plan_delete')` |
+| POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollment-finance/preview` | `hasAuthority('can_payment_schedule_read')` |
+| GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/payment-installments` | `hasAuthority('can_payment_schedule_read')` |
+| GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/financial-summary` | `hasAuthority('can_payment_schedule_read')` |
+| POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/payment-batches` | `hasAuthority('can_payment_record') and (#r.allocations()==null or #r.allocations().isEmpty() or hasAuthority('can_payment_allocate'))` |
+| POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/payment-schedules/{chargeId}/adjustments` | `hasAuthority('can_payment_schedule_update') and ((#r.kind().name()!='DISCOUNT' and #r.kind().name()!='WAIVE' and #r.kind().name()!='CANCEL') or hasAuthority('can_payment_schedule_override'))` |
+| POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/payments/{paymentId}/reversals` | `hasAuthority('can_payment_refund')` |
+| POST | `/api/v1/establishments/{establishmentId}/students/{studentId}/credit-refunds` | `hasAuthority('can_payment_refund')` |
+| POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollments/{enrollmentId}/cancellation` | `hasAuthority('can_enrollment_cancel') and hasAuthority('can_payment_schedule_override')` |
+| GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/payment-schedules/{chargeId}/events` | `hasAuthority('can_payment_schedule_read')` |
+| GET | `/api/v1/establishments/{establishmentId}/payment-reminder-settings` | `hasAuthority('can_payment_schedule_read')` |
+| PUT | `/api/v1/establishments/{establishmentId}/payment-reminder-settings` | `hasAuthority('can_payment_reminder_update')` |
+| GET | `/api/v1/establishments/{establishmentId}/payment-notifications` | `hasAuthority('can_payment_schedule_read')` |
+| GET | `/api/v1/guardian/payment-notifications` | `hasAuthority('can_guardian_read_children')` |
+| GET | `/api/v1/establishments/{establishmentId}/tuition-fee-types/payment-order` | `hasAuthority('can_tuition_fee_type_read')` |
+| PUT | `/api/v1/establishments/{establishmentId}/tuition-fee-types/payment-order` | `hasAuthority('can_tuition_fee_type_update')` |
+| GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/reports/students` | `hasAuthority('can_student_report_read') and hasAuthority('can_student_read') and hasAuthority('can_tuition_read')` |
+| GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/reports/students/export` | `hasAuthority('can_student_report_read') and hasAuthority('can_student_read') and hasAuthority('can_tuition_read')` |
+| GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/reports/students/export/pdf` | `hasAuthority('can_student_report_read') and hasAuthority('can_student_read') and hasAuthority('can_tuition_read')` |
 | POST | `/api/v1/employees/invitations/accept` | `PUBLIC` |
 | GET | `/api/v1/establishments/{establishmentId}/employees` | `hasAuthority('can_employee_read')` |
+| GET | `/api/v1/establishments/{establishmentId}/employees/search` | `hasAuthority('can_employee_read')` |
 | GET | `/api/v1/establishments/{establishmentId}/employees/me` | `hasAuthority('can_employee_read_self')` |
 | GET | `/api/v1/establishments/{establishmentId}/employees/{employeeId}` | `hasAuthority('can_employee_read')` |
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/students` | `hasAuthority('can_enrollment_read')` |
+| GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/students/search` | `hasAuthority('can_enrollment_read')` |
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollments` | `hasAuthority('can_enrollment_read')` |
 | POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollments` | `hasAuthority('can_enrollment_create') and (#request.payments() == null or #request.payments().isEmpty() or hasAuthority('can_payment_record')) and (!#request.requiresFinancialOverride() or hasAuthority('can_payment_schedule_override'))` |
 | PATCH | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollments/{enrollmentId}` | `hasAuthority('can_enrollment_update')` |
@@ -1782,6 +2168,8 @@ Ce tableau décrit le contrôle fonctionnel de chaque méthode. Les sections pr�
 | GET | `/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/tuition-fees` | `hasAuthority('can_guardian_read_children')` |
 | GET | `/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/tuition-fees/{chargeId}/payments` | `hasAuthority('can_guardian_read_children')` |
 | GET | `/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/attendance` | `hasAuthority('can_guardian_read_children')` |
+| GET | `/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/attendance/search` | `hasAuthority('can_guardian_read_children')` |
+| GET | `/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/tuition-fees/{chargeId}/payments/search` | `hasAuthority('can_guardian_read_children')` |
 | GET | `/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/learning-content` | `hasAuthority('can_guardian_read_children')` |
 | GET | `/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/learning-content/{contentId}` | `hasAuthority('can_guardian_read_children')` |
 | GET | `/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/learning-content/{contentId}/attachments` | `hasAuthority('can_guardian_read_children')` |
@@ -1833,6 +2221,8 @@ Ce tableau décrit le contrôle fonctionnel de chaque méthode. Les sections pr�
 | PATCH | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/periods/{periodId}` | `hasAuthority('can_academic_period_update')` |
 | DELETE | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/periods/{periodId}` | `hasAuthority('can_academic_period_delete')` |
 | GET | `/api/v1/establishments/{establishmentId}/classes` | `hasAuthority('can_school_class_read')` |
+| GET | `/api/v1/establishments/{establishmentId}/classes/search` | `hasAuthority('can_school_class_read')` |
+| GET | `/api/v1/establishments/{establishmentId}/classes/series` | `hasAuthority('can_school_class_read')` |
 | GET | `/api/v1/establishments/{establishmentId}/classes/{schoolClassId}` | `hasAuthority('can_school_class_read')` |
 | POST | `/api/v1/establishments/{establishmentId}/classes` | `hasAuthority('can_school_class_create')` |
 | POST | `/api/v1/establishments/{establishmentId}/classes/bulk` | `hasAuthority('can_school_class_create')` |
@@ -1863,12 +2253,13 @@ Ce tableau décrit le contrôle fonctionnel de chaque méthode. Les sections pr�
 | POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/fee-collections` | `hasAuthority('can_payment_record')`, plus `can_tuition_create` avec `otherFee` et `can_payment_schedule_override` avec `derogationReason` |
 | GET | `/api/v1/establishments/{establishmentId}/students` | `hasAuthority('can_student_read')` |
 | POST | `/api/v1/establishments/{establishmentId}/students` | `hasAuthority('can_student_create')` |
+| GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/enrollment-certificate` | `hasAuthority('can_enrollment_certificate_read') or hasAuthority('can_enrollment_certificate_send')` |
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/enrollment-certificate/pdf` | `hasAuthority('can_enrollment_certificate_read')` |
 | POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/enrollment-certificate/email` | `hasAuthority('can_enrollment_certificate_send')` |
-| POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/student-imports` | `hasAuthority('can_student_import') and hasAuthority('can_student_create') and hasAuthority('can_enrollment_create') and hasAuthority('can_guardian_link')` |
+| POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/student-imports` | `hasAuthority('can_student_import') and hasAuthority('can_student_create') and hasAuthority('can_enrollment_create') and hasAuthority('can_guardian_link') and (#deferralApprovalReason == null or hasAuthority('can_payment_schedule_override'))` |
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/student-imports/{importId}` | `hasAuthority('can_student_import')` |
 | GET | `/api/v1/establishments/{establishmentId}/students/{studentId}` | `hasAuthority('can_student_read')` |
-| PATCH | `/api/v1/establishments/{establishmentId}/students/{studentId}` | `hasAuthority('can_student_update')` |
+| PATCH | `/api/v1/establishments/{establishmentId}/students/{studentId}` | `hasAuthority('can_student_update') and (#request.healthNotes() == null or hasAuthority('can_student_health_read'))` |
 | DELETE | `/api/v1/establishments/{establishmentId}/students/{studentId}` | `hasAuthority('can_student_delete')` |
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/classrooms/{classroomId}/timetable` | `hasAuthority('can_timetable_read')` |
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/classrooms/{classroomId}/timetable/{entryId}` | `hasAuthority('can_timetable_read')` |
@@ -1884,10 +2275,12 @@ Ce tableau décrit le contrôle fonctionnel de chaque méthode. Les sections pr�
 | GET | `/api/v1/establishments/{establishmentId}/tuition-fee-types` | `hasAuthority('can_tuition_fee_type_read')` |
 | POST | `/api/v1/establishments/{establishmentId}/tuition-fee-types` | `hasAuthority('can_tuition_fee_type_create')` |
 | PATCH | `/api/v1/establishments/{establishmentId}/tuition-fee-types/{feeTypeId}` | `hasAuthority('can_tuition_fee_type_update')` |
+| PUT | `/api/v1/establishments/{establishmentId}/tuition-fee-types/{feeTypeId}/certificate-requirement` | `hasAuthority('can_tuition_fee_type_update')` |
 | DELETE | `/api/v1/establishments/{establishmentId}/tuition-fee-types/{feeTypeId}` | `hasAuthority('can_tuition_fee_type_delete')` |
-| POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees` | `hasAuthority('can_tuition_create')` |
-| POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/{feeId}/apply` | `hasAuthority('can_tuition_apply')` |
+| POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees` | `hasAuthority('can_tuition_create') and (#request.paymentTerms() == null or hasAuthority('can_payment_plan_create')) and (#request.deferralApprovalReason() == null or hasAuthority('can_payment_schedule_override'))` |
+| POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/{feeId}/apply` | `hasAuthority('can_tuition_apply') and (#request == null or #request.deferralApprovalReason() == null or hasAuthority('can_payment_schedule_override'))` |
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/outstanding` | `hasAuthority('can_tuition_outstanding_read')` |
+| GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/payments` | `hasAuthority('can_tuition_read')` |
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/tuition-fees` | `hasAuthority('can_tuition_read')` |
 | POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/tuition-fees/{chargeId}/payments` | `hasAuthority('can_payment_record')` |
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/payments/{paymentId}/receipt` | `hasAuthority('can_payment_receipt_read')` |
@@ -1895,6 +2288,47 @@ Ce tableau décrit le contrôle fonctionnel de chaque méthode. Les sections pr�
 | PUT | `/api/v1/establishments/{establishmentId}/payment-methods` | `hasAuthority('can_payment_method_update')` |
 | PATCH | `/api/v1/establishments/{establishmentId}/payment-methods/{code}` | `hasAuthority('can_payment_method_update')` |
 | DELETE | `/api/v1/establishments/{establishmentId}/payment-methods/{code}` | `hasAuthority('can_payment_method_delete')` |
+| GET | `/api/v1/establishments/{establishmentId}/announcements` | `hasAuthority('can_announcement_read')` |
+| POST | `/api/v1/establishments/{establishmentId}/announcements` | `hasAuthority('can_announcement_create')` |
+| PATCH | `/api/v1/establishments/{establishmentId}/announcements/{announcementId}` | `hasAuthority('can_announcement_update')` |
+| POST | `/api/v1/establishments/{establishmentId}/announcements/{announcementId}/publish` | `hasAuthority('can_announcement_publish')` |
+| POST | `/api/v1/establishments/{establishmentId}/announcements/{announcementId}/archive` | `hasAuthority('can_announcement_archive')` |
+| GET | `/api/v1/me/announcements` | `hasAuthority('can_communication_read_self')` |
+| POST | `/api/v1/me/announcements/{announcementId}/read` | `hasAuthority('can_communication_read_self')` |
+| GET | `/api/v1/me/communication-summary` | `hasAuthority('can_communication_read_self')` |
+| GET | `/api/v1/establishments/{establishmentId}/conversations` | `hasAuthority('can_conversation_read')` |
+| POST | `/api/v1/establishments/{establishmentId}/conversations` | `hasAuthority('can_conversation_create')` |
+| GET | `/api/v1/establishments/{establishmentId}/conversations/recipients` | `hasAuthority('can_conversation_create')` |
+| GET | `/api/v1/establishments/{establishmentId}/conversations/{conversationId}/messages` | `hasAuthority('can_conversation_read')` |
+| POST | `/api/v1/establishments/{establishmentId}/conversations/{conversationId}/messages` | `hasAuthority('can_conversation_reply')` |
+| POST | `/api/v1/establishments/{establishmentId}/conversations/{conversationId}/read` | `hasAuthority('can_conversation_read')` |
+| POST | `/api/v1/establishments/{establishmentId}/conversations/{conversationId}/close` | `hasAuthority('can_conversation_close')` |
+| GET | `/api/v1/guardians/me/conversations` | `hasAuthority('can_guardian_read_children')` |
+| POST | `/api/v1/guardians/me/conversations` | `hasAuthority('can_guardian_read_children')` |
+| GET | `/api/v1/guardians/me/conversations/{conversationId}/messages` | `hasAuthority('can_guardian_read_children')` |
+| POST | `/api/v1/guardians/me/conversations/{conversationId}/messages` | `hasAuthority('can_guardian_read_children')` |
+| POST | `/api/v1/guardians/me/conversations/{conversationId}/read` | `hasAuthority('can_guardian_read_children')` |
+| GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/remote-sessions` | `hasAuthority('can_remote_session_read')` |
+| POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/remote-sessions` | `hasAuthority('can_remote_session_create')` |
+| GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/remote-sessions/{sessionId}` | `hasAuthority('can_remote_session_read')` |
+| PATCH | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/remote-sessions/{sessionId}` | `hasAuthority('can_remote_session_update')` |
+| POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/remote-sessions/{sessionId}/cancel` | `hasAuthority('can_remote_session_cancel')` |
+| GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/remote-sessions/{sessionId}/participation` | `hasAuthority('can_remote_session_read')` |
+| PUT | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/remote-sessions/{sessionId}/participation` | `hasAuthority('can_remote_session_attendance_write')` |
+| GET | `/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/remote-sessions` | `hasAuthority('can_guardian_read_children')` |
+| GET | `/api/v1/establishments/{establishmentId}/subscription` | `hasAuthority('can_subscription_read')` |
+| GET | `/api/v1/admin/subscriptions` | `hasAuthority('can_subscription_read_all')` |
+| POST | `/api/v1/admin/establishments/{establishmentId}/subscriptions` | `hasAuthority('can_subscription_create')` |
+| POST | `/api/v1/admin/subscriptions/{subscriptionId}/suspend` | `hasAuthority('can_subscription_update')` |
+| PUT | `/api/v1/admin/subscriptions/{subscriptionId}/quotas` | `hasAuthority('can_subscription_update')` |
+| POST | `/api/v1/admin/subscriptions/{subscriptionId}/reactivate` | `hasAuthority('can_subscription_update')` |
+| POST | `/api/v1/admin/subscriptions/{subscriptionId}/cancel` | `hasAuthority('can_subscription_update')` |
+| GET | `/api/v1/admin/subscriptions/{subscriptionId}/invoices` | `hasAuthority('can_subscription_read_all')` |
+| POST | `/api/v1/admin/subscriptions/{subscriptionId}/invoices` | `hasAuthority('can_saas_invoice_create')` |
+| GET | `/api/v1/admin/subscriptions/{subscriptionId}/events` | `hasAuthority('can_subscription_read_all')` |
+| POST | `/api/v1/admin/invoices/{invoiceId}/payments` | `hasAuthority('can_saas_payment_record')` |
+| POST | `/api/v1/admin/invoices/{invoiceId}/cancel` | `hasAuthority('can_saas_invoice_create')` |
+| POST | `/api/v1/admin/payments/{paymentId}/reversal` | `hasAuthority('can_saas_payment_record')` |
 
 ### Exemples de migration des contextes
 
@@ -2004,6 +2438,8 @@ Réponse `200` : type de frais, `nextStep`, `studentCreationAllowed` (préinscri
 
 Chaque option expose `feeId`, `chargeId` (`null` avant le premier versement), `name`, `description`, `currency`, `allowedPlans`, `selectedPlanId`, `selectionRequired`, `gross`, `discount`, `net`, `paid`, `balance`, `expectedAmount`, `partialPaymentPolicy`, `discountProposal`, `installments` restantes et `paymentEligibility`. Avec plusieurs modèles sans défaut, `selectionRequired=true` et les montants calculés sont `null`. `expectedAmount` est le reste de la plus proche échéance non soldée, ou le minimum d’inscription encore dû s’il est plus faible.
 
+Une créance ouverte reste adaptable tant qu’elle n’a reçu aucun versement ni aucune décision (remise, report, rééchelonnement) : `allowedPlans` liste alors son modèle actuel et les modèles applicables à l’élève, y compris ceux créés après elle, sauf les modèles récurrents. `paymentPlanId` simule l’un d’eux ; sans modèle actuel, le modèle par défaut est retenu. La consultation n’enregistre rien. Après un premier versement, la créance garde ses conditions et `allowedPlans` se limite à son modèle.
+
 ### `POST /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/fee-collections`
 
 Permission `can_payment_record`, plus `can_tuition_create` avec `otherFee` et `can_payment_schedule_override` avec `derogationReason`. En-tête `Idempotency-Key` obligatoire. Corps : `studentId`, `feeTypeId`, exactement un de `feeId` ou `otherFee` (`description`, `amount`, `currency`, `dueDate` facultative), `schoolClassId` et `paymentPlanId` facultatifs, `amount`, `paymentMethodCode`, `reference` (120), `description` (500, obligatoire pour `OTHER`), `applyProposedDiscount`, `derogationReason` (1000).
@@ -2023,6 +2459,10 @@ Réponse `201` : `feeId`, `chargeId`, `discount`, `net`, `totalPaid`, `balance`,
 | `409` | `DISCOUNT_DEROGATION_REQUIRED` | Remise soumise à dérogation ; `discountAmount` indiqué |
 | `409` | `ENROLLMENT_REQUIRED` | Inscription active nécessaire |
 | `409` | `PAYMENT_ORDER_BLOCKED` | Frais prioritaires à régler avant |
+
+`paymentPlanId` différent du modèle d’une créance ouverte : si elle est encore adaptable, son échéancier est remplacé avant le versement et l’événement `PLAN_CHANGED` est tracé ; sinon `409`. Omis, la créance garde ses conditions. Le versement règle les tranches dans l’ordre des échéances : pour encaisser une ou plusieurs tranches, envoyer leur cumul dans `amount`.
+
+`derogationReason` vaut aussi accord lorsque la créance à créer comporte un report soumis à approbation.
 
 Une dérogation de versement est tracée dans les événements de l’échéancier sous `PARTIAL_PAYMENT_DEROGATION`, avec motif et auteur.
 
@@ -2070,7 +2510,7 @@ Un solde incohérent, une réduction supérieure à ce qui reste ou une opérati
 
 Permission `can_payment_refund`. En-tête `Idempotency-Key` obligatoire. Corps `{"amount":25000,"kind":"REFUND","reason":"Restitution autorisée"}` ; `kind` vaut `REFUND` ou `VOID`. Réponse `201` : `reversal` avec identifiant, paiement/créance/élève/établissement, montant, type, motif, auteur et date.
 
-La correction ne peut pas dépasser la partie du paiement non déjà corrigée (`409`). Elle est ventilée sur ses affectations et diminue le montant net payé. Elle rouvre le solde correspondant d’un échéancier actif, y compris après rééchelonnement. Une obligation annulée/exonérée reste close ; sa part remboursée n’est pas refacturée. Un règlement provenant du crédit retourne au crédit de l’élève, au lieu de créer une sortie de caisse fictive. Le paiement et son reçu d’origine restent identiques.
+La correction ne peut pas dépasser la partie du paiement non déjà corrigée (`409`). Elle est ventilée sur ses affectations et diminue le montant net payé. Elle rouvre le solde correspondant d’un échéancier actif, y compris après rééchelonnement. Une obligation annulée/exonérée reste close ; sa part remboursée n’est pas refacturée. Un règlement provenant du crédit retourne au crédit de l’élève, au lieu de créer une sortie de caisse fictive. Le paiement et les montants de son reçu restent identiques ; le reçu signale la correction par `reversedAmount`.
 
 ### `POST /api/v1/establishments/{establishmentId}/students/{studentId}/credit-refunds`
 
@@ -2078,7 +2518,7 @@ Permission `can_payment_refund`. En-tête `Idempotency-Key` obligatoire. Corps `
 
 ### `POST /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollments/{enrollmentId}/cancellation`
 
-Permissions `can_enrollment_cancel` et `can_payment_schedule_override`. En-tête `Idempotency-Key` obligatoire. Corps `{"reason":"Départ de l’élève"}`. Réponse `200` : `enrollment` (`status:CANCELLED`, `cancelledAt`, `cancelledBy`, `cancellationReason`) et `schedules` corrigés. Ferme les soldes non réglés dans une transaction, conserve les paiements, libère la capacité occupée et retire l’inscription des listes opérationnelles de classe. L’historique annuel conserve la ligne annulée. Aucun remboursement n’est déclenché automatiquement ; il doit être enregistré séparément. Une inscription déjà annulée avec une nouvelle clé donne `409` ; une reprise avec la clé d’origine rejoue la réponse. Une nouvelle inscription pour le même élève et la même année reste refusée par l’unicité historique.
+Permissions `can_enrollment_cancel` et `can_payment_schedule_override`. En-tête `Idempotency-Key` obligatoire. Corps `{"reason":"Départ de l’élève"}`. Réponse `200` : `enrollment` (`status:CANCELLED`, `cancelledAt`, `cancelledBy`, `cancellationReason`) et `schedules` corrigés. Ferme les soldes non réglés dans une transaction, conserve les paiements, libère la capacité occupée et retire l’inscription des listes opérationnelles de classe. L’historique annuel conserve la ligne annulée. Aucun remboursement n’est déclenché automatiquement ; il doit être enregistré séparément. Une inscription déjà annulée avec une nouvelle clé donne `409` ; une reprise avec la clé d’origine rejoue la réponse. L’élève peut être réinscrit la même année par `POST .../enrollments` : une nouvelle inscription est créée et l’ancienne reste consultable avec son motif. Les soldes fermés par l’annulation sont rouverts, déduction faite des paiements conservés, avec un événement `REOPENED` ; une créance annulée ou exonérée à la main reste close. Le minimum exigé à l’inscription tient compte de ce qui est déjà payé. Une seconde inscription active reste refusée (`409`).
 
 ### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/payment-schedules/{chargeId}/events`
 
@@ -2179,7 +2619,7 @@ Une tentative interdite renvoie `409 application/problem+json` avec le code stab
 
 `remainingDue` est le montant à régler pour satisfaire ce prérequis ; `remainingTotal` est le solde net total du frais. Les blocages sont triés par rang puis identifiant de créance, sans additionner des devises différentes.
 
-Les réponses existantes de `GET .../tuition-fee-types` ajoutent `paymentPriority` et `paymentBlocking`. Les listes de frais sont triées par priorité lorsque la fonction est activée. Les réponses des listes de créances élève, impayés, frais du portail tuteur et chaque échéancier du `financial-summary` ajoutent :
+Les réponses existantes de `GET .../tuition-fee-types` ajoutent `paymentPriority`, `paymentBlocking` et `certificateRequired`. Les listes de frais sont triées par priorité lorsque la fonction est activée. Les réponses des listes de créances élève, impayés, frais du portail tuteur et chaque échéancier du `financial-summary` ajoutent :
 
 ```json
 {"paymentEligibility":{"enabled":true,"mode":"DUE_INSTALLMENTS","priority":3,"blocked":false,"blockingFees":[]}}
@@ -2211,7 +2651,7 @@ Réponse `200` : `{id, firstName, lastName, email, phone, postalAddress, relatio
 
 ### Champ Santé de l’élève
 
-Les routes existantes `POST /api/v1/establishments/{establishmentId}/students` (`can_student_create`) et `PATCH .../students/{studentId}` (`can_student_update`) acceptent `healthNotes`, texte facultatif de 4 000 caractères maximum. Il est restitué dans `StudentResponse` en création, modification, fiche et liste autorisée (`can_student_read`). L’interface utilise une zone multiligne.
+Les routes existantes `POST /api/v1/establishments/{establishmentId}/students` (`can_student_create`) et `PATCH .../students/{studentId}` (`can_student_update`) acceptent `healthNotes`, texte facultatif de 4 000 caractères maximum. Il est restitué dans `StudentResponse` en création, modification et fiche, uniquement si l’appelant a `can_student_health_read` ; il vaut `null` sinon et toujours dans les listes. Envoyer `healthNotes` en `PATCH` exige aussi cette permission (`403` sinon). V31 l’attribue aux rôles qui avaient `can_student_update`. L’interface utilise une zone multiligne.
 
 ```json
 {"firstName":"Ada","lastName":"Exemple","healthNotes":"Allergie aux arachides.\nInformations utiles au personnel autorisé."}
@@ -2286,7 +2726,7 @@ Le document est produit par JasperReports depuis `src/main/resources/reports/stu
 - les totaux par devise, agrégés depuis les lignes imprimées selon la même règle que la route paginée (`SUM` par devise, lignes sans devise écartées), si bien que le PDF, le JSON et le CSV concordent ;
 - un pied de page rappelant la définition des colonnes, le numéro de page et que le document ne vaut pas reçu.
 
-Les montants suivent le format français (`120 000,00`) et les codes d'état sont traduits ; un code d'état inconnu est imprimé tel quel plutôt que masqué. Un résultat vide reste un document lisible portant son en-tête et ses filtres, sans aucune ligne. Comme pour le CSV, les notes de santé et les coordonnées des tuteurs ne sont pas exportées.
+Les montants suivent le format français (`120 000`, avec décimales seulement si elles existent en franc CFA), `XAF` et `XOF` s’affichent `FCFA` et les codes d'état sont traduits ; un code d'état inconnu est imprimé tel quel plutôt que masqué. Un résultat vide reste un document lisible portant son en-tête et ses filtres, sans aucune ligne. Comme pour le CSV, les notes de santé et les coordonnées des tuteurs ne sont pas exportées.
 
 `500` si le rendu échoue ; la réponse ne divulgue ni trace technique ni chemin de gabarit.
 

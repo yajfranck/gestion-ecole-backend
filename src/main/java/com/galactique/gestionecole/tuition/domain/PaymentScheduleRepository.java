@@ -3,8 +3,11 @@ package com.galactique.gestionecole.tuition.domain;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 public interface PaymentScheduleRepository {
@@ -71,6 +74,20 @@ public interface PaymentScheduleRepository {
     void updateSchedule(UUID charge, BigDecimal discount, BigDecimal minimum, String lifecycle);
     List<Installment> installments(UUID school, UUID student, UUID charge);
     List<Installment> installments(UUID school, UUID year, Filter filter);
+    /** Lectures en lot, par créance ; une créance sans versement, échéancier ou retard est absente du résultat. */
+    Map<UUID, BigDecimal> paidByCharge(UUID school, Collection<UUID> charges);
+    Map<UUID, String> lifecycleByCharge(UUID school, Collection<UUID> charges);
+    Map<UUID, List<Installment>> installmentsByCharge(UUID school, Collection<UUID> charges);
+    /** Retard et prochaine échéance des créances ayant encore une échéance à régler. */
+    Map<UUID, DueState> dueStates(UUID school, Collection<UUID> charges, LocalDate today);
+    record DueState(BigDecimal overdueBalance, LocalDate nextDueDate) { }
+    /** Montant annulé ou remboursé, par versement concerné. */
+    Map<UUID, BigDecimal> reversedByPayment(UUID school, Collection<UUID> charges);
+    /** Créances fermées par l'annulation d'une inscription, à rouvrir en cas de réinscription. */
+    Set<UUID> closedByEnrollmentCancellation(UUID school, Collection<UUID> charges);
+    /** Rattache un échéancier fermé à une nouvelle inscription, avec ses nouvelles conditions. */
+    void reopenSchedule(Schedule schedule);
+    Map<UUID, com.galactique.gestionecole.enrollments.application.EnrollmentPaymentStatus> paymentStatuses(UUID school, UUID year);
     void saveInstallment(Installment installment);
     void updateInstallment(UUID id, BigDecimal amount, LocalDate due, LocalDate grace,
         String lifecycle, boolean deferred, Instant settledAt);
@@ -85,7 +102,8 @@ public interface PaymentScheduleRepository {
     void operation(UUID id, UUID school, UUID student, String key, String hash, String json, String kind, Instant at);
     List<Credit> credits(UUID school, UUID student);
     void credit(Credit credit);
-    boolean renewal(UUID school, UUID student, UUID currentEnrollment);
+    /** Une inscription annulée la même année ne fait pas de l'élève un ancien. */
+    boolean renewal(UUID school, UUID student, UUID currentEnrollment, UUID year);
     ReminderSettings reminderSettings(UUID school);
     List<ReminderSettings> enabledReminders();
     void saveReminderSettings(ReminderSettings settings, String actor, Instant at);

@@ -192,11 +192,11 @@ class GuardianControllerTests {
 			.andExpect(status().isCreated()).andReturn();
 		String guardianId = JsonPath.read(link.getResponse().getContentAsString(), "$.guardian.id");
 
-		securityAccountProvisioner.updateEmployeeRoles(accountId, Set.of("STAFF"));
+		securityAccountProvisioner.updateEmployeeRoles(accountId, Set.of("STAFF"), Set.of());
 		assertEquals(Set.of("STAFF", "PARENT"), userAccountRepository.findByUsername(email).orElseThrow()
 			.roles().stream().map(role -> role.code()).collect(java.util.stream.Collectors.toSet()));
 		String updatedEmail = "updated-" + UUID.randomUUID() + "@example.org";
-		securityAccountProvisioner.updateEmployeeAccount(accountId, updatedEmail, Set.of("ESTABLISHMENT_ADMIN"));
+		securityAccountProvisioner.updateEmployeeAccount(accountId, updatedEmail, Set.of("ESTABLISHMENT_ADMIN"), Set.of());
 		String accessToken = login(updatedEmail, "existing-password-21");
 		mockMvc.perform(get("/api/v1/guardians/me/children")
 			.header("Authorization", "Bearer " + accessToken))
@@ -224,7 +224,7 @@ class GuardianControllerTests {
 			.contentType(MediaType.APPLICATION_JSON).content(guardianRequest(email)))
 			.andExpect(status().isCreated());
 		String updatedEmail = "updated-" + UUID.randomUUID() + "@example.org";
-		securityAccountProvisioner.updateEmployeeAccount(originalAccountId, updatedEmail, Set.of("STAFF"));
+		securityAccountProvisioner.updateEmployeeAccount(originalAccountId, updatedEmail, Set.of("STAFF"), Set.of());
 		securityAccountProvisioner.createEmployeeAccount(email, "different-password-21", Set.of("STAFF"));
 
 		mockMvc.perform(post(studentGuardiansUrl(school.id(), secondStudentId))
@@ -359,6 +359,21 @@ class GuardianControllerTests {
 		patchGuardian(url, "{\"lastName\":\"Changed\",\"phone\":\"1\"}").andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("GUARDIAN_SHARED"));
 		patchGuardian(url, "{\"phone\":\"1\"}").andExpect(status().isOk()).andExpect(jsonPath("$.lastName").value("Guardian"));
+	}
+
+	@Autowired private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+	@Test
+	void linkingAGuardianRequiresTheStudentRecordsLicense() throws Exception {
+		Establishment school = newSchool();
+		String student = createStudent(school, "Licensed");
+		var offer = licenseApplicationService.createOffer("GUA-" + UUID.randomUUID().toString().substring(0, 8), "School only",
+			Set.of(com.galactique.gestionecole.licenses.domain.LicenseFeature.SCHOOL_MANAGEMENT));
+		jdbc.update("UPDATE platform_licenses SET offer_id = ? WHERE establishment_id = ?", offer.id(), school.id());
+		mockMvc.perform(post(studentGuardiansUrl(school.id(), student)).with(admin("can_guardian_link"))
+			.contentType(MediaType.APPLICATION_JSON).content(guardianRequest("license-" + UUID.randomUUID() + "@example.org")))
+			.andExpect(status().isForbidden());
+		verifyNoInteractions(mailSender);
 	}
 
 	private Establishment newSchool() {

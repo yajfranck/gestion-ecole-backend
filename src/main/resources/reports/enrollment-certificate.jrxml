@@ -11,6 +11,8 @@
   <parameter name="ClassroomName" class="java.lang.String"/>
   <parameter name="AcademicYear" class="java.lang.String"/>
   <parameter name="IssueMention" class="java.lang.String"/>
+  <parameter name="SignatureHint" class="java.lang.String"/>
+  <parameter name="SignatureInitials" class="java.lang.String"/>
   <detail><band height="720">
     <element kind="rectangle" uuid="7ff233e3-5692-4acf-a5a8-cf505c365075" x="0" y="0" width="483" height="4" mode="Opaque" backcolor="#1F4D3D" forecolor="#1F4D3D"><pen lineWidth="0.0"/></element>
     <element kind="textField" uuid="104077c7-ba60-4365-9789-fdaeaf045293" x="0" y="18" width="483" height="30" style="Base" fontSize="18.0" bold="true" forecolor="#263C33" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA[$P{SchoolName}]]></expression></element>
@@ -40,7 +42,8 @@
     <element kind="textField" uuid="7378ba38-f5b4-4552-b84f-8104d718fb81" x="0" y="502" width="483" height="32" style="Base" fontSize="11.0" bold="false" forecolor="#263C33" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA["Le présent certificat est délivré pour servir et valoir ce que de droit."]]></expression></element>
     <element kind="textField" uuid="9412fd1b-a48a-4dd5-aeff-5598af9e7436" x="243" y="544" width="240" height="36" style="Base" fontSize="10.5" bold="false" forecolor="#263C33" hTextAlign="Left" vTextAlign="Bottom" textAdjust="ScaleFont"><expression><![CDATA[$P{IssueMention}]]></expression></element>
     <element kind="textField" uuid="c7dac536-a4aa-4d7d-b008-722cab902a23" x="243" y="584" width="240" height="18" style="Base" fontSize="10.5" bold="true" forecolor="#263C33" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA["Le chef d’établissement"]]></expression></element>
-    <element kind="textField" uuid="a0bc786a-378e-4d03-8434-fb1bce6ee343" x="243" y="604" width="240" height="16" style="Base" fontSize="8.5" bold="false" forecolor="#63756C" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA["(signature et cachet)"]]></expression></element>
+    <element kind="textField" uuid="a0bc786a-378e-4d03-8434-fb1bce6ee343" x="243" y="604" width="240" height="16" style="Base" fontSize="8.5" bold="false" forecolor="#63756C" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA[$P{SignatureHint}]]></expression></element>
+    <element kind="textField" uuid="5d0f6b1e-3c1a-4c57-9f5e-6a1f0c7f43b2" x="243" y="608" width="240" height="40" style="Base" fontSize="24.0" bold="true" forecolor="#1F4D3D" hTextAlign="Left" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA[$P{SignatureInitials}]]></expression></element>
   </band></detail>
   <pageFooter height="24">
     <element kind="textField" uuid="6041c893-67de-467d-ab7f-0cf27084675d" x="0" y="6" width="483" height="14" style="Base" fontSize="7.5" bold="false" forecolor="#63756C" hTextAlign="Center" vTextAlign="Middle" textAdjust="ScaleFont"><expression><![CDATA["Document établi à partir du registre des inscriptions de l’établissement."]]></expression></element>

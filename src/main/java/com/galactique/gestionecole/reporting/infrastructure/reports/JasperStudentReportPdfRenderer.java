@@ -3,7 +3,6 @@ package com.galactique.gestionecole.reporting.infrastructure.reports;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
-import java.text.NumberFormat;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -21,6 +20,7 @@ import com.galactique.gestionecole.reporting.application.StudentReportDocument;
 import com.galactique.gestionecole.reporting.application.StudentReportPdfGenerationException;
 import com.galactique.gestionecole.reporting.application.StudentReportPdfRenderer;
 import com.galactique.gestionecole.reporting.domain.StudentReport;
+import com.galactique.gestionecole.shared.DisplayMoney;
 
 import net.sf.jasperreports.engine.JRException;
 import net.sf.jasperreports.engine.JRParameter;
@@ -108,12 +108,12 @@ public class JasperStudentReportPdfRenderer implements StudentReportPdfRenderer 
 			cells.put("classroomName", text(row.classroomName()));
 			cells.put("feeTypeName", text(row.feeTypeName()));
 			cells.put("feeName", text(row.feeName()));
-			cells.put("currency", text(row.currency()));
-			cells.put("amount", money(row.amount()));
-			cells.put("paid", money(row.paid()));
-			cells.put("remaining", money(row.remaining()));
-			cells.put("currentlyDue", money(row.currentlyDue()));
-			cells.put("filteredPaid", money(row.filteredPaid()));
+			cells.put("currency", DisplayMoney.currency(row.currency()));
+			cells.put("amount", money(row.amount(), row.currency()));
+			cells.put("paid", money(row.paid(), row.currency()));
+			cells.put("remaining", money(row.remaining(), row.currency()));
+			cells.put("currentlyDue", money(row.currentlyDue(), row.currency()));
+			cells.put("filteredPaid", money(row.filteredPaid(), row.currency()));
 			cells.put("paymentStatus", status(row.paymentStatus()));
 			cells.put("overdue", row.overdue() ? "Oui" : "—");
 			records.add(cells);
@@ -131,8 +131,8 @@ public class JasperStudentReportPdfRenderer implements StudentReportPdfRenderer 
 			"Devise", "Facturé", "Payé", "Restant", "Exigible", "Payé filtré"));
 		for (var total : totals) {
 			lines.add(String.format("%-6s %16s %16s %16s %16s %16s",
-				text(total.currency()), money(total.amount()), money(total.paid()),
-				money(total.remaining()), money(total.currentlyDue()), money(total.filteredPaid())));
+				DisplayMoney.currency(total.currency()), money(total.amount(), total.currency()), money(total.paid(), total.currency()),
+				money(total.remaining(), total.currency()), money(total.currentlyDue(), total.currency()), money(total.filteredPaid(), total.currency())));
 		}
 		return String.join("\n", lines);
 	}
@@ -148,13 +148,7 @@ public class JasperStudentReportPdfRenderer implements StudentReportPdfRenderer 
 		return STATUS_LABELS.getOrDefault(code, code);
 	}
 
-	private static String money(BigDecimal amount) {
-		if (amount == null) {
-			return "—";
-		}
-		var format = NumberFormat.getNumberInstance(Locale.FRANCE);
-		format.setMinimumFractionDigits(2);
-		format.setMaximumFractionDigits(2);
-		return format.format(amount);
+	private static String money(BigDecimal amount, String currency) {
+		return amount == null ? "—" : DisplayMoney.number(amount, currency);
 	}
 }

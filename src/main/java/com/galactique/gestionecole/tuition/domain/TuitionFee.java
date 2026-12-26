@@ -14,6 +14,12 @@ public record TuitionFee(UUID id, UUID establishmentId, UUID academicYearId, UUI
 		schoolClassIds = List.copyOf(schoolClassIds);
 	}
 
+	/** Portée du frais : toute l’année, des classes ou un seul élève. */
+	public boolean appliesTo(UUID student, UUID schoolClass) {
+		return (studentId == null || studentId.equals(student))
+			&& (schoolClassIds.isEmpty() || schoolClassIds.contains(schoolClass));
+	}
+
 	public UUID schoolClassId() {
 		return schoolClassIds.size() == 1 ? schoolClassIds.getFirst() : null;
 	}

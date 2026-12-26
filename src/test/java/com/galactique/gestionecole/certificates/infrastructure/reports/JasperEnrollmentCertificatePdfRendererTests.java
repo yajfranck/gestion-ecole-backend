@@ -19,7 +19,7 @@ class JasperEnrollmentCertificatePdfRendererTests {
 		LocalDate issuedOn, String city, boolean issueMentionShown) {
 		return new EnrollmentCertificateDocument("École Démonstration", "DEMO", city, "2026-2027", LocalDate.of(2026, 9, 1),
 			LocalDate.of(2027, 6, 30), "Élodie", name, "STU-00000001", dateOfBirth, "Terminale C", classroom, issuedOn,
-			issueMentionShown);
+			issueMentionShown, issueMentionShown ? "J.M.N." : null);
 	}
 
 	private static String render(EnrollmentCertificateDocument document, String fileName) throws Exception {
@@ -40,9 +40,10 @@ class JasperEnrollmentCertificatePdfRendererTests {
 			"Yaoundé", true), "enrollment-certificate.pdf");
 		for (String expected : new String[] {"École Démonstration", "CERTIFICAT DE SCOLARITÉ", "est régulièrement inscrit(e)",
 			"N'Djamé Élodie", "1er mars 2009", "STU-00000001", "Terminale C", "Salle C1", "2026-2027",
-			"Fait le 12 décembre 2026 à Yaoundé"}) {
+			"Fait le 12 décembre 2026 à Yaoundé", "Le chef d’établissement J.M.N."}) {
 			assertTrue(text.contains(expected), () -> "Contenu manquant : " + expected + "\n" + text);
 		}
+		assertFalse(text.contains("(signature et cachet)"), text);
 	}
 
 	@Test

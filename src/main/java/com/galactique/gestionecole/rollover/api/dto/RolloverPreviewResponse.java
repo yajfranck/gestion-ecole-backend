@@ -16,7 +16,7 @@ public record RolloverPreviewResponse(AcademicYearResponse targetYear, AcademicY
 	public static RolloverPreviewResponse from(Preview preview) {
 		return new RolloverPreviewResponse(AcademicYearResponse.from(preview.targetYear()),
 			preview.sourceYear() == null ? null : AcademicYearResponse.from(preview.sourceYear()),
-			preview.classrooms().stream().map(room -> new RoomResponse(ClassroomResponse.from(room.source().classroom()),
+			preview.classrooms().stream().map(room -> new RoomResponse(ClassroomResponse.from(room.source().classroom(), preview.campusNames()),
 				SchoolClassResponse.from(room.source().schoolClass()), room.subjects().stream().map(SubjectResponse::from).toList())).toList(),
 			preview.financeAvailable(), preview.fees().stream().map(TuitionFeeResponse::from).toList(),
 			preview.feeTypes().stream().map(TuitionFeeTypeResponse::from).toList(),

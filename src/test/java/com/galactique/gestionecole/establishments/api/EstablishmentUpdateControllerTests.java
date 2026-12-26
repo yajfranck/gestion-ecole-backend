@@ -229,7 +229,7 @@ class EstablishmentUpdateControllerTests {
 		var position = positionApplicationService.create(establishment.id(), "School Administrator",
 			Set.of("ESTABLISHMENT_ADMIN"), GLOBAL_ADMIN);
 		Employee employee = employeeApplicationService.invite(new CreateEmployeeCommand(
-			"ADM-" + UUID.randomUUID().toString().substring(0, 8), "School", "Admin", email,
+			"School", "Admin", email,
 			position.id(), Set.of()), GLOBAL_ADMIN);
 		ArgumentCaptor<String> token = ArgumentCaptor.forClass(String.class);
 		verify(invitationMailer).sendInvitation(eq(employee), token.capture());

@@ -1,5 +1,6 @@
 package com.galactique.gestionecole.employees.infrastructure.persistence;
 
+import com.galactique.gestionecole.shared.ResultPage;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -33,14 +34,36 @@ public interface EmployeeJpaRepository extends JpaRepository<EmployeeEntity, UUI
 	@EntityGraph(attributePaths = {"position", "position.roleCodes", "directRoleCodes"})
 	List<EmployeeEntity> findAllByUserAccountId(UUID userAccountId);
 
-	boolean existsByEmployeeNumber(String employeeNumber);
-	boolean existsByEmployeeNumberAndIdNot(String employeeNumber, UUID id);
+	boolean existsByEstablishmentIdAndEmployeeNumber(UUID establishmentId, String employeeNumber);
 
-	boolean existsByEmailIgnoreCase(String email);
-	boolean existsByEmailIgnoreCaseAndIdNot(String email, UUID id);
+	@Query(value = "select nextval('employee_number_sequence')", nativeQuery = true)
+	long nextEmployeeNumber();
+
+	@Query("""
+		select e.id from EmployeeEntity e where e.establishmentId = :school
+		and (""" + ResultPage.JPQL_FOLD + "concat(e.firstName, ' ', e.lastName)" + ResultPage.JPQL_UNFOLD + """
+			 like :pattern escape '!'
+			or """ + ResultPage.JPQL_FOLD + "concat(e.lastName, ' ', e.firstName)" + ResultPage.JPQL_UNFOLD + """
+			 like :pattern escape '!'
+			or lower(e.email) like :pattern escape '!' or lower(e.employeeNumber) like :pattern escape '!')
+		order by e.lastName, e.firstName, e.employeeNumber, e.id
+		""")
+	org.springframework.data.domain.Page<UUID> searchIds(@Param("school") UUID school, @Param("pattern") String pattern,
+		org.springframework.data.domain.Pageable pageable);
+
+	@EntityGraph(attributePaths = {"position", "position.roleCodes", "directRoleCodes"})
+	List<EmployeeEntity> findAllByIdIn(List<UUID> ids);
+
+	boolean existsByEstablishmentIdAndEmailIgnoreCaseAndIdNot(UUID establishmentId, String email, UUID id);
+
+	@EntityGraph(attributePaths = {"position", "position.roleCodes", "directRoleCodes"})
+	List<EmployeeEntity> findAllByEmailIgnoreCaseAndUserAccountIdIsNullAndEnabledTrue(String email);
 
 	@EntityGraph(attributePaths = {"position", "position.roleCodes", "directRoleCodes"})
 	List<EmployeeEntity> findAllByEstablishmentId(UUID establishmentId);
+
+	@EntityGraph(attributePaths = {"position", "position.roleCodes", "directRoleCodes"})
+	List<EmployeeEntity> findAllByEstablishmentIdAndDisabledByClosureTrueOrderById(UUID establishmentId);
 
 	@EntityGraph(attributePaths = {"position", "position.roleCodes", "directRoleCodes"})
 	List<EmployeeEntity> findAllByPosition_Id(UUID positionId);

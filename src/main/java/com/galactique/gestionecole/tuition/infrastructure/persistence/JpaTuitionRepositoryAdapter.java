@@ -108,6 +108,24 @@ public class JpaTuitionRepositoryAdapter implements TuitionRepository {
 
 	@Override
 	@Transactional(readOnly = true)
+	public List<StudentFeeCharge> findChargesForStudentsAndYear(UUID establishmentId,
+		java.util.Collection<UUID> studentIds, UUID academicYearId) {
+		return IdBatches.of(studentIds).stream().flatMap(ids -> chargeRepository
+			.findAllByEstablishmentIdAndAcademicYearIdAndStudentIdInOrderByDueDateAsc(establishmentId, academicYearId, ids)
+			.stream()).map(StudentFeeChargeEntity::toDomain).toList();
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public java.util.Map<UUID, UUID> findFeeTypeIds(java.util.Collection<UUID> feeIds) {
+		var result = new java.util.HashMap<UUID, UUID>();
+		IdBatches.of(feeIds).forEach(ids -> feeRepository.findFeeTypeLinks(ids)
+			.forEach(link -> result.put(link.getId(), link.getFeeTypeId())));
+		return result;
+	}
+
+	@Override
+	@Transactional(readOnly = true)
 	public List<StudentFeeCharge> findChargesForYear(UUID establishmentId, UUID academicYearId) {
 		return chargeRepository.findAllByEstablishmentIdAndAcademicYearIdOrderByDueDateAsc(establishmentId, academicYearId)
 			.stream().map(entity -> entity.toDomain()).toList();
@@ -153,6 +171,17 @@ public class JpaTuitionRepositoryAdapter implements TuitionRepository {
 		}
 		return paymentRepository.findAllByChargeIdInOrderByReceivedAtAsc(chargeIds)
 			.stream().map(TuitionPaymentEntity::toDomain).toList();
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public com.galactique.gestionecole.shared.ResultPage<TuitionPayment> findPaymentPageForChargeBetween(UUID chargeId, UUID establishmentId,
+		UUID studentId, java.time.Instant from, java.time.Instant to, int page, int size) {
+		var result = paymentRepository.findAllByChargeIdAndEstablishmentIdAndStudentIdAndReceivedAtBetween(chargeId, establishmentId, studentId, from, to,
+			org.springframework.data.domain.PageRequest.of(page, size, org.springframework.data.domain.Sort.by(
+				org.springframework.data.domain.Sort.Order.desc("receivedAt"), org.springframework.data.domain.Sort.Order.asc("id"))));
+		return new com.galactique.gestionecole.shared.ResultPage<>(result.getContent().stream().map(TuitionPaymentEntity::toDomain).toList(),
+			page, size, result.getTotalElements());
 	}
 
 	@Override
@@ -323,6 +352,15 @@ public class JpaTuitionRepositoryAdapter implements TuitionRepository {
 		TuitionFeeTypeEntity entity = feeTypeRepository.findByIdAndEstablishmentId(id, establishmentId)
 			.filter(existing -> existing.isEnabled()).orElseThrow();
 		entity.updateName(name);
+		return entity.toDomain();
+	}
+
+	@Override
+	@Transactional
+	public TuitionFeeType updateFeeTypeCertificateRequired(UUID id, UUID establishmentId, boolean required) {
+		TuitionFeeTypeEntity entity = feeTypeRepository.findByIdAndEstablishmentId(id, establishmentId)
+			.filter(existing -> existing.isEnabled()).orElseThrow();
+		entity.setCertificateRequired(required);
 		return entity.toDomain();
 	}
 

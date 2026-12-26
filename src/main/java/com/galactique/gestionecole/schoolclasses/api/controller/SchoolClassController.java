@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.galactique.gestionecole.shared.api.dto.PageResponse;
 import com.galactique.gestionecole.employees.application.EmployeeActor;
 import com.galactique.gestionecole.schoolclasses.api.dto.CreateSchoolClassRequest;
 import com.galactique.gestionecole.schoolclasses.api.dto.CreateSchoolClassesRequest;
@@ -54,6 +55,27 @@ public class SchoolClassController {
 		return schoolCatalogApplicationService.findClasses(establishmentId, actor)
 			.stream().map(schoolClass -> SchoolClassResponse.from(schoolClass,
 				statistics.getOrDefault(schoolClass.id(), ClassroomStatistics.empty()))).toList();
+	}
+
+	/** Recherche paginée par nom, code ou série ; {@code series} limite à une série exacte. */
+	@GetMapping("/search")
+	@PreAuthorize("hasAuthority('can_school_class_read')")
+	public PageResponse<SchoolClassResponse> searchClasses(@PathVariable UUID establishmentId,
+		@RequestParam(required = false) UUID academicYearId, @RequestParam(required = false) String search,
+		@RequestParam(required = false) String series, @RequestParam(defaultValue = "0") int page,
+		@RequestParam(defaultValue = "10") int size, Authentication authentication) {
+		var actor = toActor(authentication);
+		var statistics = statistics(establishmentId, academicYearId, actor);
+		return PageResponse.of(schoolCatalogApplicationService.searchClasses(establishmentId, search, series, page, size, actor)
+			.map(schoolClass -> SchoolClassResponse.from(schoolClass,
+				statistics.getOrDefault(schoolClass.id(), ClassroomStatistics.empty()))));
+	}
+
+	/** Séries proposées comme filtre de recherche. */
+	@GetMapping("/series")
+	@PreAuthorize("hasAuthority('can_school_class_read')")
+	public List<String> getSeries(@PathVariable UUID establishmentId, Authentication authentication) {
+		return schoolCatalogApplicationService.findClassSeries(establishmentId, toActor(authentication));
 	}
 
 	/** Retourne une classe identifiée de l’établissement. */

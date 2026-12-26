@@ -16,7 +16,7 @@ public interface EnrollmentRepository {
 	List<Enrollment> findActiveForUpdateByStudentIds(UUID establishmentId, UUID academicYearId, List<UUID> studentIds);
 	Enrollment cancel(Enrollment enrollment, java.time.Instant at, String actor, String reason);
 
-	boolean existsByStudentIdAndAcademicYearId(UUID studentId, UUID academicYearId);
+	boolean existsActiveByStudentIdAndAcademicYearId(UUID studentId, UUID academicYearId);
 	long countByClassroomId(UUID classroomId);
 
 	List<Enrollment> findAllByEstablishmentIdAndAcademicYearId(UUID establishmentId, UUID academicYearId);
@@ -24,7 +24,11 @@ public interface EnrollmentRepository {
 	List<Enrollment> findAllByEstablishmentIdAndAcademicYearIdAndSchoolClassId(
 		UUID establishmentId, UUID academicYearId, UUID schoolClassId);
 
+	/** L’inscription active de l’élève pour l’année, à défaut la dernière annulée. */
 	java.util.Optional<Enrollment> findByEstablishmentIdAndAcademicYearIdAndStudentId(
 		UUID establishmentId, UUID academicYearId, UUID studentId);
+
+	/** Toutes les inscriptions de l’élève pour l’année, annulées comprises, la plus récente en premier. */
+	List<Enrollment> findAllByStudent(UUID establishmentId, UUID academicYearId, UUID studentId);
 
 }

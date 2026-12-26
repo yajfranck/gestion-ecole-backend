@@ -17,12 +17,19 @@ public interface TuitionRepository {
 	StudentFeeCharge updateChargeAmount(UUID chargeId, BigDecimal amount);
 	List<StudentFeeCharge> findChargesForStudent(UUID establishmentId, UUID studentId);
 	List<StudentFeeCharge> findChargesForStudentAndYear(UUID establishmentId, UUID studentId, UUID academicYearId);
+	/** Créances de plusieurs élèves pour une année, lues en lot. */
+	List<StudentFeeCharge> findChargesForStudentsAndYear(UUID establishmentId, java.util.Collection<UUID> studentIds, UUID academicYearId);
+	/** Type de chaque frais demandé ; un frais historique sans type a une valeur nulle. */
+	java.util.Map<UUID, UUID> findFeeTypeIds(java.util.Collection<UUID> feeIds);
 	List<StudentFeeCharge> findChargesForYear(UUID establishmentId, UUID academicYearId);
 	Optional<StudentFeeCharge> findCharge(UUID chargeId, UUID establishmentId, UUID studentId, UUID academicYearId);
 	Optional<StudentFeeCharge> findChargeForUpdate(UUID chargeId, UUID establishmentId, UUID studentId);
 	BigDecimal sumPayments(UUID chargeId);
 	List<TuitionPayment> findPayments(UUID chargeId);
 	List<TuitionPayment> findPaymentsForCharges(List<UUID> chargeIds);
+	/** Du versement le plus récent au plus ancien. */
+	com.galactique.gestionecole.shared.ResultPage<TuitionPayment> findPaymentPageForChargeBetween(UUID chargeId, UUID establishmentId, UUID studentId,
+		java.time.Instant from, java.time.Instant to, int page, int size);
 	List<TuitionPayment> findPaymentsForChargeBetween(UUID chargeId, UUID establishmentId, UUID studentId,
 		java.time.Instant from, java.time.Instant to);
 	Optional<TuitionPayment> findPayment(UUID paymentId, UUID establishmentId);
@@ -47,5 +54,6 @@ public interface TuitionRepository {
 	boolean feeTypeNameExists(UUID establishmentId, String name);
 	boolean feeTypeNameExistsExcept(UUID establishmentId, String name, UUID id);
 	TuitionFeeType updateFeeTypeName(UUID id, UUID establishmentId, String name);
+	TuitionFeeType updateFeeTypeCertificateRequired(UUID id, UUID establishmentId, boolean required);
 	boolean disableFeeType(UUID id, UUID establishmentId);
 }

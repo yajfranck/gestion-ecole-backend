@@ -36,7 +36,9 @@ public class JdbcStudentReportRepository implements StudentReportRepository {
                 COALESCE(d.overdue_flag,0) overdue_flag,
                 CASE WHEN c.id IS NULL THEN 'NO_FEES' WHEN c.amount<=COALESCE(p.paid,0) THEN 'PAID'
                     WHEN COALESCE(p.paid,0)>0 THEN 'PARTIALLY_PAID' ELSE 'UNPAID' END payment_status
-                FROM students s LEFT JOIN enrollments e ON e.student_id=s.id AND e.establishment_id=:school AND e.academic_year_id=:year
+                FROM students s LEFT JOIN (SELECT n.*,ROW_NUMBER() OVER(PARTITION BY n.student_id
+                        ORDER BY CASE WHEN n.status='ACTIVE' THEN 0 ELSE 1 END,n.created_at DESC,n.id) latest
+                    FROM enrollments n WHERE n.establishment_id=:school AND n.academic_year_id=:year) e ON e.student_id=s.id AND e.latest=1
                 LEFT JOIN school_classes cl ON cl.id=e.school_class_id AND cl.establishment_id=:school
                 LEFT JOIN classrooms room ON room.id=e.classroom_id AND room.establishment_id=:school AND room.academic_year_id=:year
                 LEFT JOIN student_fee_charges c ON c.student_id=s.id AND c.establishment_id=:school AND c.academic_year_id=:year

@@ -72,8 +72,8 @@ public class JpaGuardianRepositoryAdapter implements GuardianRepository {
 	public Optional<Student> findLinkedChild(UUID guardianId, UUID studentId) {
 		return linkJpaRepository.findLinkedActiveChild(guardianId, studentId).map(student ->
 			new Student(student.getId(), student.getEstablishmentId(), student.getStudentNumber(),
-				student.getFirstName(), student.getLastName(), student.isEnabled(),
-				student.getCreatedAt(), student.getUpdatedAt()));
+				student.getFirstName(), student.getLastName(), null, student.isEnabled(),
+				student.getCreatedAt(), student.getUpdatedAt(), null, student.getStatus()));
 	}
 
 	@Override
@@ -107,7 +107,8 @@ public class JpaGuardianRepositoryAdapter implements GuardianRepository {
 	public List<Student> findChildren(UUID guardianId) {
 		return linkJpaRepository.findChildren(guardianId).stream()
 			.map(student -> new Student(student.getId(), student.getEstablishmentId(), student.getStudentNumber(),
-				student.getFirstName(), student.getLastName(), student.isEnabled(), student.getCreatedAt(), student.getUpdatedAt()))
+				student.getFirstName(), student.getLastName(), null, student.isEnabled(), student.getCreatedAt(),
+				student.getUpdatedAt(), null, student.getStatus()))
 			.toList();
 	}
 

@@ -2,8 +2,6 @@ package com.galactique.gestionecole.tuition.infrastructure.reports;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.math.BigDecimal;
-import java.text.NumberFormat;
 import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.Locale;
@@ -21,9 +19,13 @@ import net.sf.jasperreports.engine.util.JRLoader;
 import net.sf.jasperreports.export.SimpleExporterInput;
 import net.sf.jasperreports.export.SimpleOutputStreamExporterOutput;
 import net.sf.jasperreports.pdf.SimplePdfExporterConfiguration;
+import com.galactique.gestionecole.shared.DisplayMoney;
 import com.galactique.gestionecole.tuition.application.PaymentReceiptDocument;
 import com.galactique.gestionecole.tuition.application.PaymentReceiptPdfRenderer;
 import com.galactique.gestionecole.tuition.application.ReceiptGenerationException;
+
+import com.galactique.gestionecole.tuition.application.TuitionApplicationService.Receipt;
+import com.galactique.gestionecole.tuition.domain.TuitionPayment;
 
 @Component
 public class JasperPaymentReceiptPdfRenderer implements PaymentReceiptPdfRenderer {
@@ -36,6 +38,13 @@ public class JasperPaymentReceiptPdfRenderer implements PaymentReceiptPdfRendere
         } catch (IOException | JRException exception) {
             throw new ReceiptGenerationException("Unable to load payment receipt template", exception);
         }
+    }
+
+    /** Un versement annulé ou remboursé ne doit pas pouvoir être présenté comme un paiement valable. */
+    private static String notice(Receipt receipt, TuitionPayment payment) {
+        if (receipt.reversedAmount().signum() == 0) { return null; }
+        return receipt.reversedAmount().compareTo(payment.amount()) >= 0 ? "PAIEMENT ANNULÉ OU REMBOURSÉ EN TOTALITÉ"
+            : "Remboursé en partie : " + DisplayMoney.format(receipt.reversedAmount(), payment.currency());
     }
 
     @Override public byte[] render(PaymentReceiptDocument document) {
@@ -55,10 +64,11 @@ public class JasperPaymentReceiptPdfRenderer implements PaymentReceiptPdfRendere
         parameters.put("PaymentMethod", payment.paymentMethodName() + (payment.description()==null?"":" — " + payment.description()));
         parameters.put("Reference", payment.reference() == null || payment.reference().isBlank() ? "Non renseignée" : payment.reference());
         parameters.put("RecordedBy", payment.recordedBy());
-        parameters.put("AmountPaid", money(payment.amount(), payment.currency()));
-        parameters.put("ChargeAmount", money(payment.chargeAmountAtPayment(), payment.currency()));
-        parameters.put("Balance", money(receipt.balanceAfterPayment(), payment.currency()));
+        parameters.put("AmountPaid", DisplayMoney.format(payment.amount(), payment.currency()));
+        parameters.put("ChargeAmount", DisplayMoney.format(payment.chargeAmountAtPayment(), payment.currency()));
+        parameters.put("Balance", DisplayMoney.format(receipt.balanceAfterPayment(), payment.currency()));
         parameters.put("DueDate", DateTimeFormatter.ofPattern("dd/MM/yyyy").format(charge.dueDate()));
+        parameters.put("Notice", notice(receipt, payment));
         try {
             var print = JasperFillManager.fillReport(template, parameters, new JREmptyDataSource(1));
             var output = new ByteArrayOutputStream();
@@ -76,12 +86,5 @@ public class JasperPaymentReceiptPdfRenderer implements PaymentReceiptPdfRendere
             LOG.error("Unable to generate payment receipt PDF", exception);
             throw new ReceiptGenerationException("Unable to generate payment receipt PDF", exception);
         }
-    }
-
-    private static String money(BigDecimal amount, String currency) {
-        var format = NumberFormat.getNumberInstance(Locale.FRANCE);
-        format.setMinimumFractionDigits(2);
-        format.setMaximumFractionDigits(2);
-        return format.format(amount) + " " + currency;
     }
 }

@@ -1,6 +1,7 @@
 package com.galactique.gestionecole.security.infrastructure.persistence;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -23,4 +24,8 @@ public interface RoleJpaRepository extends JpaRepository<RoleEntity, UUID> {
 		+ "or role.establishmentId = :establishmentId order by role.code")
 	@EntityGraph(attributePaths = "permissions")
 	List<RoleEntity> findAllForEstablishment(@Param("establishmentId") UUID establishmentId);
+
+	@Query(value = "SELECT r.code FROM security_roles r JOIN security_role_scopes s ON s.role_id = r.id "
+		+ "WHERE s.scope_code = 'PLATFORM'", nativeQuery = true)
+	Set<String> findPlatformRoleCodes();
 }

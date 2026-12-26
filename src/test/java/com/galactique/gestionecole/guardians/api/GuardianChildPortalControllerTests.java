@@ -286,7 +286,7 @@ class GuardianChildPortalControllerTests {
 		var position = positionApplicationService.create(establishment.id(), "Attendance Writer",
 			Set.of(roleCode), globalAdmin);
 		Employee employee = employeeApplicationService.invite(new CreateEmployeeCommand(
-			"ATT-" + UUID.randomUUID().toString().substring(0, 8), "Attendance", "Writer", email,
+			"Attendance", "Writer", email,
 			position.id(), Set.of()), globalAdmin);
 		ArgumentCaptor<String> token = ArgumentCaptor.forClass(String.class);
 		org.mockito.Mockito.verify(employeeInvitationMailer).sendInvitation(org.mockito.ArgumentMatchers.eq(employee),

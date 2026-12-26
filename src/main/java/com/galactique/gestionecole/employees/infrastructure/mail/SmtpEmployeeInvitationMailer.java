@@ -47,7 +47,7 @@ public class SmtpEmployeeInvitationMailer implements EmployeeInvitationMailer {
 		message.setText("Bonjour " + employee.firstName() + ",\n\n"
 			+ "Vous êtes invité(e) à rejoindre l'établissement. Ce lien est valable 48 heures et ne peut être utilisé qu'une seule fois :\n"
 			+ invitationUrl + "\n\n"
-			+ "Après avoir choisi votre mot de passe, connectez-vous sur /api/v1/login.");
+			+ "Après avoir choisi votre mot de passe, connectez-vous avec votre adresse e-mail.");
 
 		logger.info("Envoi de l’invitation par email pour employeeId={}", employee.id());
 		try {

@@ -124,6 +124,56 @@ class FeeCollectionControllerTests {
         form(type,second).andExpect(jsonPath("$.options[0].allowedPlans[0].name").value("Classes")).andExpect(jsonPath("$.options[0].partialPaymentPolicy").value("ALLOWED"));
     }
 
+    @Test void aModelCreatedAfterTheChargeIsProposedAndAppliedAtCollection() throws Exception {
+        UUID type=type(DefaultTuitionFeeType.TUITION);
+        enroll(student).andExpect(status().isCreated());
+        UUID fee=fee(type,"Scolarité","1000");
+        form(type,student).andExpect(jsonPath("$.options[0].chargeId").value(notNullValue())).andExpect(jsonPath("$.options[0].installments",hasSize(1)));
+        String plan=JsonPath.read(plan(type,"Deux tranches",tranches(PartialPaymentPolicy.ALLOWED,null),List.of(),List.of()).andExpect(status().isCreated())
+            .andReturn().getResponse().getContentAsString(),"$.id");
+        form(type,student).andExpect(jsonPath("$.options[0].selectedPlanId").value(plan)).andExpect(jsonPath("$.options[0].chargeId").value(notNullValue()))
+            .andExpect(jsonPath("$.options[0].expectedAmount").value(500)).andExpect(jsonPath("$.options[0].installments",hasSize(2)))
+            .andExpect(jsonPath("$.options[0].installments[1].label").value("Tranche 2"));
+        // Consulter le formulaire n'engage rien.
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM student_payment_schedules WHERE student_id=? AND plan_id IS NOT NULL",Integer.class,student));
+        var request=collection(type,fee,"500");request.put("paymentPlanId",plan);
+        send(yearBase()+"/fee-collections",request,CASHIER).andExpect(status().isCreated()).andExpect(jsonPath("$.balance").value(500));
+        form(type,student).andExpect(jsonPath("$.options[0].installments",hasSize(1))).andExpect(jsonPath("$.options[0].installments[0].label").value("Tranche 2"))
+            .andExpect(jsonPath("$.options[0].installments[0].dueOn").value("2027-02-15")).andExpect(jsonPath("$.options[0].expectedAmount").value(500));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM tuition_financial_events WHERE student_id=? AND kind='PLAN_CHANGED'",Integer.class,student));
+        assertEquals(new BigDecimal("1000.00"),jdbc.queryForObject("SELECT amount FROM student_fee_charges WHERE student_id=?",BigDecimal.class,student));
+        assertEquals(new BigDecimal("1000.00"),jdbc.queryForObject("SELECT SUM(amount) FROM student_payment_installments WHERE student_id=? AND lifecycle='ACTIVE'",BigDecimal.class,student));
+        // Le même modèle reste accepté pour la suite.
+        send(yearBase()+"/fee-collections",request,CASHIER).andExpect(status().isCreated()).andExpect(jsonPath("$.balance").value(0));
+    }
+
+    @Test void aChargeAlreadyPaidInPartKeepsItsOriginalTerms() throws Exception {
+        UUID type=type(DefaultTuitionFeeType.TUITION);
+        enroll(student).andExpect(status().isCreated());
+        UUID fee=fee(type,"Scolarité","1000");
+        send(yearBase()+"/fee-collections",collection(type,fee,"300"),CASHIER).andExpect(status().isCreated());
+        String plan=JsonPath.read(plan(type,"Tardif",tranches(PartialPaymentPolicy.ALLOWED,null),List.of(),List.of()).andReturn().getResponse().getContentAsString(),"$.id");
+        form(type,student).andExpect(jsonPath("$.options[0].allowedPlans",hasSize(0))).andExpect(jsonPath("$.options[0].expectedAmount").value(700));
+        var request=collection(type,fee,"200");request.put("paymentPlanId",plan);
+        send(yearBase()+"/fee-collections",request,CASHIER).andExpect(status().isConflict());
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM tuition_payments WHERE student_id=?",Integer.class,student));
+    }
+
+    @Test void severalModelsWithoutDefaultMustBeChosenForAnOpenCharge() throws Exception {
+        UUID type=type(DefaultTuitionFeeType.TUITION);
+        enroll(student).andExpect(status().isCreated());
+        fee(type,"Scolarité","1000");
+        for(String name:List.of("Classe A","Classe B")) {
+            send(base()+"/payment-plans",Map.of("feeTypeId",type,"name",name,"defaultPlan",false,"terms",tranches(PartialPaymentPolicy.ALLOWED,null),
+                "schoolClassIds",List.of(),"studentIds",List.of()),MANAGER).andExpect(status().isCreated());
+        }
+        String body=form(type,student).andExpect(jsonPath("$.options[0].selectionRequired").value(true)).andExpect(jsonPath("$.options[0].allowedPlans",hasSize(2)))
+            .andExpect(jsonPath("$.options[0].balance").value(nullValue())).andReturn().getResponse().getContentAsString();
+        String chosen=JsonPath.read(body,"$.options[0].allowedPlans[1].id");
+        mvc.perform(get(yearBase()+"/fee-collections/form").param("feeTypeId",type.toString()).param("studentId",student.toString()).param("paymentPlanId",chosen).with(as(CASHIER)))
+            .andExpect(jsonPath("$.options[0].selectedPlanId").value(chosen)).andExpect(jsonPath("$.options[0].installments",hasSize(2)));
+    }
+
     @Test void aModelCannotTargetAStudentOfAnotherSchool() throws Exception {
         UUID type=type(DefaultTuitionFeeType.TUITION);
         var foreign=LicensedEstablishmentFixture.create(schools,licenses,"FOR-"+UUID.randomUUID().toString().substring(0,8),"Foreign School");

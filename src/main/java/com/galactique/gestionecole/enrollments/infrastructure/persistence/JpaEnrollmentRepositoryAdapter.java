@@ -68,8 +68,8 @@ public class JpaEnrollmentRepositoryAdapter implements EnrollmentRepository {
     }
 	@Override
 	@Transactional(readOnly = true)
-	public boolean existsByStudentIdAndAcademicYearId(UUID studentId, UUID academicYearId) {
-		return jpaRepository.existsByStudentIdAndAcademicYearId(studentId, academicYearId);
+	public boolean existsActiveByStudentIdAndAcademicYearId(UUID studentId, UUID academicYearId) {
+		return jpaRepository.existsByStudentIdAndAcademicYearIdAndStatus(studentId, academicYearId, "ACTIVE");
 	}
 
 	@Override
@@ -97,7 +97,14 @@ public class JpaEnrollmentRepositoryAdapter implements EnrollmentRepository {
 	@Transactional(readOnly = true)
 	public java.util.Optional<Enrollment> findByEstablishmentIdAndAcademicYearIdAndStudentId(
 		UUID establishmentId, UUID academicYearId, UUID studentId) {
-		return jpaRepository.findByEstablishmentIdAndAcademicYearIdAndStudentId(
-			establishmentId, academicYearId, studentId).map(EnrollmentEntity::toDomain);
+		var all = findAllByStudent(establishmentId, academicYearId, studentId);
+		return all.stream().filter(Enrollment::active).findFirst().or(() -> all.stream().findFirst());
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public List<Enrollment> findAllByStudent(UUID establishmentId, UUID academicYearId, UUID studentId) {
+		return jpaRepository.findAllByEstablishmentIdAndAcademicYearIdAndStudentIdOrderByCreatedAtDesc(
+			establishmentId, academicYearId, studentId).stream().map(EnrollmentEntity::toDomain).toList();
 	}
 }

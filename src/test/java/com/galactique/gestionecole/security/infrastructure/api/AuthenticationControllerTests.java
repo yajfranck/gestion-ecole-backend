@@ -2,10 +2,13 @@ package com.galactique.gestionecole.security.infrastructure.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -24,6 +27,8 @@ import com.galactique.gestionecole.security.infrastructure.api.dto.LoginRequest;
 import com.galactique.gestionecole.security.infrastructure.jwt.IssuedTokenPair;
 import com.galactique.gestionecole.security.infrastructure.jwt.JwtToken;
 import com.galactique.gestionecole.security.infrastructure.jwt.RefreshTokenService;
+import com.galactique.gestionecole.security.infrastructure.security.LoginAttemptLimiter;
+import com.galactique.gestionecole.security.application.AuthorizationResolver;
 
 @ExtendWith(MockitoExtension.class)
 class AuthenticationControllerTests {
@@ -32,6 +37,12 @@ class AuthenticationControllerTests {
 
 	@Mock
 	private RefreshTokenService refreshTokenService;
+
+	@Mock
+	private AuthorizationResolver authorizations;
+
+	@Mock
+	private LoginAttemptLimiter loginAttempts;
 
 	@InjectMocks
 	private AuthenticationController authenticationController;
@@ -45,6 +56,18 @@ class AuthenticationControllerTests {
 
 		assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
 		verifyNoInteractions(refreshTokenService);
+		verify(loginAttempts).recordFailure("teacher@example.org");
+	}
+
+	@Test
+	void refusesToCheckThePasswordWhileTheLoginIsBlocked() {
+		when(loginAttempts.blockedFor("teacher@example.org")).thenReturn(Optional.of(Duration.ofSeconds(90)));
+
+		var response = authenticationController.login(new LoginRequest("teacher@example.org", "password"));
+
+		assertEquals(HttpStatus.TOO_MANY_REQUESTS, response.getStatusCode());
+		assertEquals("91", response.getHeaders().getFirst("Retry-After"));
+		verifyNoInteractions(authenticationManager, refreshTokenService);
 	}
 
 	@Test
@@ -55,7 +78,7 @@ class AuthenticationControllerTests {
 			List.of(new SimpleGrantedAuthority("ROLE_TEACHER")));
 		when(authenticationManager.authenticate(any(Authentication.class))).thenReturn(authentication);
 		when(refreshTokenService.issueFor(authentication))
-			.thenReturn(new IssuedTokenPair(new JwtToken("signed-token", 900), "refresh-token", 2_592_000));
+			.thenReturn(new IssuedTokenPair(new JwtToken("signed-token", 900), "refresh-token", 2_592_000, "admin-tech"));
 
 		var response = authenticationController.login(new LoginRequest("teacher@example.org", "password"));
 
@@ -65,5 +88,6 @@ class AuthenticationControllerTests {
 		assertEquals(900, response.getBody().expiresIn());
 		assertEquals("refresh-token", response.getBody().refreshToken());
 		assertEquals(2_592_000, response.getBody().refreshExpiresIn());
+		verify(loginAttempts).reset("teacher@example.org");
 	}
 }

@@ -73,6 +73,11 @@ public class JpaSecurityAccountProvisioner implements SecurityAccountProvisioner
 		RoleEntity parentRole = roleJpaRepository.findByCode("PARENT")
 			.filter(RoleEntity::isEnabled)
 			.orElseThrow(() -> new IllegalStateException("Required security role is missing: PARENT"));
+		if (!account.isEnabled()) {
+			// Compte fermé à la fin d'un emploi : il rouvre pour le seul portail tuteur.
+			account.updateEmployeeAccount(account.getUsername(), mergeRoles(account, Set.of(), Set.of()));
+			account.enable();
+		}
 		account.addRole(parentRole);
 	}
 
@@ -92,7 +97,8 @@ public class JpaSecurityAccountProvisioner implements SecurityAccountProvisioner
 
 	@Override
 	@Transactional
-	public void updateEmployeeAccount(UUID userAccountId, String username, Set<String> effectiveRoleCodes) {
+	public void updateEmployeeAccount(UUID userAccountId, String username, Set<String> effectiveRoleCodes,
+		Set<String> otherMembershipRoleCodes) {
 		String normalizedUsername = username.strip().toLowerCase(Locale.ROOT);
 		userAccountJpaRepository.findByUsernameIgnoreCase(normalizedUsername).ifPresent(existing -> {
 			if (!existing.getId().equals(userAccountId)) {
@@ -101,15 +107,18 @@ public class JpaSecurityAccountProvisioner implements SecurityAccountProvisioner
 		});
 		UserAccountEntity userAccount = userAccountJpaRepository.findByIdForUpdate(userAccountId)
 			.orElseThrow(() -> new IllegalStateException(EMPLOYEE_SECURITY_ACCOUNT_NOT_FOUND));
-		userAccount.updateEmployeeAccount(normalizedUsername, resolveEmployeeRoles(effectiveRoleCodes));
+		userAccount.updateEmployeeAccount(normalizedUsername,
+			mergeRoles(userAccount, resolveEmployeeRoles(effectiveRoleCodes), otherMembershipRoleCodes));
 	}
 
 	@Override
 	@Transactional
-	public void updateEmployeeRoles(UUID userAccountId, Set<String> effectiveRoleCodes) {
+	public void updateEmployeeRoles(UUID userAccountId, Set<String> effectiveRoleCodes,
+		Set<String> otherMembershipRoleCodes) {
 		UserAccountEntity userAccount = userAccountJpaRepository.findByIdForUpdate(userAccountId)
 			.orElseThrow(() -> new IllegalStateException(EMPLOYEE_SECURITY_ACCOUNT_NOT_FOUND));
-		userAccount.updateEmployeeAccount(userAccount.getUsername(), resolveEmployeeRoles(effectiveRoleCodes));
+		userAccount.updateEmployeeAccount(userAccount.getUsername(),
+			mergeRoles(userAccount, resolveEmployeeRoles(effectiveRoleCodes), otherMembershipRoleCodes));
 	}
 
 	@Override
@@ -122,11 +131,50 @@ public class JpaSecurityAccountProvisioner implements SecurityAccountProvisioner
 
 	@Override
 	@Transactional
-	public void disableEmployeeAccount(UUID userAccountId) {
-		UserAccountEntity userAccount = userAccountJpaRepository.findById(userAccountId)
-			.orElseThrow(() -> new IllegalStateException(EMPLOYEE_SECURITY_ACCOUNT_NOT_FOUND));
-		userAccount.disable();
+	public void revokeEmployeeAccess(UUID userAccountId, Set<String> otherMembershipRoleCodes) {
+		UserAccountEntity userAccount = findEmployeeAccount(userAccountId);
+		Set<RoleEntity> remainingRoles = mergeRoles(userAccount, Set.of(), otherMembershipRoleCodes);
+		if (remainingRoles.isEmpty()) {
+			// Un compte conserve toujours au moins un rôle : la fermeture suffit à couper l'accès.
+			userAccount.disable();
+		} else {
+			userAccount.updateEmployeeAccount(userAccount.getUsername(), remainingRoles);
+		}
 		refreshTokenJpaRepository.revokeActiveByUserAccountId(userAccountId, Instant.now());
+	}
+
+	@Override
+	@Transactional
+	public void restoreEmployeeAccess(UUID userAccountId, Set<String> effectiveRoleCodes,
+		Set<String> otherMembershipRoleCodes) {
+		UserAccountEntity userAccount = findEmployeeAccount(userAccountId);
+		Set<RoleEntity> employmentRoles = resolveEmployeeRoles(effectiveRoleCodes);
+		if (userAccount.isEnabled()) {
+			// Un compte en service garde tous ses rôles, y compris ceux attribués hors d'un emploi.
+			employmentRoles.forEach(userAccount::addRole);
+			return;
+		}
+		// Un compte fermé peut porter les rôles d'un emploi terminé : ils ne doivent pas revenir.
+		userAccount.updateEmployeeAccount(userAccount.getUsername(),
+			mergeRoles(userAccount, employmentRoles, otherMembershipRoleCodes));
+		userAccount.enable();
+	}
+
+	private UserAccountEntity findEmployeeAccount(UUID userAccountId) {
+		return userAccountJpaRepository.findByIdForUpdate(userAccountId)
+			.orElseThrow(() -> new IllegalStateException(EMPLOYEE_SECURITY_ACCOUNT_NOT_FOUND));
+	}
+
+	/** Ne crée aucun droit : seuls des rôles déjà portés par le compte peuvent être conservés. */
+	private Set<RoleEntity> mergeRoles(UserAccountEntity account, Set<RoleEntity> employmentRoles,
+		Set<String> otherMembershipRoleCodes) {
+		Set<RoleEntity> merged = new LinkedHashSet<>(employmentRoles);
+		Set<String> platformRoleCodes = roleJpaRepository.findPlatformRoleCodes();
+		account.getRoles().stream()
+			.filter(role -> "PARENT".equals(role.getCode()) || platformRoleCodes.contains(role.getCode())
+				|| otherMembershipRoleCodes.contains(role.getCode()))
+			.forEach(merged::add);
+		return merged;
 	}
 
 	private Set<RoleEntity> resolveEmployeeRoles(Set<String> roleCodes) {

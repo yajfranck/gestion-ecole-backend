@@ -8,10 +8,10 @@ spring:
       max-file-size: 10MB
       max-request-size: 11MB
   mail:
-    host: ${SMTP_HOST:smtp.mail.yahoo.com}
+    host: ${SMTP_HOST:smtp.gmail.com}
     port: ${SMTP_PORT:587}
-    username: ${SMTP_USERNAME:franckyaj@yahoo.com}
-    password: ${SMTP_PASSWORD}
+    username: ${SMTP_USERNAME:}
+    password: ${SMTP_PASSWORD:}
     properties:
       mail:
         smtp:
@@ -27,10 +27,25 @@ security:
     refresh-token-ttl: P30D
 
 app:
+  security:
+    login:
+      max-failures: ${LOGIN_MAX_FAILURES:10}
+      failure-window: ${LOGIN_FAILURE_WINDOW:PT15M}
+  mail:
+    # log (défaut) : rien n'est envoyé, le message complet est écrit dans les logs, liens d'invitation compris.
+    # smtp : envoi réel, à définir en production.
+    delivery: ${MAIL_DELIVERY:log}
+  audit:
+    # Durée ISO-8601 en jours, mois ou années : P1Y = 1 an, P18M = 18 mois, P90D = 90 jours.
+    # Les événements plus anciens sont supprimés définitivement.
+    retention: ${AUDIT_RETENTION:P1Y}
+    purge-interval: ${AUDIT_PURGE_INTERVAL:PT24H}
+    # Fuseau des dates affichées et des filtres du journal.
+    time-zone: ${AUDIT_TIME_ZONE:Africa/Douala}
   invitations:
-    scheme: ${INVITATION_SCHEME}
-    host: ${INVITATION_HOST}
-    port: ${INVITATION_PORT}
+    scheme: ${INVITATION_SCHEME:http}
+    host: ${INVITATION_HOST:localhost}
+    port: ${INVITATION_PORT:4200}
   learning:
     storage-root: ${LEARNING_STORAGE_ROOT:${java.io.tmpdir}/gestion-ecole/learning-private}
     max-file-size-bytes: ${LEARNING_MAX_FILE_SIZE_BYTES:10485760}
@@ -38,7 +53,7 @@ app:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4200}
   employees:
     invitation-accept-url: ${EMPLOYEE_INVITATION_ACCEPT_URL:${STAFF_INVITATION_ACCEPT_URL:${app.invitations.scheme}://${app.invitations.host}:${app.invitations.port}/accept-invitation}}
-    invitation-from: ${EMPLOYEE_INVITATION_FROM:${STAFF_INVITATION_FROM:${SMTP_USERNAME:franckyaj@yahoo.com}}}
+    invitation-from: ${EMPLOYEE_INVITATION_FROM:${STAFF_INVITATION_FROM:${SMTP_USERNAME:no-reply@localhost}}}
   guardians:
     invitation-accept-url: ${GUARDIAN_INVITATION_ACCEPT_URL:${app.invitations.scheme}://${app.invitations.host}:${app.invitations.port}/accept-guardian-invitation}
-    invitation-from: ${GUARDIAN_INVITATION_FROM:${SMTP_USERNAME:franckyaj@yahoo.com}}
+    invitation-from: ${GUARDIAN_INVITATION_FROM:${SMTP_USERNAME:no-reply@localhost}}

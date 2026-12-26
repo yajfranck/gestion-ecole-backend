@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.galactique.gestionecole.certificates.api.dto.CertificateAvailabilityResponse;
 import com.galactique.gestionecole.certificates.api.dto.EnrollmentCertificateDeliveryResponse;
 import com.galactique.gestionecole.certificates.api.dto.SendEnrollmentCertificateRequest;
 import com.galactique.gestionecole.certificates.application.EnrollmentCertificateService;
@@ -32,6 +33,15 @@ public class EnrollmentCertificateController {
 
 	public EnrollmentCertificateController(EnrollmentCertificateService certificates) {
 		this.certificates = certificates;
+	}
+
+	/** Indique si le certificat peut être délivré et, sinon, ce qui manque. */
+	@GetMapping
+	@PreAuthorize("hasAuthority('can_enrollment_certificate_read') or hasAuthority('can_enrollment_certificate_send')")
+	public CertificateAvailabilityResponse availability(@PathVariable UUID establishmentId,
+		@PathVariable UUID academicYearId, @PathVariable UUID studentId, Authentication authentication) {
+		return CertificateAvailabilityResponse.from(certificates.availability(establishmentId, academicYearId,
+			studentId, toActor(authentication)));
 	}
 
 	/** Génère le certificat de scolarité de l’élève pour l’année indiquée. */

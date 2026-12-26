@@ -1,5 +1,6 @@
 package com.galactique.gestionecole.students.infrastructure.persistence;
 
+import com.galactique.gestionecole.shared.ResultPage;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -13,10 +14,15 @@ import org.springframework.transaction.annotation.Transactional;
 import com.galactique.gestionecole.students.domain.Student;
 import com.galactique.gestionecole.students.domain.StudentPage;
 import com.galactique.gestionecole.students.domain.StudentRepository;
+import com.galactique.gestionecole.students.domain.StudentStatus;
+
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 
 @Repository
 public class JpaStudentRepositoryAdapter implements StudentRepository {
 	private final StudentJpaRepository jpaRepository;
+	@PersistenceContext private EntityManager entityManager;
 
 	public JpaStudentRepositoryAdapter(StudentJpaRepository jpaRepository) {
 		this.jpaRepository = jpaRepository;
@@ -69,12 +75,47 @@ public class JpaStudentRepositoryAdapter implements StudentRepository {
 	@Transactional(readOnly = true)
 	public StudentPage searchByEstablishmentId(UUID establishmentId, String search, int page, int size) {
 		// Les jokers saisis sont recherchés littéralement.
-		String pattern = "%" + search.toLowerCase(java.util.Locale.ROOT)
-			.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
-		var result = jpaRepository.search(establishmentId, pattern,
+		var result = jpaRepository.search(establishmentId, pattern(search),
 			PageRequest.of(page, size, Sort.by("lastName", "firstName", "studentNumber")));
 		return new StudentPage(result.getContent().stream().map(this::toDomain).toList(), page, size,
 			result.getTotalElements());
+	}
+
+	private static String pattern(String search) {
+		return ResultPage.pattern(search);
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public StudentPage findPageByStatus(UUID establishmentId, StudentStatus status, String search, int page, int size) {
+		var result = jpaRepository.searchByStatus(establishmentId, status, pattern(search == null ? "" : search),
+			PageRequest.of(page, size, Sort.by("lastName", "firstName", "studentNumber")));
+		return new StudentPage(result.getContent().stream().map(this::toDomain).toList(), page, size,
+			result.getTotalElements());
+	}
+
+	@Override
+	@Transactional
+	public Optional<Student> findForUpdate(UUID studentId, UUID establishmentId) {
+		return jpaRepository.findForUpdate(studentId, establishmentId).map(entity -> {
+			// Une fiche déjà suivie garderait sinon le statut lu avant l'obtention du verrou.
+			entityManager.refresh(entity);
+			return toDomain(entity);
+		});
+	}
+
+	@Override
+	@Transactional
+	public Student updateStatus(UUID studentId, UUID establishmentId, StudentStatus status) {
+		StudentEntity entity = jpaRepository.findByIdAndEstablishmentId(studentId, establishmentId).orElseThrow();
+		entity.changeStatus(status);
+		return toDomain(jpaRepository.saveAndFlush(entity));
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public boolean hasActiveEnrollment(UUID studentId, UUID establishmentId) {
+		return jpaRepository.countActiveEnrollments(studentId, establishmentId) > 0;
 	}
 
 	@Override
@@ -127,9 +168,16 @@ public class JpaStudentRepositoryAdapter implements StudentRepository {
         var entity=jpaRepository.findByIdAndEstablishmentIdAndEnabledTrue(id,school).orElseThrow();
         entity.updateProfile(firstName,lastName);entity.setDateOfBirth(birth);entity.setHealthNotes(notes);return toDomain(entity);
     }
+	@Override
+	@Transactional(readOnly = true)
+	public boolean isEnrolledInOpenYear(UUID studentId, UUID establishmentId, java.time.LocalDate today) {
+		return jpaRepository.countOpenYearEnrollments(studentId, establishmentId, today) > 0;
+	}
+
 	private Student toDomain(StudentEntity entity) {
 		return new Student(entity.getId(), entity.getEstablishmentId(), entity.getStudentNumber(),
-			entity.getFirstName(), entity.getLastName(), entity.getDateOfBirth(), entity.isEnabled(), entity.getCreatedAt(), entity.getUpdatedAt(), entity.getHealthNotes());
+			entity.getFirstName(), entity.getLastName(), entity.getDateOfBirth(), entity.isEnabled(), entity.getCreatedAt(), entity.getUpdatedAt(), entity.getHealthNotes(),
+			entity.getStatus());
 	}
 
 	private String nextStudentNumber(UUID establishmentId) {

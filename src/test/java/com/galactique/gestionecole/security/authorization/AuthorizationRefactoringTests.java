@@ -65,6 +65,7 @@ class AuthorizationRefactoringTests {
 	@Test
 	void everySensitiveEndpointDeclaresItsOwnCataloguedPermission() {
 		Set<String> publicMethods = Set.of("AuthenticationController#login", "AuthenticationController#refresh",
+			"AuthenticationController#logout",
 			"EmployeeController#acceptInvitation", "GuardianController#acceptInvitation");
 		Set<String> catalog = directory.findAllPermissions().stream().map(Permission::code)
 			.collect(java.util.stream.Collectors.toSet());

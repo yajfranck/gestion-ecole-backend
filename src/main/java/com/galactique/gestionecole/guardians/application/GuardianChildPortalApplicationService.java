@@ -10,6 +10,8 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.galactique.gestionecole.attendance.domain.AttendanceRecord;
+import com.galactique.gestionecole.shared.ResultPage;
 import com.galactique.gestionecole.attendance.application.AttendanceApplicationService;
 import com.galactique.gestionecole.attendance.application.AttendanceHistory;
 import com.galactique.gestionecole.attendance.application.AttendanceNotFoundException;
@@ -37,7 +39,7 @@ import com.galactique.gestionecole.tuition.application.TuitionApplicationService
 import com.galactique.gestionecole.tuition.application.TuitionApplicationService;
 import com.galactique.gestionecole.tuition.application.TuitionNotFoundException;
 import com.galactique.gestionecole.tuition.application.TuitionValidationException;
-import com.galactique.gestionecole.tuition.domain.TuitionPayment;
+import com.galactique.gestionecole.tuition.application.TuitionApplicationService.PaymentEntry;
 
 @Service
 public class GuardianChildPortalApplicationService {
@@ -104,7 +106,7 @@ public class GuardianChildPortalApplicationService {
 	}
 
 	@Transactional(readOnly = true)
-	public List<TuitionPayment> findPayments(String username, UUID establishmentId, UUID studentId, UUID academicYearId,
+	public List<PaymentEntry> findPayments(String username, UUID establishmentId, UUID studentId, UUID academicYearId,
 		UUID chargeId, LocalDate from, LocalDate to) {
 		Student student = findLinkedChild(username, establishmentId, studentId);
 		findYear(student.establishmentId(), academicYearId);
@@ -112,6 +114,22 @@ public class GuardianChildPortalApplicationService {
 		try {
 			return tuitionApplicationService.findPaymentsForGuardian(
 				student.establishmentId(), studentId, academicYearId, chargeId, from, to);
+		} catch (TuitionNotFoundException exception) {
+			throw new GuardianNotFoundException();
+		} catch (TuitionValidationException exception) {
+			throw new GuardianPortalValidationException(exception.getMessage());
+		}
+	}
+
+	@Transactional(readOnly = true)
+	public ResultPage<PaymentEntry> searchPayments(String username, UUID establishmentId, UUID studentId, UUID academicYearId,
+		UUID chargeId, LocalDate from, LocalDate to, int page, int size) {
+		Student student = findLinkedChild(username, establishmentId, studentId);
+		findYear(student.establishmentId(), academicYearId);
+		findEnrollment(student.establishmentId(), academicYearId, studentId);
+		try {
+			return tuitionApplicationService.searchPaymentsForGuardian(
+				student.establishmentId(), studentId, academicYearId, chargeId, from, to, page, size);
 		} catch (TuitionNotFoundException exception) {
 			throw new GuardianNotFoundException();
 		} catch (TuitionValidationException exception) {
@@ -128,6 +146,22 @@ public class GuardianChildPortalApplicationService {
 		try {
 			return attendanceApplicationService.findStudentHistoryForGuardian(
 				student.establishmentId(), academicYearId, studentId, from, to);
+		} catch (AttendanceNotFoundException exception) {
+			throw new GuardianNotFoundException();
+		} catch (AttendanceValidationException exception) {
+			throw new GuardianPortalValidationException(exception.getMessage());
+		}
+	}
+
+	@Transactional(readOnly = true)
+	public ResultPage<AttendanceRecord> searchAttendance(String username, UUID establishmentId, UUID studentId, UUID academicYearId,
+		LocalDate from, LocalDate to, int page, int size) {
+		Student student = findLinkedChild(username, establishmentId, studentId);
+		findYear(student.establishmentId(), academicYearId);
+		findEnrollment(student.establishmentId(), academicYearId, studentId);
+		try {
+			return attendanceApplicationService.searchStudentHistoryForGuardian(
+				student.establishmentId(), academicYearId, studentId, from, to, page, size);
 		} catch (AttendanceNotFoundException exception) {
 			throw new GuardianNotFoundException();
 		} catch (AttendanceValidationException exception) {

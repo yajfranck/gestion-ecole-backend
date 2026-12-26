@@ -9,7 +9,8 @@ public record StudentFinancialSummaryResponse(UUID studentId,UUID academicYearId
     List<PaymentScheduleApplicationService.CurrencySummary> totals,List<TuitionPaymentResponse> payments,
     List<Reversal> reversals,List<Credit> credits) {
     public static StudentFinancialSummaryResponse from(PaymentScheduleApplicationService.StudentSummary summary) {
+        var reversed=summary.reversedByPayment();
         return new StudentFinancialSummaryResponse(summary.studentId(),summary.academicYearId(),summary.schedules().stream().map(PaymentScheduleResponse::from).toList(),
-            summary.totals(),summary.payments().stream().map(TuitionPaymentResponse::from).toList(),summary.reversals(),summary.credits());
+            summary.totals(),summary.payments().stream().map(payment->TuitionPaymentResponse.from(payment,reversed.getOrDefault(payment.id(),java.math.BigDecimal.ZERO))).toList(),summary.reversals(),summary.credits());
     }
 }

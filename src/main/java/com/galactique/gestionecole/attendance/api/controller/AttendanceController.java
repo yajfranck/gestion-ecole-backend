@@ -14,6 +14,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.galactique.gestionecole.attendance.api.dto.AttendanceHistoryEntryResponse;
+import com.galactique.gestionecole.shared.api.dto.PageResponse;
 import com.galactique.gestionecole.attendance.api.dto.AttendanceBatchRequest;
 import com.galactique.gestionecole.attendance.api.dto.AttendanceHistoryResponse;
 import com.galactique.gestionecole.attendance.api.dto.AttendanceSheetResponse;
@@ -66,6 +68,18 @@ public class AttendanceController {
 		Authentication authentication) {
 		return AttendanceHistoryResponse.from(attendanceApplicationService.findStudentHistory(
 			establishmentId, academicYearId, studentId, from, to, actor(authentication, establishmentId)));
+	}
+
+	/** Pointages de la période, du plus récent au plus ancien, page par page. */
+	@GetMapping("/school-years/{academicYearId}/students/{studentId}/attendance/search")
+	@PreAuthorize("hasAuthority('can_attendance_read')")
+	public PageResponse<AttendanceHistoryEntryResponse> searchStudentAttendance(@PathVariable UUID establishmentId,
+		@PathVariable UUID academicYearId, @PathVariable UUID studentId,
+		@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+		@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+		@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "10") int size, Authentication authentication) {
+		return PageResponse.of(attendanceApplicationService.searchStudentHistory(establishmentId, academicYearId, studentId,
+			from, to, page, size, actor(authentication, establishmentId)).map(AttendanceHistoryEntryResponse::from));
 	}
 
 	private EmployeeActor actor(Authentication authentication, UUID establishmentId) {

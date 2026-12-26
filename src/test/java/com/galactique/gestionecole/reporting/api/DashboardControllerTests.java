@@ -202,10 +202,10 @@ class DashboardControllerTests {
 		mvc.perform(get("/api/v1/dashboard").with(reader(staff))).andExpect(status().isForbidden());
 		Fixture fixture = fixture(true);
 		String token = login(fixture);
-		accounts.updateEmployeeRoles(fixture.accountId(), Set.of("STAFF"));
+		accounts.updateEmployeeRoles(fixture.accountId(), Set.of("STAFF"), Set.of());
 		mvc.perform(get("/api/v1/dashboard").header("Authorization", "Bearer " + token)).andExpect(status().isForbidden());
 		Fixture disabled = fixture(true);
-		accounts.disableEmployeeAccount(disabled.accountId());
+		accounts.revokeEmployeeAccess(disabled.accountId(), Set.of());
 		mvc.perform(get("/api/v1/dashboard").with(reader(disabled.email()))).andExpect(status().isForbidden());
 		Fixture disabledSchool = fixture(true);
 		schools.disable(disabledSchool.school().id());

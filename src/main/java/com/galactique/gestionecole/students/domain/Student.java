@@ -14,13 +14,14 @@ public record Student(
 	java.time.LocalDate dateOfBirth,
 	boolean enabled,
 	Instant createdAt,
-	Instant updatedAt, String healthNotes) {
+	Instant updatedAt, String healthNotes,
+	StudentStatus status) {
     public Student(UUID id,UUID establishmentId,String studentNumber,String firstName,String lastName,java.time.LocalDate dateOfBirth,boolean enabled,Instant createdAt,Instant updatedAt) {
-        this(id,establishmentId,studentNumber,firstName,lastName,dateOfBirth,enabled,createdAt,updatedAt,null);
+        this(id,establishmentId,studentNumber,firstName,lastName,dateOfBirth,enabled,createdAt,updatedAt,null,defaultStatus(enabled));
     }
 	public Student(UUID id, UUID establishmentId, String studentNumber, String firstName, String lastName,
         boolean enabled, Instant createdAt, Instant updatedAt) {
-        this(id, establishmentId, studentNumber, firstName, lastName, null, enabled, createdAt, updatedAt, null);
+        this(id, establishmentId, studentNumber, firstName, lastName, null, enabled, createdAt, updatedAt, null, defaultStatus(enabled));
     }
 	public Student {
 		Objects.requireNonNull(id, "id must not be null");
@@ -30,6 +31,14 @@ public record Student(
 		lastName = required(lastName, "lastName", 100);
 		Objects.requireNonNull(createdAt, "createdAt must not be null");
 		Objects.requireNonNull(updatedAt, "updatedAt must not be null");
+		Objects.requireNonNull(status, "status must not be null");
+		if (enabled == (status == StudentStatus.ARCHIVED)) {
+			throw new IllegalArgumentException("A student record is disabled if and only if it is archived");
+		}
+	}
+
+	private static StudentStatus defaultStatus(boolean enabled) {
+		return enabled ? StudentStatus.PRE_REGISTERED : StudentStatus.ARCHIVED;
 	}
 
 	public static String normalizeStudentNumber(String studentNumber) {

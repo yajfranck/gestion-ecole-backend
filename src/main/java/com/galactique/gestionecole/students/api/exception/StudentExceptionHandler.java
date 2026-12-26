@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import com.galactique.gestionecole.students.application.InvalidStudentPageException;
+import com.galactique.gestionecole.students.application.InvalidStudentStatusChangeException;
 import com.galactique.gestionecole.students.application.StudentAccessDeniedException;
 import com.galactique.gestionecole.students.application.StudentConflictException;
 import com.galactique.gestionecole.students.application.StudentNotFoundException;
@@ -24,13 +25,27 @@ public class StudentExceptionHandler {
 		return problem(HttpStatus.FORBIDDEN, "Operation is outside the caller's establishment scope");
 	}
 
-	@ExceptionHandler({StudentConflictException.class, DataIntegrityViolationException.class})
-	ResponseEntity<ProblemDetail> handleConflict() {
+	@ExceptionHandler(StudentConflictException.class)
+	ResponseEntity<ProblemDetail> handleConflict(StudentConflictException exception) {
+		var detail = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
+		if (exception.code() != null) {
+			detail.setProperty("code", exception.code());
+		}
+		return ResponseEntity.status(HttpStatus.CONFLICT).body(detail);
+	}
+
+	@ExceptionHandler(DataIntegrityViolationException.class)
+	ResponseEntity<ProblemDetail> handleDataConflict() {
 		return problem(HttpStatus.CONFLICT, "Student number already exists in this establishment");
 	}
 
 	@ExceptionHandler(InvalidStudentPageException.class)
 	ResponseEntity<ProblemDetail> handleInvalidPage(InvalidStudentPageException exception) {
+		return problem(HttpStatus.BAD_REQUEST, exception.getMessage());
+	}
+
+	@ExceptionHandler(InvalidStudentStatusChangeException.class)
+	ResponseEntity<ProblemDetail> handleInvalidStatusChange(InvalidStudentStatusChangeException exception) {
 		return problem(HttpStatus.BAD_REQUEST, exception.getMessage());
 	}
 

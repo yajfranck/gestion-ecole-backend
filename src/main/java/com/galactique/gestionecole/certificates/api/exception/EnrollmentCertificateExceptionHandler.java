@@ -30,6 +30,9 @@ public class EnrollmentCertificateExceptionHandler {
 	ResponseEntity<ProblemDetail> handleConflict(EnrollmentCertificateConflictException exception) {
 		var detail = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
 		detail.setProperty("code", exception.reason().name());
+		if (!exception.unpaidFeeTypes().isEmpty()) {
+			detail.setProperty("unpaidFeeTypes", exception.unpaidFeeTypes());
+		}
 		return ResponseEntity.status(HttpStatus.CONFLICT).body(detail);
 	}
 

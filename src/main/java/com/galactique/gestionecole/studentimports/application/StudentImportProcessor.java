@@ -24,6 +24,7 @@ import com.galactique.gestionecole.studentimports.domain.StudentImportFailure;
 import com.galactique.gestionecole.studentimports.domain.StudentImportRepository;
 import com.galactique.gestionecole.students.application.StudentAccessDeniedException;
 import com.galactique.gestionecole.students.application.StudentNotFoundException;
+import com.galactique.gestionecole.subscriptions.application.SubscriptionQuotaExceededException;
 
 /** Exécute un import hors requête HTTP. Aucune exception ne sort : l’issue est toujours enregistrée. */
 @Component
@@ -43,13 +44,17 @@ class StudentImportProcessor {
 		this.clock = clock;
 	}
 
-	void process(StudentImport studentImport, List<StudentImportRow> rows, EmployeeActor actor) {
+	void process(StudentImport studentImport, List<StudentImportRow> rows, String deferralApprovalReason,
+		EmployeeActor actor) {
 		Collection<PendingGuardianInvitation> invitations;
 		try {
 			imports.markProcessing(studentImport.id(), clock.instant());
-			invitations = writer.write(studentImport, rows, actor);
+			invitations = writer.write(studentImport, rows, deferralApprovalReason, actor);
 		} catch (InvalidStudentImportRowsException exception) {
 			fail(studentImport, StudentImportFailure.INVALID_ROWS, exception.errors());
+			return;
+		} catch (SubscriptionQuotaExceededException exception) {
+			fail(studentImport, StudentImportFailure.QUOTA_EXCEEDED, List.of());
 			return;
 		} catch (AcademicCalendarAccessDeniedException | AcademicCalendarNotFoundException
 			| SchoolCatalogAccessDeniedException | SchoolCatalogNotFoundException | StudentAccessDeniedException

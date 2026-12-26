@@ -14,9 +14,11 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.galactique.gestionecole.shared.api.dto.PageResponse;
 import com.galactique.gestionecole.employees.api.dto.AcceptEmployeeInvitationRequest;
 import com.galactique.gestionecole.employees.api.dto.CreateEmployeeRequest;
 import com.galactique.gestionecole.employees.api.dto.EmployeeInvitationResponse;
@@ -46,10 +48,28 @@ public class EmployeeController {
 	public EmployeeInvitationResponse inviteEmployee(@PathVariable UUID establishmentId, @Valid @RequestBody CreateEmployeeRequest request,
 		Authentication authentication) {
 		Employee employee = employeeApplicationService.invite(
-			new CreateEmployeeCommand(request.employeeNumber(), request.firstName(), request.lastName(), request.email(),
+			new CreateEmployeeCommand(request.firstName(), request.lastName(), request.email(),
 				request.positionId(), request.directRoleCodes() == null ? Set.of() : Set.copyOf(request.directRoleCodes())),
 			toActor(authentication, establishmentId));
-		return new EmployeeInvitationResponse(employee.id(), "INVITATION_SENT");
+		return EmployeeInvitationResponse.from(employee);
+	}
+
+	/** Renvoie l’invitation d’un employé actif sans compte ; les liens précédents deviennent inutilisables. */
+	@PostMapping("/api/v1/establishments/{establishmentId}/employees/{employeeId}/invitation")
+	@PreAuthorize("hasAuthority('can_employee_create')")
+	public EmployeeInvitationResponse resendInvitation(@PathVariable UUID establishmentId, @PathVariable UUID employeeId,
+		Authentication authentication) {
+		return EmployeeInvitationResponse.from(
+			employeeApplicationService.resendInvitation(employeeId, toActor(authentication, establishmentId)));
+	}
+
+	/** Réactive un employé désactivé et rétablit son accès. */
+	@PostMapping("/api/v1/establishments/{establishmentId}/employees/{employeeId}/reactivation")
+	@PreAuthorize("hasAuthority('can_employee_delete')")
+	public EmployeeResponse reactivateEmployee(@PathVariable UUID establishmentId, @PathVariable UUID employeeId,
+		Authentication authentication) {
+		return EmployeeResponse.from(
+			employeeApplicationService.reactivateEmployee(employeeId, toActor(authentication, establishmentId)));
 	}
 
 	/** Modifie les informations et le poste d’un employé. */
@@ -61,7 +81,7 @@ public class EmployeeController {
 			throw new IllegalArgumentException("At least one employee field must be provided");
 		}
 		var command = new UpdateEmployeeCommand(
-			request.employeeNumber(), request.firstName(), request.lastName(), request.email(), request.positionId());
+			request.firstName(), request.lastName(), request.email(), request.positionId());
 		return EmployeeResponse.from(employeeApplicationService.updateProfile(employeeId, command, toActor(authentication, establishmentId)));
 	}
 
@@ -74,7 +94,7 @@ public class EmployeeController {
 			employeeApplicationService.updateRoles(employeeId, request.roleCodes(), toActor(authentication, establishmentId)));
 	}
 
-	/** Désactive un employé et son compte sans supprimer son historique. */
+	/** Désactive un employé et retire les accès liés à cet emploi, sans supprimer son historique. */
 	@DeleteMapping("/api/v1/establishments/{establishmentId}/employees/{employeeId}")
 	@PreAuthorize("hasAuthority('can_employee_delete')")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
@@ -94,6 +114,16 @@ public class EmployeeController {
 	@PreAuthorize("hasAuthority('can_employee_read')")
 	public List<EmployeeResponse> getEmployee(@PathVariable UUID establishmentId, Authentication authentication) {
 		return employeeApplicationService.findAll(toActor(authentication, establishmentId)).stream().map(EmployeeResponse::from).toList();
+	}
+
+	/** Recherche paginée du personnel par nom, e-mail ou matricule. */
+	@GetMapping("/api/v1/establishments/{establishmentId}/employees/search")
+	@PreAuthorize("hasAuthority('can_employee_read')")
+	public PageResponse<EmployeeResponse> searchEmployees(@PathVariable UUID establishmentId,
+		@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "10") int size,
+		@RequestParam(required = false) String search, Authentication authentication) {
+		return PageResponse.of(employeeApplicationService.search(establishmentId, search, page, size, toActor(authentication, establishmentId))
+			.map(EmployeeResponse::from));
 	}
 
 	/** Retourne la fiche de l’employé actuellement authentifié. */

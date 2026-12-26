@@ -246,7 +246,7 @@ class EstablishmentVisibilityControllerTests {
 		} else {
 			accountId = existing.userAccountId();
 			roles.addAll(existing.roleCodes());
-			accounts.updateEmployeeRoles(accountId, roles);
+			accounts.updateEmployeeRoles(accountId, roles, Set.of());
 		}
 		return employees.attachUserAccount(employee.id(), accountId);
 	}

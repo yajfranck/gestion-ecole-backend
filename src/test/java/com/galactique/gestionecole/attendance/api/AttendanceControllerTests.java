@@ -51,6 +51,7 @@ import com.galactique.gestionecole.support.LicensedEstablishmentFixture;
 @AutoConfigureMockMvc
 @ActiveProfiles("local")
 class AttendanceControllerTests {
+	@Autowired private org.springframework.jdbc.core.JdbcTemplate jdbc;
 	private static final String ADMIN_PASSWORD = "attendance-operator-password";
 	private static final EmployeeActor GLOBAL_ADMIN = new EmployeeActor("admin-tech");
 	private static final String ATTENDANCE_DATE = "2026-02-12";
@@ -154,6 +155,15 @@ class AttendanceControllerTests {
 				(String) originalRecord.get("updatedAt")))))
 			.andExpect(status().isConflict());
 
+		mockMvc.perform(delete(studentUrl(fixture, fixture.firstStudentId()))
+			.with(admin("can_student_delete")))
+			.andExpect(status().isConflict());
+		mockMvc.perform(delete(classUrl(fixture))
+			.with(admin("can_school_class_delete")))
+			.andExpect(status().isConflict());
+		// L'archivage n'est permis qu'une fois l'année terminée ; l'historique reste lisible.
+		jdbc.update("UPDATE academic_years SET starts_on = '2025-09-01', ends_on = '2026-03-01' WHERE id = ?",
+			UUID.fromString(fixture.academicYearId()));
 		mockMvc.perform(delete(studentUrl(fixture, fixture.firstStudentId()))
 			.with(admin("can_student_delete")))
 			.andExpect(status().isNoContent());
@@ -299,6 +309,19 @@ class AttendanceControllerTests {
 			.andExpect(status().isOk()).andExpect(jsonPath("$.unreportedCount").value(2));
 	}
 
+	@Test
+	void lateStudentsAreCountedApartFromPresentAndAbsent() throws Exception {
+		AttendanceFixture fixture = createFixture();
+		mockMvc.perform(put(attendanceWriteUrl(fixture, ATTENDANCE_DATE)).header("Authorization", bearer(fixture.accessToken()))
+			.contentType(MediaType.APPLICATION_JSON).content(batch(fixture, entry(fixture.firstStudentId(), "LATE", false, "Bus"),
+				entry(fixture.secondStudentId(), "PRESENT", false, null))))
+			.andExpect(status().isOk()).andExpect(jsonPath("$.lateCount").value(1))
+			.andExpect(jsonPath("$.presentCount").value(1)).andExpect(jsonPath("$.absentCount").value(0));
+		mockMvc.perform(get(studentHistoryUrl(fixture, fixture.firstStudentId(), "2026-02-01", "2026-02-28"))
+			.header("Authorization", bearer(fixture.accessToken())))
+			.andExpect(status().isOk()).andExpect(jsonPath("$.records[0].status").value("LATE"));
+	}
+
 	private AttendanceFixture createFixture() throws Exception {
 		Establishment establishment = createEstablishment();
 		String base = "/api/v1/establishments/" + establishment.id();
@@ -316,7 +339,7 @@ class AttendanceControllerTests {
 		var position = positionApplicationService.create(establishment.id(), "Attendance Operator",
 			Set.of(roleCode), GLOBAL_ADMIN);
 		Employee employee = employeeApplicationService.invite(new CreateEmployeeCommand(
-			"ATT-" + UUID.randomUUID().toString().substring(0, 8), "Attendance", "Operator", email,
+			"Attendance", "Operator", email,
 			position.id(), Set.of()), GLOBAL_ADMIN);
 		ArgumentCaptor<String> invitationToken = ArgumentCaptor.forClass(String.class);
 		org.mockito.Mockito.verify(invitationMailer).sendInvitation(org.mockito.ArgumentMatchers.eq(employee),

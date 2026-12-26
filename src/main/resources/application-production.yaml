@@ -53,3 +53,11 @@ management:
   health:
     mail:
       enabled: false
+
+# Les valeurs locales par défaut (http://localhost:4200) produiraient des liens d'invitation inutilisables :
+# en production, une variable absente doit empêcher le démarrage.
+app:
+  invitations:
+    scheme: ${INVITATION_SCHEME}
+    host: ${INVITATION_HOST}
+    port: ${INVITATION_PORT}

@@ -16,6 +16,7 @@ import com.galactique.gestionecole.enrollments.application.EnrollmentNotFoundExc
 import com.galactique.gestionecole.enrollments.application.EnrollmentPaymentConflictException;
 import com.galactique.gestionecole.enrollments.application.EnrollmentPaymentRequiredException;
 import com.galactique.gestionecole.enrollments.application.EnrollmentPaymentValidationException;
+import com.galactique.gestionecole.students.application.StudentReintegrationRequiredException;
 
 @RestControllerAdvice(basePackages = "com.galactique.gestionecole.enrollments.api")
 public class EnrollmentExceptionHandler {
@@ -32,6 +33,13 @@ public class EnrollmentExceptionHandler {
 	@ExceptionHandler({EnrollmentConflictException.class, DataIntegrityViolationException.class})
 	ResponseEntity<ProblemDetail> handleConflict() {
 		return problem(HttpStatus.CONFLICT, "Student already has an enrollment for this academic year");
+	}
+
+	@ExceptionHandler(StudentReintegrationRequiredException.class)
+	ResponseEntity<ProblemDetail> handleReintegrationRequired(StudentReintegrationRequiredException exception) {
+		var detail = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
+		detail.setProperty("code", "STUDENT_REINTEGRATION_REQUIRED");
+		return ResponseEntity.status(HttpStatus.CONFLICT).body(detail);
 	}
 
 	@ExceptionHandler(EnrollmentClassroomCapacityException.class)

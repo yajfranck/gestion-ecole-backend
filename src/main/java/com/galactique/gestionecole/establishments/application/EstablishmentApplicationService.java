@@ -83,9 +83,22 @@ public class EstablishmentApplicationService {
 		}
 	}
 
+	/** Rouvre l'établissement et les employés que sa fermeture avait désactivés, dans la même transaction. */
+	@Transactional
+	public ReactivatedEstablishment reactivate(UUID id) {
+		Establishment establishment = establishmentRepository.findByIdForUpdate(id)
+			.orElseThrow(EstablishmentNotFoundException::new);
+		if (establishment.enabled()) {
+			return new ReactivatedEstablishment(establishment, 0, 0);
+		}
+		Establishment enabled = establishmentRepository.enable(id);
+		var employees = employeeDeactivation.reactivateEmployeesForEstablishment(id);
+		return new ReactivatedEstablishment(enabled, employees.reactivated(), employees.skipped());
+	}
+
 	@Transactional
 	public void deactivate(UUID id) {
-		Establishment establishment = establishmentRepository.findById(id)
+		Establishment establishment = establishmentRepository.findByIdForUpdate(id)
 			.orElseThrow(EstablishmentNotFoundException::new);
 		if (establishment.enabled()) {
 			establishmentRepository.disable(id);

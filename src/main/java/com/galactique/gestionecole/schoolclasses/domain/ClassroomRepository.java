@@ -6,10 +6,14 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface ClassroomRepository {
-	Classroom save(UUID establishmentId, UUID academicYearId, UUID schoolClassId, String code, String name, int maxStudents);
+	Classroom save(UUID establishmentId, UUID academicYearId, UUID schoolClassId, String code, String name, int maxStudents,
+		UUID campusId);
+	default Classroom save(UUID establishmentId, UUID academicYearId, UUID schoolClassId, String code, String name, int maxStudents) {
+		return save(establishmentId, academicYearId, schoolClassId, code, name, maxStudents, null);
+	}
 	List<Classroom> findAll(UUID establishmentId, UUID academicYearId, UUID schoolClassId);
 	Optional<Classroom> findById(UUID establishmentId, UUID academicYearId, UUID schoolClassId, UUID classroomId);
-	Classroom update(Classroom current, String code, String name, int maxStudents);
+	Classroom update(Classroom current, String code, String name, int maxStudents, UUID campusId);
 	void archive(Classroom current);
 	boolean hasEnrollments(UUID classroomId);
 	long countEnrollments(UUID classroomId);

@@ -22,9 +22,9 @@ public class JpaClassroomRepositoryAdapter implements ClassroomRepository {
 
 	@Override
 	public Classroom save(UUID establishmentId, UUID academicYearId, UUID schoolClassId, String code, String name,
-		int maxStudents) {
+		int maxStudents, UUID campusId) {
 		return repository.saveAndFlush(new ClassroomEntity(establishmentId, academicYearId, schoolClassId,
-			code.strip().toUpperCase(Locale.ROOT), name.strip(), maxStudents)).toDomain();
+			code.strip().toUpperCase(Locale.ROOT), name.strip(), maxStudents, campusId)).toDomain();
 	}
 	@Override @Transactional(readOnly = true)
 	public List<Classroom> findAll(UUID establishmentId, UUID academicYearId, UUID schoolClassId) {
@@ -37,9 +37,9 @@ public class JpaClassroomRepositoryAdapter implements ClassroomRepository {
 			classroomId, establishmentId, academicYearId, schoolClassId).map(ClassroomEntity::toDomain);
 	}
 	@Override
-	public Classroom update(Classroom current, String code, String name, int maxStudents) {
+	public Classroom update(Classroom current, String code, String name, int maxStudents, UUID campusId) {
 		var entity = findEntity(current);
-		entity.update(code.strip().toUpperCase(Locale.ROOT), name.strip(), maxStudents);
+		entity.update(code.strip().toUpperCase(Locale.ROOT), name.strip(), maxStudents, campusId);
 		return repository.saveAndFlush(entity).toDomain();
 	}
 	@Override

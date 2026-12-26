@@ -11,12 +11,16 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.galactique.gestionecole.shared.ResultPage;
 import com.galactique.gestionecole.employees.application.EmployeeAccessDeniedException;
 import com.galactique.gestionecole.employees.application.EmployeeActor;
 import com.galactique.gestionecole.employees.application.EmployeeApplicationService;
 import com.galactique.gestionecole.employees.domain.EmployeeRepository;
 import com.galactique.gestionecole.licenses.application.LicenseApplicationService;
 import com.galactique.gestionecole.licenses.domain.LicenseFeature;
+import com.galactique.gestionecole.campuses.application.CampusAccessDeniedException;
+import com.galactique.gestionecole.campuses.application.CampusApplicationService;
+import com.galactique.gestionecole.campuses.application.CampusNotFoundException;
 import com.galactique.gestionecole.schoolclasses.domain.AcademicYear;
 import com.galactique.gestionecole.schoolclasses.domain.AcademicYearRepository;
 import com.galactique.gestionecole.schoolclasses.domain.ClassSubjectRepository;
@@ -46,6 +50,8 @@ public class SchoolCatalogApplicationService {
 	private final LicenseApplicationService licenseApplicationService;
 	private final ClassroomRepository classroomRepository;
 	private final SchoolClassOperationalityService schoolClassOperationalityService;
+	private final CampusApplicationService campuses;
+	private final java.time.Clock clock;
 
 	public SchoolCatalogApplicationService(
 		SubjectRepository subjectRepository,
@@ -55,7 +61,9 @@ public class SchoolCatalogApplicationService {
 		EmployeeApplicationService employeeApplicationService,
 		LicenseApplicationService licenseApplicationService,
 		ClassroomRepository classroomRepository, ClassroomSubjectTeacherRepository subjectTeachers,
-		EmployeeRepository employees, SchoolClassOperationalityService schoolClassOperationalityService) {
+		EmployeeRepository employees, SchoolClassOperationalityService schoolClassOperationalityService,
+		CampusApplicationService campuses, java.time.Clock clock) {
+		this.campuses = campuses;
 		this.subjectTeachers = subjectTeachers;
 		this.employees = employees;
 		this.subjectRepository = subjectRepository;
@@ -66,6 +74,7 @@ public class SchoolCatalogApplicationService {
 		this.licenseApplicationService = licenseApplicationService;
 		this.classroomRepository = classroomRepository;
 		this.schoolClassOperationalityService = schoolClassOperationalityService;
+		this.clock = clock;
 	}
 
 	/** Matières actives paginées en base ; {@code search} filtre le nom et le code. */
@@ -146,6 +155,22 @@ public class SchoolCatalogApplicationService {
 	public List<SchoolClass> findClasses(UUID establishmentId, EmployeeActor actor) {
 		requireEstablishment(establishmentId, actor);
 		return schoolClassRepository.findAllByEstablishmentId(establishmentId);
+	}
+
+	@Transactional(readOnly = true)
+	public ResultPage<SchoolClass> searchClasses(UUID establishmentId, String search, String series, int page, int size,
+		EmployeeActor actor) {
+		if (!ResultPage.accepts(page, size, search)) {
+			throw new InvalidSubjectPageException();
+		}
+		requireEstablishment(establishmentId, actor);
+		return schoolClassRepository.search(establishmentId, search, series, page, size);
+	}
+
+	@Transactional(readOnly = true)
+	public List<String> findClassSeries(UUID establishmentId, EmployeeActor actor) {
+		requireEstablishment(establishmentId, actor);
+		return schoolClassRepository.findSeries(establishmentId);
 	}
 
 	@Transactional(readOnly = true)
@@ -255,6 +280,11 @@ public class SchoolCatalogApplicationService {
 	public void archiveClass(UUID establishmentId, UUID schoolClassId, EmployeeActor actor) {
 		requireEstablishment(establishmentId, actor);
 		lockClass(establishmentId, schoolClassId);
+		// Une classe archivée devient introuvable : ses élèves de l'année en cours seraient inaccessibles.
+		if (schoolClassRepository.isUsedInOpenYear(schoolClassId, establishmentId, java.time.LocalDate.now(clock))) {
+			throw new SchoolCatalogConflictException(
+				"The class still has active enrollments, classrooms or timetable entries in an open academic year");
+		}
 		schoolClassRepository.archive(schoolClassId, establishmentId);
 	}
 
@@ -288,11 +318,18 @@ public class SchoolCatalogApplicationService {
 	@Transactional
 	public Classroom createClassroom(UUID establishmentId, UUID academicYearId, UUID schoolClassId,
 		String code, String name, int maxStudents, EmployeeActor actor) {
+		return createClassroom(establishmentId, academicYearId, schoolClassId, code, name, maxStudents, null, actor);
+	}
+
+	@Transactional
+	public Classroom createClassroom(UUID establishmentId, UUID academicYearId, UUID schoolClassId,
+		String code, String name, int maxStudents, UUID campusId, EmployeeActor actor) {
 		findClassInYear(establishmentId, academicYearId, schoolClassId, actor);
 		lockClass(establishmentId, schoolClassId);
+		requireAssignableCampus(establishmentId, campusId);
 		try {
 			return classroomRepository.save(establishmentId, academicYearId, schoolClassId, normalizeCode(code), name,
-				maxStudents);
+				maxStudents, campusId);
 		} catch (DataIntegrityViolationException exception) {
 			throw new SchoolCatalogConflictException();
 		}
@@ -300,17 +337,22 @@ public class SchoolCatalogApplicationService {
 
 	@Transactional
 	public Classroom updateClassroom(UUID establishmentId, UUID academicYearId, UUID schoolClassId, UUID classroomId,
-		String code, String name, Integer maxStudents, EmployeeActor actor) {
+		String code, String name, Integer maxStudents, UUID campusId, boolean clearCampus, EmployeeActor actor) {
+		if (campusId != null && clearCampus) {
+			throw new IllegalArgumentException("campusId and clearCampus are mutually exclusive");
+		}
 		findClassInYear(establishmentId, academicYearId, schoolClassId, actor);
 		lockClass(establishmentId, schoolClassId);
 		Classroom current = requireClassroom(establishmentId, academicYearId, schoolClassId, classroomId);
+		requireAssignableCampus(establishmentId, campusId);
 		int updatedMaxStudents = maxStudents == null ? current.maxStudents() : maxStudents;
 		if (updatedMaxStudents < classroomRepository.countEnrollments(classroomId)) {
 			throw new SchoolCatalogConflictException();
 		}
 		try {
 			return classroomRepository.update(current, code == null ? current.code() : normalizeCode(code),
-				name == null ? current.name() : name, updatedMaxStudents);
+				name == null ? current.name() : name, updatedMaxStudents,
+				clearCampus ? null : campusId == null ? current.campusId() : campusId);
 		} catch (DataIntegrityViolationException exception) {
 			throw new SchoolCatalogConflictException();
 		}
@@ -343,6 +385,25 @@ public class SchoolCatalogApplicationService {
 			throw new IllegalArgumentException("classroomId is required unless the class has exactly one active classroom");
 		}
 		return classrooms.getFirst();
+	}
+
+	/** Noms des campus pour l'affichage des salles déjà autorisées à l'appelant. */
+	@Transactional(readOnly = true)
+	public Map<UUID, String> findCampusNames(UUID establishmentId) {
+		return campuses.findNames(establishmentId);
+	}
+
+	private void requireAssignableCampus(UUID establishmentId, UUID campusId) {
+		if (campusId == null) {
+			return;
+		}
+		try {
+			campuses.requireAssignable(establishmentId, campusId);
+		} catch (CampusNotFoundException exception) {
+			throw new SchoolCatalogNotFoundException();
+		} catch (CampusAccessDeniedException exception) {
+			throw new SchoolCatalogAccessDeniedException();
+		}
 	}
 
 	private Classroom requireClassroom(UUID establishmentId, UUID academicYearId, UUID schoolClassId, UUID classroomId) {
@@ -441,6 +502,10 @@ public class SchoolCatalogApplicationService {
 		var assignment = classSubjectRepository.findByEstablishmentIdAndClassIdAndSubjectId(
 			establishmentId, schoolClassId, subjectId).filter(SchoolClassSubject::enabled)
 			.orElseThrow(SchoolCatalogNotFoundException::new);
+		if (schoolClassRepository.isSubjectScheduledInOpenYear(schoolClassId, subjectId, establishmentId,
+			java.time.LocalDate.now(clock))) {
+			throw new SchoolCatalogConflictException("The subject is still scheduled in an active timetable of this class");
+		}
 		classSubjectRepository.disable(assignment.id(), establishmentId);
 	}
 

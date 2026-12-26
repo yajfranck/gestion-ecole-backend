@@ -26,6 +26,7 @@ public class ClassroomEntity {
 	@Column(nullable = false, length = 40) private String code;
 	@Column(nullable = false, length = 100) private String name;
 	@Column(nullable = false) private int maxStudents;
+	private UUID campusId;
 	@Column(nullable = false) private boolean enabled = true;
 	@Column(nullable = false, updatable = false) private Instant createdAt;
 	@Column(nullable = false) private Instant updatedAt;
@@ -33,24 +34,25 @@ public class ClassroomEntity {
 	protected ClassroomEntity() { }
 
 	public ClassroomEntity(UUID establishmentId, UUID academicYearId, UUID schoolClassId, String code, String name,
-		int maxStudents) {
+		int maxStudents, UUID campusId) {
 		this.establishmentId = establishmentId;
 		this.academicYearId = academicYearId;
 		this.schoolClassId = schoolClassId;
-		update(code, name, maxStudents);
+		update(code, name, maxStudents, campusId);
 	}
 
 	@PrePersist void onCreate() { createdAt = updatedAt = Instant.now(); }
 	@PreUpdate void onUpdate() { updatedAt = Instant.now(); }
 
-	public void update(String code, String name, int maxStudents) {
+	public void update(String code, String name, int maxStudents, UUID campusId) {
 		this.code = code;
 		this.name = name;
 		this.maxStudents = maxStudents;
+		this.campusId = campusId;
 	}
 	public void archive() { enabled = false; }
 	public Classroom toDomain() {
 		return new Classroom(id, establishmentId, academicYearId, schoolClassId, code, name, maxStudents,
-			enabled, createdAt, updatedAt);
+			enabled, createdAt, updatedAt, campusId);
 	}
 }

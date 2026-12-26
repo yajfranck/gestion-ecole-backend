@@ -61,23 +61,30 @@ public class JpaEnrollmentFeeChargeGateway implements EnrollmentFeeChargeGateway
 	@Transactional
 	public List<EnrollmentPaymentReceipt> applyFeesAndRecordPayments(Enrollment enrollment,
 		List<EnrollmentPaymentInput> payments, List<EnrollmentFinancialSelection> financialSelections, EmployeeActor actor) {
-		return applyFees(enrollment, payments, financialSelections, true, actor);
+		return applyFees(enrollment, payments, financialSelections, true, null, actor);
 	}
 
 	@Override
 	@Transactional
-	public void applyFeesLeavingBalanceDue(Enrollment enrollment, EmployeeActor actor) {
-		applyFees(enrollment, List.of(), List.of(), false, actor);
+	public void applyFeesLeavingBalanceDue(Enrollment enrollment, String deferralApprovalReason, EmployeeActor actor) {
+		applyFees(enrollment, List.of(), List.of(), false, deferralApprovalReason, actor);
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public java.util.Map<UUID, com.galactique.gestionecole.enrollments.application.EnrollmentPaymentStatus> paymentStatuses(UUID establishmentId, UUID academicYearId) {
+		return licenseApplicationService.canAccessFeature(establishmentId, LicenseFeature.TUITION, java.time.Instant.now())
+			? scheduleRepository.paymentStatuses(establishmentId, academicYearId) : null;
 	}
 
 	private List<EnrollmentPaymentReceipt> applyFees(Enrollment enrollment, List<EnrollmentPaymentInput> payments,
-		List<EnrollmentFinancialSelection> financialSelections, boolean paymentRequired, EmployeeActor actor) {
+		List<EnrollmentFinancialSelection> financialSelections, boolean paymentRequired, String deferralApprovalReason,
+		EmployeeActor actor) {
 		scheduleRepository.lockStudent(enrollment.establishmentId(), enrollment.studentId());
 		var selections = PaymentScheduleApplicationService.selectionMap(financialSelections);
 		List<TuitionFee> fees = tuitionRepository.findFees(enrollment.establishmentId(), enrollment.academicYearId())
 			.stream().filter(TuitionFee::enabled)
-			.filter(fee -> fee.studentId() == null || fee.studentId().equals(enrollment.studentId()))
-			.filter(fee -> fee.schoolClassIds().isEmpty() || fee.schoolClassIds().contains(enrollment.schoolClassId())).toList();
+			.filter(fee -> fee.appliesTo(enrollment.studentId(), enrollment.schoolClassId())).toList();
 		if (fees.isEmpty()) {
 			if (!payments.isEmpty() || !selections.isEmpty()) { throw new EnrollmentNotFoundException(); }
 			return List.of();
@@ -87,7 +94,8 @@ public class JpaEnrollmentFeeChargeGateway implements EnrollmentFeeChargeGateway
 			throw new EnrollmentAccessDeniedException();
 		}
 		HashSet<UUID> requestedFees = new HashSet<>();
-		var applicableIds = fees.stream().map(TuitionFee::id).collect(Collectors.toSet());
+		var feesById = fees.stream().collect(Collectors.toMap(TuitionFee::id, Function.identity()));
+		var applicableIds = feesById.keySet();
 		for (EnrollmentPaymentInput payment : payments) {
 			if (payment == null || payment.feeId() == null || !requestedFees.add(payment.feeId())) {
 				throw new EnrollmentPaymentValidationException("Payment fee IDs must be non-null and unique");
@@ -109,7 +117,11 @@ public class JpaEnrollmentFeeChargeGateway implements EnrollmentFeeChargeGateway
 		List<EnrollmentPaymentReceipt> receipts = new ArrayList<>();
 		try {
             for (StudentFeeCharge charge : chargesByFee.values()) {
-                schedules.initialize(charge, enrollment, selections.get(charge.feeId()), true, actor.username());
+                var selection = selections.get(charge.feeId());
+                if (selection == null && deferralApprovalReason != null) {
+                    selection = schedules.deferralApproval(feesById.get(charge.feeId()), enrollment, null, true, deferralApprovalReason);
+                }
+                schedules.initialize(charge, enrollment, selection, true, actor.username());
             }
             // Recurring plans and discounts change only this new charge's snapshot.
             chargesByFee = tuitionRepository.findChargesForStudentAndYear(enrollment.establishmentId(),

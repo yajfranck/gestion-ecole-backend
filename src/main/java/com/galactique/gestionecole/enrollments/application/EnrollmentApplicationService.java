@@ -7,6 +7,9 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.galactique.gestionecole.enrollments.domain.ClassroomAssignmentCandidate;
+import com.galactique.gestionecole.enrollments.domain.ClassroomAssignmentCandidateRepository;
+import com.galactique.gestionecole.shared.ResultPage;
 import com.galactique.gestionecole.employees.application.EmployeeActor;
 import com.galactique.gestionecole.schoolclasses.application.AcademicCalendarAccessDeniedException;
 import com.galactique.gestionecole.schoolclasses.application.AcademicCalendarNotFoundException;
@@ -18,11 +21,13 @@ import com.galactique.gestionecole.schoolclasses.domain.Classroom;
 import com.galactique.gestionecole.students.application.StudentAccessDeniedException;
 import com.galactique.gestionecole.students.application.StudentApplicationService;
 import com.galactique.gestionecole.students.application.StudentNotFoundException;
+import com.galactique.gestionecole.students.application.StudentStatusService;
 import com.galactique.gestionecole.students.domain.Student;
 import com.galactique.gestionecole.enrollments.domain.Enrollment;
 import com.galactique.gestionecole.enrollments.domain.EnrollmentRepository;
 import com.galactique.gestionecole.licenses.application.LicenseApplicationService;
 import com.galactique.gestionecole.licenses.domain.LicenseFeature;
+import com.galactique.gestionecole.subscriptions.application.SubscriptionQuotaService;
 
 @Service
 public class EnrollmentApplicationService {
@@ -32,13 +37,20 @@ public class EnrollmentApplicationService {
 	private final SchoolCatalogApplicationService schoolCatalogApplicationService;
 	private final EnrollmentFeeChargeGateway enrollmentFeeChargeGateway;
 	private final LicenseApplicationService licenseApplicationService;
+	private final StudentStatusService studentStatuses;
+	private final SubscriptionQuotaService subscriptionQuotas;
+	private final ClassroomAssignmentCandidateRepository rosters;
 
 	public EnrollmentApplicationService(EnrollmentRepository enrollmentRepository,
 		StudentApplicationService studentApplicationService,
 		SchoolCalendarApplicationService schoolCalendarApplicationService,
 		SchoolCatalogApplicationService schoolCatalogApplicationService,
 		EnrollmentFeeChargeGateway enrollmentFeeChargeGateway,
-		LicenseApplicationService licenseApplicationService) {
+		LicenseApplicationService licenseApplicationService, StudentStatusService studentStatuses,
+		SubscriptionQuotaService subscriptionQuotas, ClassroomAssignmentCandidateRepository rosters) {
+		this.rosters = rosters;
+		this.subscriptionQuotas = subscriptionQuotas;
+		this.studentStatuses = studentStatuses;
 		this.enrollmentRepository = enrollmentRepository;
 		this.studentApplicationService = studentApplicationService;
 		this.schoolCalendarApplicationService = schoolCalendarApplicationService;
@@ -93,6 +105,26 @@ public class EnrollmentApplicationService {
 		return List.copyOf(students);
 	}
 
+	/** Élèves actifs d’une classe, recherchés et paginés par la base. */
+	@Transactional(readOnly = true)
+	public ResultPage<ClassroomAssignmentCandidate> searchStudentsByClass(UUID establishmentId, UUID academicYearId,
+		UUID schoolClassId, String search, int page, int size, EmployeeActor actor) {
+		if (!ResultPage.accepts(page, size, search)) {
+			throw new IllegalArgumentException("Invalid page, size or search");
+		}
+		validateAcademicYear(establishmentId, academicYearId, actor);
+		try {
+			schoolCatalogApplicationService.findClassInYear(establishmentId, academicYearId, schoolClassId, actor);
+		} catch (SchoolCatalogNotFoundException exception) {
+			throw new EnrollmentNotFoundException();
+		} catch (SchoolCatalogAccessDeniedException exception) {
+			throw new EnrollmentAccessDeniedException();
+		}
+		var result = rosters.findClassCandidates(establishmentId, academicYearId, schoolClassId,
+			search == null || search.isBlank() ? null : search.strip(), false, page, size);
+		return new ResultPage<>(result.content(), page, size, result.totalElements());
+	}
+
 	@Transactional(readOnly = true)
 	public List<Enrollment> findEnrollmentsByClass(UUID establishmentId, UUID academicYearId,
 		UUID schoolClassId, EmployeeActor actor) {
@@ -129,10 +161,24 @@ public class EnrollmentApplicationService {
 			establishmentId, academicYearId, studentId).orElseThrow(EnrollmentNotFoundException::new);
 	}
 
+	/** Une présence saisie avant une annulation reste rattachée à l’ancienne inscription. */
+	@Transactional(readOnly = true)
+	public List<UUID> findEnrollmentIdsForStudent(Enrollment enrollment) {
+		return enrollmentRepository.findAllByStudent(enrollment.establishmentId(), enrollment.academicYearId(),
+			enrollment.studentId()).stream().map(Enrollment::id).toList();
+	}
+
+	/** Situation de règlement des élèves de l’année, vide sans licence de gestion des frais. */
+	@Transactional(readOnly = true)
+	public java.util.Map<UUID, EnrollmentPaymentStatus> findPaymentStatuses(UUID establishmentId, UUID academicYearId, EmployeeActor actor) {
+		validateAcademicYear(establishmentId, academicYearId, actor);
+		return enrollmentFeeChargeGateway.paymentStatuses(establishmentId, academicYearId);
+	}
+
 	@Transactional
 	public EnrollmentCreationResult create(UUID establishmentId, UUID academicYearId, CreateEnrollmentCommand command,
 		EmployeeActor actor) {
-		return create(establishmentId, academicYearId, command, false, actor);
+		return create(establishmentId, academicYearId, command, false, null, actor);
 	}
 
 	/**
@@ -143,18 +189,19 @@ public class EnrollmentApplicationService {
 	 */
 	@Transactional
 	public Enrollment createImported(UUID establishmentId, UUID academicYearId, UUID studentId, UUID schoolClassId,
-		UUID classroomId, EmployeeActor actor) {
+		UUID classroomId, String deferralApprovalReason, EmployeeActor actor) {
 		return create(establishmentId, academicYearId,
-			new CreateEnrollmentCommand(studentId, schoolClassId, classroomId, true, List.of()), true, actor).enrollment();
+			new CreateEnrollmentCommand(studentId, schoolClassId, classroomId, true, List.of()), true, deferralApprovalReason, actor).enrollment();
 	}
 
 	private EnrollmentCreationResult create(UUID establishmentId, UUID academicYearId, CreateEnrollmentCommand command,
-		boolean imported, EmployeeActor actor) {
+		boolean imported, String deferralApprovalReason, EmployeeActor actor) {
 		validateAcademicYear(establishmentId, academicYearId, actor);
 		Classroom classroom;
 		try {
 			schoolCalendarApplicationService.lockYearForEnrollment(establishmentId, academicYearId, actor);
 			studentApplicationService.findById(establishmentId, command.studentId(), actor);
+			studentStatuses.activateForEnrollment(establishmentId, command.studentId(), actor.username());
 			if (imported && command.classroomId() == null) {
 				schoolCatalogApplicationService.findClassInYear(establishmentId, academicYearId, command.schoolClassId(), actor);
 				classroom = null;
@@ -168,8 +215,12 @@ public class EnrollmentApplicationService {
 			| SchoolCatalogAccessDeniedException exception) {
 			throw new EnrollmentAccessDeniedException();
 		}
-		if (enrollmentRepository.existsByStudentIdAndAcademicYearId(command.studentId(), academicYearId)) {
+		if (enrollmentRepository.existsActiveByStudentIdAndAcademicYearId(command.studentId(), academicYearId)) {
 			throw new EnrollmentConflictException();
+		}
+		if (!imported) {
+			// Un import contrôle le quota une seule fois, pour tout le fichier.
+			subscriptionQuotas.requireEnrollmentCapacity(establishmentId, academicYearId, command.studentId());
 		}
 		if (classroom != null) {
 			ensureClassroomCapacity(classroom);
@@ -178,7 +229,7 @@ public class EnrollmentApplicationService {
 			Enrollment enrollment = enrollmentRepository.save(establishmentId, command.studentId(), academicYearId,
 				command.schoolClassId(), classroom == null ? null : classroom.id(), command.acceptAdvance(), actor.username());
 			if (imported) {
-				enrollmentFeeChargeGateway.applyFeesLeavingBalanceDue(enrollment, actor);
+				enrollmentFeeChargeGateway.applyFeesLeavingBalanceDue(enrollment, deferralApprovalReason, actor);
 				return new EnrollmentCreationResult(enrollment, List.of());
 			}
 			var payments = enrollmentFeeChargeGateway.applyFeesAndRecordPayments(enrollment, command.payments(), command.financialSelections(), actor);

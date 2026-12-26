@@ -16,6 +16,8 @@ import com.galactique.gestionecole.licenses.domain.LicenseFeature;
 import com.galactique.gestionecole.students.domain.Student;
 import com.galactique.gestionecole.students.domain.StudentPage;
 import com.galactique.gestionecole.students.domain.StudentRepository;
+import com.galactique.gestionecole.students.domain.StudentStatus;
+import com.galactique.gestionecole.students.domain.StudentStatusChange;
 
 @Service
 public class StudentApplicationService {
@@ -25,21 +27,25 @@ public class StudentApplicationService {
 	private final StudentRepository studentRepository;
 	private final EmployeeApplicationService employeeApplicationService;
 	private final LicenseApplicationService licenseApplicationService;
+	private final StudentStatusService statuses;
 
 	public StudentApplicationService(
 		StudentRepository studentRepository,
 		EmployeeApplicationService employeeApplicationService,
-		LicenseApplicationService licenseApplicationService) {
+		LicenseApplicationService licenseApplicationService, StudentStatusService statuses) {
 		this.studentRepository = studentRepository;
 		this.employeeApplicationService = employeeApplicationService;
 		this.licenseApplicationService = licenseApplicationService;
+		this.statuses = statuses;
 	}
 
 	@Transactional
 	public Student create(UUID establishmentId, CreateStudentCommand command, EmployeeActor actor) {
 		requireAccessibleEstablishment(establishmentId, actor);
 		try {
-			return studentRepository.save(establishmentId, command.firstName(), command.lastName(), command.dateOfBirth(), normalizeHealth(command.healthNotes()));
+			Student student = studentRepository.save(establishmentId, command.firstName(), command.lastName(), command.dateOfBirth(), normalizeHealth(command.healthNotes()));
+			statuses.recordCreation(student, actor.username());
+			return student;
 		} catch (DataIntegrityViolationException exception) {
 			throw new StudentConflictException();
 		}
@@ -53,15 +59,26 @@ public class StudentApplicationService {
 
 	@Transactional(readOnly = true)
 	public StudentPage findPage(UUID establishmentId, String search, int page, int size, EmployeeActor actor) {
+		return findPage(establishmentId, search, null, page, size, actor);
+	}
+
+	/** Sans statut, la page contient tous les dossiers non archivés. */
+	@Transactional(readOnly = true)
+	public StudentPage findPage(UUID establishmentId, String search, StudentStatus status, int page, int size,
+		EmployeeActor actor) {
 		requireAccessibleEstablishment(establishmentId, actor);
 		if (page < 0 || size < 1 || size > MAX_PAGE_SIZE) {
 			throw new InvalidStudentPageException();
 		}
+		if (search != null && search.strip().length() > MAX_SEARCH_LENGTH) {
+			throw new InvalidStudentPageException();
+		}
+		if (status != null) {
+			return studentRepository.findPageByStatus(establishmentId, status,
+				search == null || search.isBlank() ? null : search.strip(), page, size);
+		}
 		if (search == null || search.isBlank()) {
 			return studentRepository.findPageByEstablishmentId(establishmentId, page, size);
-		}
-		if (search.strip().length() > MAX_SEARCH_LENGTH) {
-			throw new InvalidStudentPageException();
 		}
 		return studentRepository.searchByEstablishmentId(establishmentId, search.strip(), page, size);
 	}
@@ -104,7 +121,21 @@ public class StudentApplicationService {
 	@Transactional
 	public void archive(UUID establishmentId, UUID studentId, EmployeeActor actor) {
 		findActiveStudent(establishmentId, studentId, actor);
-		studentRepository.archive(studentId, establishmentId);
+		statuses.archive(establishmentId, studentId, actor.username());
+	}
+
+	/** Change le statut d'une fiche, y compris archivée pour permettre sa réintégration. */
+	@Transactional
+	public Student changeStatus(UUID establishmentId, UUID studentId, ChangeStudentStatusCommand command,
+		EmployeeActor actor) {
+		requireAccessibleEstablishment(establishmentId, actor);
+		return statuses.change(establishmentId, studentId, command, actor.username());
+	}
+
+	@Transactional(readOnly = true)
+	public List<StudentStatusChange> findStatusHistory(UUID establishmentId, UUID studentId, EmployeeActor actor) {
+		findIncludingArchived(establishmentId, studentId, actor);
+		return statuses.findHistory(establishmentId, studentId);
 	}
 
     private String normalizeHealth(String notes) {

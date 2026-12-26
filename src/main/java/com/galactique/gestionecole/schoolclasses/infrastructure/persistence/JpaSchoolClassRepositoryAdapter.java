@@ -7,6 +7,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.galactique.gestionecole.shared.ResultPage;
 import com.galactique.gestionecole.schoolclasses.domain.SchoolClass;
 import com.galactique.gestionecole.schoolclasses.domain.SchoolClassRepository;
 
@@ -24,6 +25,20 @@ public class JpaSchoolClassRepositoryAdapter implements SchoolClassRepository {
 		return jpaRepository.saveAndFlush(new SchoolClassEntity(establishmentId, code, name,
 			SchoolClass.normalizeSeries(series)))
 			.toDomain();
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public ResultPage<SchoolClass> search(UUID establishmentId, String search, String series, int page, int size) {
+		var result = jpaRepository.search(establishmentId, ResultPage.pattern(search), series == null ? "" : series.strip(),
+			org.springframework.data.domain.PageRequest.of(page, size));
+		return new ResultPage<>(result.getContent().stream().map(SchoolClassEntity::toDomain).toList(), page, size, result.getTotalElements());
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public List<String> findSeries(UUID establishmentId) {
+		return jpaRepository.findSeries(establishmentId);
 	}
 
 	@Override
@@ -75,6 +90,19 @@ public class JpaSchoolClassRepositoryAdapter implements SchoolClassRepository {
 			schoolClassId, establishmentId).orElseThrow();
 		entity.archive();
 		return entity.toDomain();
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public boolean isUsedInOpenYear(UUID schoolClassId, UUID establishmentId, java.time.LocalDate today) {
+		return jpaRepository.countOpenYearUsages(schoolClassId, establishmentId, today) > 0;
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public boolean isSubjectScheduledInOpenYear(UUID schoolClassId, UUID subjectId, UUID establishmentId,
+		java.time.LocalDate today) {
+		return jpaRepository.countOpenYearSubjectEntries(schoolClassId, subjectId, establishmentId, today) > 0;
 	}
 
 	@Override

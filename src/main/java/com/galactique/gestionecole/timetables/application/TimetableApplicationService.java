@@ -26,7 +26,7 @@ import com.galactique.gestionecole.schoolclasses.domain.ClassroomRepository;
 import com.galactique.gestionecole.schoolclasses.domain.SchoolClassRepository;
 import com.galactique.gestionecole.schoolclasses.application.SchoolClassOperationalityService;
 import com.galactique.gestionecole.schoolclasses.domain.SubjectRepository;
-import com.galactique.gestionecole.security.domain.UserAccountRepository;
+import com.galactique.gestionecole.security.application.CallerScopeService;
 import com.galactique.gestionecole.timetables.domain.NonWorkingDay;
 import com.galactique.gestionecole.timetables.domain.TimetableEntry;
 import com.galactique.gestionecole.timetables.domain.TimetableRepository;
@@ -36,7 +36,7 @@ public class TimetableApplicationService {
 	private static final Comparator<TimetableEntry> ORDER = Comparator.comparing(TimetableEntry::dayOfWeek)
 		.thenComparing(TimetableEntry::startTime).thenComparing(TimetableEntry::id);
 	private final TimetableRepository repository;
-	private final UserAccountRepository accounts;
+	private final CallerScopeService callerScope;
 	private final EmployeeRepository employees;
 	private final EstablishmentRepository schools;
 	private final AcademicYearRepository years;
@@ -47,12 +47,12 @@ public class TimetableApplicationService {
 	private final LicenseApplicationService licenses;
 	private final SchoolClassOperationalityService schoolClassOperationalityService;
 
-	public TimetableApplicationService(TimetableRepository repository, UserAccountRepository accounts,
+	public TimetableApplicationService(TimetableRepository repository, CallerScopeService callerScope,
 		EmployeeRepository employees, EstablishmentRepository schools, AcademicYearRepository years,
 		SchoolClassRepository classes, ClassroomRepository classrooms, SubjectRepository subjects,
 		ClassSubjectRepository assignments, LicenseApplicationService licenses,
 		SchoolClassOperationalityService schoolClassOperationalityService) {
-		this.repository = repository; this.accounts = accounts; this.employees = employees; this.schools = schools;
+		this.repository = repository; this.callerScope = callerScope; this.employees = employees; this.schools = schools;
 		this.years = years; this.classes = classes; this.classrooms = classrooms; this.subjects = subjects;
 		this.assignments = assignments; this.licenses = licenses;
 		this.schoolClassOperationalityService = schoolClassOperationalityService;
@@ -203,10 +203,11 @@ public class TimetableApplicationService {
 	}
 
 	private void requireScope(UUID school, String actor, boolean lock) {
-		var account = accounts.findByUsername(actor).filter(a -> a.enabled() && !a.locked()).orElseThrow(TimetableAccessDeniedException::new);
-		var employee = employees.findByUserAccountIdAndEstablishmentId(account.id(), school).filter(e -> e.enabled() && account.id().equals(e.userAccountId()))
-			.orElseThrow(TimetableAccessDeniedException::new);
-		if (!employee.establishmentId().equals(school)) { throw new TimetableNotFoundException(); }
+		try {
+			callerScope.requireEstablishment(actor, school);
+		} catch (org.springframework.security.access.AccessDeniedException exception) {
+			throw new TimetableAccessDeniedException();
+		}
 		var establishment = (lock ? schools.findByIdForUpdate(school) : schools.findById(school))
 			.filter(s -> s.enabled()).orElseThrow(TimetableNotFoundException::new);
 		if (!licenses.canAccessFeature(establishment.id(), LicenseFeature.SCHOOL_MANAGEMENT, Instant.now())) {

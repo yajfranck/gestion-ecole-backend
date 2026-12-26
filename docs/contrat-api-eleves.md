@@ -60,7 +60,7 @@ Réponse `201 Created` :
 }
 ```
 
-`dateOfBirth` vaut `null` si elle n'est pas renseignée. Une date future ou invalide renvoie `400`. `studentNumber` est attribué par le serveur.
+`dateOfBirth` vaut `null` si elle n'est pas renseignée. Une date future ou invalide renvoie `400`. `studentNumber` est attribué par le serveur. `healthNotes` n'est renvoyé qu'à un appelant ayant `can_student_health_read` (sinon `null`), jamais dans les listes ; le modifier exige cette même permission.
 
 ## 2. Importer des élèves par CSV
 
@@ -71,6 +71,7 @@ L'import est **asynchrone** : le dépôt répond immédiatement, puis le client 
 `POST {E}/school-years/{academicYearId}/student-imports`
 
 - Corps : `multipart/form-data`, fichier dans la partie `file`
+- Paramètre facultatif `deferralApprovalReason` (1 000 caractères) : approuve les reports de paiement soumis à accord ; exige `can_payment_schedule_override`
 - Permissions, toutes requises : `can_student_import`, `can_student_create`, `can_enrollment_create`, `can_guardian_link`
 - Licences : `STUDENT_RECORDS` et `SCHOOL_MANAGEMENT`, ainsi que `TUITION` si des frais s'appliquent
 

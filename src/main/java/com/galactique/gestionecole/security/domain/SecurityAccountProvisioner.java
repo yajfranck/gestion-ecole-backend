@@ -12,11 +12,24 @@ public interface SecurityAccountProvisioner {
 
 	UUID createEmployeeAccount(String username, String rawPassword, Set<String> effectiveRoleCodes);
 
-	void updateEmployeeAccount(UUID userAccountId, String username, Set<String> effectiveRoleCodes);
+	/**
+	 * Remplace les rôles issus des emplois du compte. Les rôles indépendants d'un emploi (tuteur, périmètre
+	 * plateforme) et ceux de {@code otherMembershipRoleCodes} déjà portés par le compte sont conservés.
+	 */
+	void updateEmployeeAccount(UUID userAccountId, String username, Set<String> effectiveRoleCodes,
+		Set<String> otherMembershipRoleCodes);
 
-	void updateEmployeeRoles(UUID userAccountId, Set<String> effectiveRoleCodes);
+	/** Même règle de conservation que {@link #updateEmployeeAccount}, sans changer l'identifiant. */
+	void updateEmployeeRoles(UUID userAccountId, Set<String> effectiveRoleCodes, Set<String> otherMembershipRoleCodes);
 
 	void addEmployeeRoles(UUID userAccountId, Set<String> roleCodes);
 
-	void disableEmployeeAccount(UUID userAccountId);
+	/**
+	 * Retire l'accès lié à un emploi désactivé. Le compte n'est fermé que s'il ne sert plus à rien d'autre :
+	 * ni autre emploi actif, ni portail tuteur, ni périmètre plateforme.
+	 */
+	void revokeEmployeeAccess(UUID userAccountId, Set<String> otherMembershipRoleCodes);
+
+	/** Rouvre le compte si nécessaire et lui rend les rôles de l'emploi réactivé ou nouvellement rattaché. */
+	void restoreEmployeeAccess(UUID userAccountId, Set<String> effectiveRoleCodes, Set<String> otherMembershipRoleCodes);
 }

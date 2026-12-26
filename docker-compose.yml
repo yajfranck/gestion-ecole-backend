@@ -118,6 +118,9 @@ services:
       # absente : il laisse le placeholder littéral. La syntaxe « :? » fait donc
       # échouer Compose avec un message clair, avant tout démarrage.
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET est requis}
+      # log (défaut) : message écrit dans les logs, rien n'est envoyé.
+      # Définir MAIL_DELIVERY=smtp dans le .env du serveur pour l'envoi réel.
+      MAIL_DELIVERY: ${MAIL_DELIVERY:-log}
       SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USERNAME: ${SMTP_USERNAME:?SMTP_USERNAME est requis}
@@ -139,6 +142,12 @@ services:
       # variable, le défaut applicatif place les pièces jointes pédagogiques
       # dans le /tmp du conteneur, perdues à chaque remplacement.
       LEARNING_STORAGE_ROOT: /var/lib/gestion-ecole/learning-private
+
+      # Journal d'audit : durée de conservation (P1Y = 1 an), fréquence de purge
+      # et fuseau d'affichage.
+      AUDIT_RETENTION: ${AUDIT_RETENTION:-P1Y}
+      AUDIT_PURGE_INTERVAL: ${AUDIT_PURGE_INTERVAL:-PT24H}
+      AUDIT_TIME_ZONE: ${AUDIT_TIME_ZONE:-Africa/Douala}
 
       # Pool HikariCP ; les défauts du profil production sont 10 / 2 / 30000.
       DB_POOL_MAX_SIZE: ${DB_POOL_MAX_SIZE:-10}

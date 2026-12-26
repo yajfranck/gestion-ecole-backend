@@ -26,8 +26,13 @@ public class SchoolCatalogExceptionHandler {
 		return problem(HttpStatus.FORBIDDEN, "Operation is outside the caller's establishment scope");
 	}
 
-	@ExceptionHandler({SchoolCatalogConflictException.class, DataIntegrityViolationException.class})
-	ResponseEntity<ProblemDetail> handleConflict() {
+	@ExceptionHandler(SchoolCatalogConflictException.class)
+	ResponseEntity<ProblemDetail> handleConflict(SchoolCatalogConflictException exception) {
+		return problem(HttpStatus.CONFLICT, exception.getMessage());
+	}
+
+	@ExceptionHandler(DataIntegrityViolationException.class)
+	ResponseEntity<ProblemDetail> handleDataConflict() {
 		return problem(HttpStatus.CONFLICT, "School catalog code or association already exists");
 	}
 

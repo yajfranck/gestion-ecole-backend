@@ -250,7 +250,7 @@ class TimetableControllerTests {
 		mvc.perform(get(f.url(f.roomA()))).andExpect(status().isUnauthorized());
 		mvc.perform(get(f.url(f.roomA())).with(f.as("can_timetable_create"))).andExpect(status().isForbidden());
 		mvc.perform(get(f.url(f.roomA())).with(user("admin-tech").authorities(new SimpleGrantedAuthority("can_timetable_read"))))
-			.andExpect(status().isForbidden());
+			.andExpect(status().isOk());
 		String id = create(f, f.roomA(), payload(f.subject(), f.teacherA(), "MONDAY", "08:00", "09:00", ""));
 		assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("UPDATE timetable_entries SET teacher_id=? WHERE id=?",
 			foreign.teacherA(), UUID.fromString(id)));
@@ -259,7 +259,7 @@ class TimetableControllerTests {
 		String foreignEntry = create(foreign, foreign.roomA(), payload(foreign.subject(), null, "TUESDAY", "08:00", "09:00", ""));
 		assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("UPDATE timetable_entries SET copied_from_id=? WHERE id=?",
 			UUID.fromString(foreignEntry), UUID.fromString(id)));
-		accounts.updateEmployeeRoles(f.account(), Set.of("STAFF"));
+		accounts.updateEmployeeRoles(f.account(), Set.of("STAFF"), Set.of());
 		mvc.perform(get(f.url(f.roomA())).with(currentToken(f.email()))).andExpect(status().isForbidden());
 		jdbc.update("UPDATE platform_licenses SET suspended_at=CURRENT_TIMESTAMP WHERE establishment_id=?", foreign.school());
 		mvc.perform(get(foreign.url(foreign.roomA())).with(foreign.as("can_timetable_read"))).andExpect(status().isForbidden());
@@ -284,6 +284,18 @@ class TimetableControllerTests {
 			assertEquals(Set.of(201, 409), Set.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)));
 		}
 		assertEquals(1, activeCount(f.roomA()) + activeCount(f.roomB()));
+	}
+
+	@Test
+	void aSubjectStillScheduledCannotBeRemovedFromTheClass() throws Exception {
+		var f = fixture();
+		String id = create(f, f.roomA(), payload(f.subject(), f.teacherA(), "MONDAY", "08:00", "09:00", ""));
+		String subjectUrl = f.classUrl() + "/subjects/" + f.subject();
+		mvc.perform(delete(subjectUrl).with(user("admin-tech").authorities(new SimpleGrantedAuthority("can_class_subject_unassign"))))
+			.andExpect(status().isConflict());
+		mvc.perform(delete(f.url(f.roomA()) + "/" + id).with(f.as("can_timetable_delete"))).andExpect(status().isNoContent());
+		mvc.perform(delete(subjectUrl).with(user("admin-tech").authorities(new SimpleGrantedAuthority("can_class_subject_unassign"))))
+			.andExpect(status().isNoContent());
 	}
 
 	private Fixture fixture() {

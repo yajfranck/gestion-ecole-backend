@@ -4,9 +4,12 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.galactique.gestionecole.shared.ResultPage;
 import com.galactique.gestionecole.attendance.domain.AttendanceRecord;
 import com.galactique.gestionecole.attendance.domain.AttendanceRepository;
 import com.galactique.gestionecole.attendance.domain.AttendanceStatus;
@@ -57,8 +60,17 @@ public class JpaAttendanceRepositoryAdapter implements AttendanceRepository {
 
 	@Override
 	@Transactional(readOnly = true)
-	public List<AttendanceRecord> findByEnrollmentIdAndDateRange(UUID enrollmentId, LocalDate from, LocalDate to) {
-		return jpaRepository.findAllByEnrollmentIdAndAttendanceDateBetweenOrderByAttendanceDateAsc(
-			enrollmentId, from, to).stream().map(AttendanceRecordEntity::toDomain).toList();
+	public List<AttendanceRecord> findByEnrollmentIdsAndDateRange(List<UUID> enrollmentIds, LocalDate from, LocalDate to) {
+		return jpaRepository.findAllByEnrollmentIdInAndAttendanceDateBetweenOrderByAttendanceDateAsc(
+			enrollmentIds, from, to).stream().map(AttendanceRecordEntity::toDomain).toList();
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public ResultPage<AttendanceRecord> findPageByEnrollmentIdsAndDateRange(List<UUID> enrollmentIds, LocalDate from, LocalDate to,
+		int page, int size) {
+		var result = jpaRepository.findAllByEnrollmentIdInAndAttendanceDateBetween(enrollmentIds, from, to,
+			PageRequest.of(page, size, Sort.by(Sort.Order.desc("attendanceDate"), Sort.Order.asc("id"))));
+		return new ResultPage<>(result.getContent().stream().map(AttendanceRecordEntity::toDomain).toList(), page, size, result.getTotalElements());
 	}
 }

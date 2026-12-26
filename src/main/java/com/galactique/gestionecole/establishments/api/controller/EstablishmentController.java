@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.galactique.gestionecole.establishments.api.dto.EstablishmentOnboardingResponse;
+import com.galactique.gestionecole.establishments.api.dto.EstablishmentReactivationResponse;
 import com.galactique.gestionecole.establishments.api.dto.EstablishmentResponse;
 import com.galactique.gestionecole.establishments.api.dto.OnboardEstablishmentRequest;
 import com.galactique.gestionecole.establishments.api.dto.UpdateEstablishmentRequest;
@@ -71,6 +72,14 @@ public class EstablishmentController {
 		@RequestBody UpdateEstablishmentRequest request, Authentication authentication) {
 		return EstablishmentResponse.from(establishmentApplicationService.update(establishmentId,
 			request.toCommand(), authentication.getName()));
+	}
+
+	/** Réactive un établissement et les employés désactivés par sa fermeture. */
+	@PostMapping("/{establishmentId}/reactivation")
+	@PreAuthorize("hasAuthority('can_establishment_delete')")
+	public EstablishmentReactivationResponse reactivateEstablishment(@PathVariable UUID establishmentId, Authentication authentication) {
+		callerScope.requirePlatformScope(authentication.getName());
+		return EstablishmentReactivationResponse.from(establishmentApplicationService.reactivate(establishmentId));
 	}
 
 	/** Désactive un établissement ainsi que les accès de ses membres. */

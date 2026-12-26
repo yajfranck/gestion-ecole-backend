@@ -4,9 +4,13 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,6 +18,8 @@ import org.springframework.mail.MailException;
 import org.springframework.stereotype.Service;
 
 import com.galactique.gestionecole.employees.application.EmployeeActor;
+import com.galactique.gestionecole.employees.domain.Employee;
+import com.galactique.gestionecole.employees.domain.EmployeeRepository;
 import com.galactique.gestionecole.enrollments.application.EnrollmentApplicationService;
 import com.galactique.gestionecole.enrollments.application.EnrollmentNotFoundException;
 import com.galactique.gestionecole.enrollments.domain.Enrollment;
@@ -29,6 +35,7 @@ import com.galactique.gestionecole.schoolclasses.domain.ClassroomRepository;
 import com.galactique.gestionecole.schoolclasses.domain.SchoolClass;
 import com.galactique.gestionecole.schoolclasses.domain.SchoolClassRepository;
 import com.galactique.gestionecole.students.application.StudentApplicationService;
+import com.galactique.gestionecole.tuition.application.CertificateFeeRequirementService;
 import com.galactique.gestionecole.tuition.domain.PaymentScheduleRepository;
 
 /** Volontairement sans transaction : le rendu et les envois SMTP ne doivent pas retenir de connexion à la base. */
@@ -44,6 +51,8 @@ public class EnrollmentCertificateService {
 	private final SchoolClassRepository schoolClasses;
 	private final ClassroomRepository classrooms;
 	private final PaymentScheduleRepository settings;
+	private final CertificateFeeRequirementService requiredFees;
+	private final EmployeeRepository employees;
 	private final EnrollmentCertificatePdfRenderer renderer;
 	private final EnrollmentCertificateMailer mailer;
 	private final Clock clock;
@@ -51,6 +60,7 @@ public class EnrollmentCertificateService {
 	public EnrollmentCertificateService(EnrollmentApplicationService enrollments, StudentApplicationService students,
 		GuardianApplicationService guardians, EstablishmentRepository establishments, AcademicYearRepository years,
 		SchoolClassRepository schoolClasses, ClassroomRepository classrooms, PaymentScheduleRepository settings,
+		CertificateFeeRequirementService requiredFees, EmployeeRepository employees,
 		EnrollmentCertificatePdfRenderer renderer, EnrollmentCertificateMailer mailer, Clock clock) {
 		this.enrollments = enrollments;
 		this.students = students;
@@ -60,9 +70,23 @@ public class EnrollmentCertificateService {
 		this.schoolClasses = schoolClasses;
 		this.classrooms = classrooms;
 		this.settings = settings;
+		this.requiredFees = requiredFees;
+		this.employees = employees;
 		this.renderer = renderer;
 		this.mailer = mailer;
 		this.clock = clock;
+	}
+
+	/** Même règle que la délivrance, pour l’annoncer avant de la demander. */
+	public CertificateAvailability availability(UUID establishmentId, UUID academicYearId, UUID studentId,
+		EmployeeActor actor) {
+		Enrollment enrollment = enrollments.findEnrollmentForAttendanceHistory(establishmentId, academicYearId,
+			studentId, actor);
+		if (!enrollment.active()) {
+			return new CertificateAvailability(Reason.ENROLLMENT_NOT_ACTIVE, List.of());
+		}
+		List<String> unpaid = unpaidFeeTypes(enrollment);
+		return new CertificateAvailability(unpaid.isEmpty() ? null : Reason.REQUIRED_FEES_UNPAID, unpaid);
 	}
 
 	public EnrollmentCertificatePdf generate(UUID establishmentId, UUID academicYearId, UUID studentId,
@@ -79,6 +103,10 @@ public class EnrollmentCertificateService {
 		if (!enrollment.active()) {
 			throw new EnrollmentCertificateConflictException(Reason.ENROLLMENT_NOT_ACTIVE);
 		}
+		List<String> unpaid = unpaidFeeTypes(enrollment);
+		if (!unpaid.isEmpty()) {
+			throw EnrollmentCertificateConflictException.requiredFeesUnpaid(unpaid);
+		}
 		var student = students.findIncludingArchived(establishmentId, studentId, actor);
 		var establishment = establishments.findById(establishmentId).orElseThrow(EnrollmentNotFoundException::new);
 		var year = years.findByIdAndEstablishmentId(academicYearId, establishmentId)
@@ -92,7 +120,7 @@ public class EnrollmentCertificateService {
 			establishment.city(), year.name(),
 			year.startsOn(), year.endsOn(), student.firstName(), student.lastName(), student.studentNumber(),
 			student.dateOfBirth(), className(schoolClass), classroom, LocalDate.now(clock.withZone(zone)),
-			issueMentionShown);
+			issueMentionShown, issueMentionShown ? administratorInitials(establishmentId) : null);
 		String fileName = "certificat-scolarite-" + slug(student.studentNumber()) + "-" + slug(year.name()) + ".pdf";
 		return new EnrollmentCertificatePdf(fileName, renderer.render(document), document);
 	}
@@ -117,6 +145,26 @@ public class EnrollmentCertificateService {
 			throw new EnrollmentCertificateNotSentException();
 		}
 		return deliveries;
+	}
+
+	private List<String> unpaidFeeTypes(Enrollment enrollment) {
+		return requiredFees.unpaidFeeTypes(enrollment.establishmentId(), enrollment.academicYearId(),
+			enrollment.studentId(), enrollment.schoolClassId());
+	}
+
+	/** Le plus ancien administrateur actif signe pour l’école ; null si elle n’en a pas. */
+	private String administratorInitials(UUID establishmentId) {
+		return employees.findAllByEstablishmentId(establishmentId).stream()
+			.filter(employee -> employee.enabled() && employee.establishmentAdmin())
+			.min(Comparator.comparing(Employee::createdAt).thenComparing(Employee::id))
+			.map(employee -> initials(employee.firstName() + " " + employee.lastName())).orElse(null);
+	}
+
+	/** « Jean-Marc Ngo » donne « J.M.N. ». */
+	static String initials(String fullName) {
+		return Arrays.stream(fullName.split("[^\\p{L}]+")).filter(part -> !part.isEmpty())
+			.map(part -> part.substring(0, part.offsetByCodePoints(0, 1)).toUpperCase(Locale.FRANCE) + ".")
+			.collect(Collectors.joining());
 	}
 
 	private Status send(Guardian guardian, EnrollmentCertificatePdf certificate, UUID studentId) {
