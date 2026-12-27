@@ -31,10 +31,6 @@ app:
     login:
       max-failures: ${LOGIN_MAX_FAILURES:10}
       failure-window: ${LOGIN_FAILURE_WINDOW:PT15M}
-  mail:
-    # log (défaut) : rien n'est envoyé, le message complet est écrit dans les logs, liens d'invitation compris.
-    # smtp : envoi réel, à définir en production.
-    delivery: ${MAIL_DELIVERY:log}
   audit:
     # Durée ISO-8601 en jours, mois ou années : P1Y = 1 an, P18M = 18 mois, P90D = 90 jours.
     # Les événements plus anciens sont supprimés définitivement.

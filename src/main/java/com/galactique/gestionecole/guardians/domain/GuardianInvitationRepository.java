@@ -8,5 +8,7 @@ public interface GuardianInvitationRepository {
 	Optional<GuardianInvitation> findByTokenHashForUpdate(String tokenHash);
 	/** Révoque les liens envoyés à une autre adresse que {@code newEmail} ; sans effet si l’adresse ne change pas. */
 	void revokePendingIfEmailChanges(UUID guardianId, String newEmail);
+	/** Révoque tous les liens non utilisés du tuteur. */
+	void revokePending(UUID guardianId);
 	void markAccepted(GuardianInvitation invitation);
 }

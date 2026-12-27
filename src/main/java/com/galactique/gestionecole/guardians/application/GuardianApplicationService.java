@@ -137,12 +137,49 @@ public class GuardianApplicationService {
 			return new GuardianLinkResult(guardian, "ACCESS_ALREADY_ACTIVE");
 		}
 		if (existingAccount.isPresent()) {
-			UUID accountId = existingAccount.orElseThrow().id();
-			securityAccountProvisioner.addGuardianRole(accountId);
-			Guardian attachedGuardian = guardianRepository.attachUserAccount(guardian.id(), accountId);
-			return new GuardianLinkResult(attachedGuardian, "ACCESS_ALREADY_ACTIVE");
+			return attachAccount(guardian, existingAccount.orElseThrow().id());
 		}
 		return new GuardianLinkResult(guardian, INVITATION_PENDING);
+	}
+
+	private GuardianLinkResult attachAccount(Guardian guardian, UUID accountId) {
+		securityAccountProvisioner.addGuardianRole(accountId);
+		return new GuardianLinkResult(guardianRepository.attachUserAccount(guardian.id(), accountId), "ACCESS_ALREADY_ACTIVE");
+	}
+
+	/**
+	 * Renvoie l’e-mail d’activation d’un tuteur sans compte, par exemple après expiration ; les liens précédents sont
+	 * révoqués. Si un compte existe désormais à cette adresse, il est rattaché sans e-mail.
+	 */
+	@Transactional
+	public GuardianLinkResult resendInvitation(UUID establishmentId, UUID studentId, UUID guardianId, EmployeeActor actor) {
+		requireAccessibleStudent(establishmentId, studentId, actor);
+		Guardian linked = findLinkedGuardian(guardianId, studentId);
+		// Même ordre de verrouillage que l’acceptation : l’invitation avant le tuteur.
+		invitationRepository.revokePending(guardianId);
+		Guardian guardian = guardianRepository.findByIdForUpdate(guardianId).filter(Guardian::enabled)
+			.orElseThrow(GuardianNotFoundException::new);
+		if (guardian.userAccountId() != null) {
+			throw new GuardianIdentityConflictException(GuardianIdentityConflictException.Reason.GUARDIAN_ACCESS_ACTIVE);
+		}
+		if (guardian.email() == null) {
+			throw new GuardianIdentityConflictException(GuardianIdentityConflictException.Reason.GUARDIAN_EMAIL_MISSING);
+		}
+		var account = userAccountRepository.findByUsername(guardian.email());
+		if (account.isPresent()) {
+			if (guardianRepository.findByUserAccountId(account.get().id()).isPresent()) {
+				throw new GuardianIdentityConflictException(GuardianIdentityConflictException.Reason.GUARDIAN_EMAIL_IN_USE);
+			}
+			var attached = attachAccount(guardian, account.get().id());
+			return new GuardianLinkResult(withLinkContact(attached.guardian(), linked), attached.status());
+		}
+		var invitation = createInvitation(guardian);
+		invitationMailer.sendInvitation(invitation.guardian(), invitation.token());
+		return new GuardianLinkResult(withLinkContact(guardian, linked), "INVITATION_SENT");
+	}
+
+	private static Guardian withLinkContact(Guardian guardian, Guardian linked) {
+		return guardian.withContact(linked.phone(), linked.postalAddress(), linked.relationship());
 	}
 
     @Transactional

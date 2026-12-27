@@ -23,4 +23,8 @@ public interface GuardianInvitationJpaRepository extends JpaRepository<GuardianI
 				where guardian.id = :guardianId and (guardian.email is null or guardian.email <> :newEmail))
 		""")
 	void deletePendingIfEmailChanges(@Param("guardianId") UUID guardianId, @Param("newEmail") String newEmail);
+
+	@Modifying
+	@Query("delete from GuardianInvitationEntity invitation where invitation.guardianId = :guardianId and invitation.acceptedAt is null")
+	void deletePendingByGuardianId(@Param("guardianId") UUID guardianId);
 }

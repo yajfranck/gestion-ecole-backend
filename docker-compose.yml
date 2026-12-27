@@ -118,9 +118,6 @@ services:
       # absente : il laisse le placeholder littéral. La syntaxe « :? » fait donc
       # échouer Compose avec un message clair, avant tout démarrage.
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET est requis}
-      # log (défaut) : message écrit dans les logs, rien n'est envoyé.
-      # Définir MAIL_DELIVERY=smtp dans le .env du serveur pour l'envoi réel.
-      MAIL_DELIVERY: ${MAIL_DELIVERY:-log}
       SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USERNAME: ${SMTP_USERNAME:?SMTP_USERNAME est requis}
@@ -156,6 +153,10 @@ services:
 
     volumes:
       - backend_learning_data:/var/lib/gestion-ecole/learning-private
+      # Configuration externe facultative (application.yaml ou application.properties),
+      # lue par Spring Boot au démarrage ; elle prime sur celle de l'image.
+      # Dossier vide : la configuration de l'image s'applique seule.
+      - ${BACKEND_CONFIG_DIR:-./backend-config}:/app/config:ro
 
     # Par défaut l'API n'est accessible que depuis l'hôte. Pour la publier,
     # ajouter une règle vers backend:8080 dans nginx.conf plutôt que d'ouvrir

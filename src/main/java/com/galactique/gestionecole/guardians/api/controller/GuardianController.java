@@ -69,6 +69,15 @@ public class GuardianController {
 				request.postalAddress(), request.relationship()), toActor(authentication)));
 	}
 
+	/** Renvoie l’e-mail d’activation d’un tuteur sans compte ; les liens précédents deviennent inutilisables. */
+	@PostMapping("/api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}/invitation")
+	@PreAuthorize("hasAuthority('can_guardian_link')")
+	public GuardianLinkResponse resendInvitation(@PathVariable UUID establishmentId, @PathVariable UUID studentId,
+		@PathVariable UUID guardianId, Authentication authentication) {
+		return GuardianLinkResponse.from(guardianApplicationService.resendInvitation(establishmentId, studentId, guardianId,
+			toActor(authentication)));
+	}
+
 	@DeleteMapping("/api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}")
 	@PreAuthorize("hasAuthority('can_guardian_unlink')")
 	@ResponseStatus(HttpStatus.NO_CONTENT)

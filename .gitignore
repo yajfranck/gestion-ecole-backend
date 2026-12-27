@@ -38,3 +38,7 @@ CLAUDE.local.md
 .claude/agent-memory-local/
 .claude/worktrees/
 .claude/**/__pycache__/
+
+### Configuration externe propre à chaque serveur ###
+/backend-config/*
+!/backend-config/*.example

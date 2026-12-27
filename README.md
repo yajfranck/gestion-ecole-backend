@@ -97,14 +97,7 @@ export SMTP_STARTTLS='true'
 
 Les paramètres `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_AUTH`, `SMTP_STARTTLS`, `EMPLOYEE_INVITATION_FROM` et `GUARDIAN_INVITATION_FROM` peuvent être surchargés par l’environnement de l’application. Les expéditeurs du personnel et des tuteurs utilisent `SMTP_USERNAME` par défaut. Ne pas inscrire de mot de passe dans les fichiers versionnés.
 
-`MAIL_DELIVERY` choisit la destination des messages (invitations du personnel et des tuteurs, certificats de scolarité) :
-
-| Valeur | Effet |
-|---|---|
-| `smtp` | Le message est envoyé par le serveur SMTP configuré. |
-| `log` (défaut) | Rien n’est envoyé : expéditeur, destinataire, objet, texte et noms des pièces jointes sont écrits dans les logs. Aucun serveur SMTP n’est contacté. |
-
-Toute autre valeur empêche le démarrage. En mode `log`, les logs contiennent les adresses et les liens d’invitation, qui permettent d’activer un compte : **en production, définir `MAIL_DELIVERY=smtp`**, sinon aucun message ne part. Avec Docker Compose, `SMTP_USERNAME` et `SMTP_PASSWORD` restent exigés même dans ce mode.
+Les invitations du personnel et des tuteurs ainsi que les certificats de scolarité partent toujours par ce serveur SMTP, dans tous les environnements : sans identifiants valides, l’envoi échoue et l’API le signale. Pour essayer l’application sans écrire à de vraies adresses, viser un serveur SMTP de test local (`SMTP_HOST=localhost`, `SMTP_AUTH=false`, `SMTP_STARTTLS=false`).
 
 L’hôte et le port des liens d’invitation du personnel (y compris le premier administrateur d’école) et des tuteurs sont configurables dans `src/main/resources/application.yaml` :
 
@@ -211,6 +204,26 @@ gunzip -c /opt/gestion-ecole/images/backend/gestion-ecole-api-<sha>-<build>.tar.
 docker compose up -d backend
 ```
 
+### Configuration externe du backend
+
+La configuration livrée dans l'image (`application.yaml`, `application-production.yaml`) peut être complétée depuis le serveur, sans reconstruire l'image. Le dossier `backend-config/`, placé à côté du `docker-compose.yml`, est monté en lecture seule dans `/app/config`, que Spring Boot lit au démarrage.
+
+```sh
+cd /opt/projects/school_maangeemnt
+# déposer d'abord backend-config/application.yaml.example dans backend-config/
+cp backend-config/application.yaml.example backend-config/application.yaml
+chmod 755 backend-config && chmod 644 backend-config/application.yaml
+docker compose up -d backend        # première fois : crée le montage
+docker compose restart backend      # après chaque modification du fichier
+```
+
+- Une clé du fichier externe remplace celle de l'image ; une clé absente garde sa valeur d'origine.
+- `application.properties` est accepté aussi. Si les deux formats définissent la même clé, `.properties` l'emporte : n'en utiliser qu'un.
+- Les secrets (`POSTGRES_PASSWORD`, `JWT_SECRET`, `SMTP_PASSWORD`) restent dans le `.env`. Le fichier doit être lisible par l'uid `10001` du conteneur.
+- Une valeur écrite en dur ignore la variable du `.env` ; une expression `${VARIABLE:défaut}` continue de la lire.
+- Un fichier invalide empêche le démarrage : consulter `docker compose logs --tail 50 backend`, puis corriger ou renommer le fichier.
+- `BACKEND_CONFIG_DIR`, dans le `.env`, permet de choisir un autre dossier.
+
 ### Déploiement automatique sur le serveur
 
 `scripts/deploy-backend.sh` ferme la boucle laissée ouverte par le pipeline : il choisit l'archive la plus récente, charge l'image, bascule `BACKEND_IMAGE_TAG` dans le `.env`, redémarre le service et attend l'état sain. En cas d'échec, il revient au tag précédent et sort en code non nul.
@@ -274,7 +287,6 @@ Entrées `.env` attendues, en plus de celles du service `postgres` (`POSTGRES_DB
 |---|---|---|---|
 | `BACKEND_IMAGE_TAG` | oui | — | Tag de l'image chargée, au format `<sha12>-<build>` |
 | `JWT_SECRET` | oui | — | Signature des jetons |
-| `MAIL_DELIVERY` | non | `log` | `log` écrit les messages dans les logs sans les envoyer ; `smtp` les envoie, à définir en production |
 | `SMTP_USERNAME` | oui | — | Adresse du compte SMTP (adresse Gmail complète) |
 | `SMTP_PASSWORD` | oui | — | Mot de passe d'application du compte SMTP |
 | `INVITATION_SCHEME` | oui | — | Schéma des liens d'invitation |
@@ -283,6 +295,7 @@ Entrées `.env` attendues, en plus de celles du service `postgres` (`POSTGRES_DB
 | `CORS_ALLOWED_ORIGINS` | oui | — | Origines autorisées à appeler l'API |
 | `BACKEND_BIND_IP` | non | `127.0.0.1` | Interface de publication de l'API |
 | `BACKEND_PORT` | non | `8080` | Port hôte de l'API |
+| `BACKEND_CONFIG_DIR` | non | `./backend-config` | Dossier de la configuration externe |
 
 Les variables obligatoires du service `backend` utilisent la syntaxe `${VAR:?message}` : Compose refuse de démarrer avec un message explicite si l'une manque. C'est volontaire, puisque Spring Boot, lui, laisserait passer un placeholder non résolu.
 

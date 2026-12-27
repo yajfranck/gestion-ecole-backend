@@ -37,6 +37,12 @@ public class JpaGuardianInvitationRepositoryAdapter implements GuardianInvitatio
 
 	@Override
 	@Transactional
+	public void revokePending(UUID guardianId) {
+		jpaRepository.deletePendingByGuardianId(guardianId);
+	}
+
+	@Override
+	@Transactional
 	public void markAccepted(GuardianInvitation invitation) {
 		jpaRepository.findById(invitation.id()).orElseThrow().markAccepted(invitation.acceptedAt());
 	}

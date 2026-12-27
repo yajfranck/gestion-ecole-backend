@@ -258,7 +258,8 @@ Réponse `200 OK` :
   "email": "helene@example.org",
   "phone": "+237 600 000 000",
   "postalAddress": "BP 123 Yaoundé",
-  "relationship": "MOTHER"
+  "relationship": "MOTHER",
+  "accountActive": false
 }
 ```
 
@@ -271,6 +272,8 @@ Une modification refusée renvoie `409` avec un `code`, sans rien enregistrer :
 | `GUARDIAN_EMAIL_LOCKED` | Ce tuteur a un compte : son e-mail est son identifiant de connexion |
 | `GUARDIAN_EMAIL_IN_USE` | Cette adresse appartient à un autre tuteur ou compte |
 | `GUARDIAN_SHARED` | Ce tuteur a un enfant dans une autre école : son nom et son e-mail sont bloqués |
+
+Pour renvoyer l'e-mail d'activation d'un tuteur dont `accountActive` vaut `false` : `POST {E}/students/{studentId}/guardians/{guardianId}/invitation`, permission `can_guardian_link`, sans corps. Réponse `200` au format de la section 3.4.
 
 ### 3.4 Remplacer le tuteur par une autre personne
 

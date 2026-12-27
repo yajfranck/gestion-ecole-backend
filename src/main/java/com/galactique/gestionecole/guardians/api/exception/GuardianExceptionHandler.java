@@ -4,6 +4,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.mail.MailException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -45,6 +46,12 @@ public class GuardianExceptionHandler {
 		var detail = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
 		detail.setProperty("code", exception.reason().name());
 		return ResponseEntity.status(HttpStatus.CONFLICT).body(detail);
+	}
+
+	/** L’opération est annulée : un lien d’invitation déjà reçu reste valable. */
+	@ExceptionHandler(MailException.class)
+	ResponseEntity<ProblemDetail> handleMailFailure() {
+		return problem(HttpStatus.SERVICE_UNAVAILABLE, "Invitation email could not be sent");
 	}
 
 	@ExceptionHandler(InvalidGuardianInvitationException.class)

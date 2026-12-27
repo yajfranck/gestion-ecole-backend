@@ -328,6 +328,65 @@ class GuardianControllerTests {
 	}
 
 	@Test
+	void resendingTheInvitationReplacesTheFirstLinkUntilTheAccountIsActive() throws Exception {
+		Establishment school = newSchool();
+		String student = createStudent(school, "Child");
+		String email = "resend-" + UUID.randomUUID() + "@example.org";
+		String guardianId = link(school, student, email);
+		String oldToken = lastInvitationToken();
+		mockMvc.perform(get(studentGuardiansUrl(school.id(), student)).with(admin("can_guardian_read")))
+			.andExpect(jsonPath("$[0].accountActive").value(false));
+
+		resend(school, student, guardianId, "can_guardian_read").andExpect(status().isForbidden());
+		resend(newSchool(), student, guardianId, "can_guardian_link").andExpect(status().isNotFound());
+		resend(school, createStudent(school, "Unlinked"), guardianId, "can_guardian_link").andExpect(status().isNotFound());
+		resend(school, student, guardianId, "can_guardian_link").andExpect(status().isOk())
+			.andExpect(jsonPath("$.accessStatus").value("INVITATION_SENT")).andExpect(jsonPath("$.guardian.email").value(email));
+
+		String newToken = lastInvitationToken();
+		accept(oldToken).andExpect(status().isUnauthorized());
+		accept(newToken).andExpect(status().isNoContent());
+		mockMvc.perform(get(studentGuardiansUrl(school.id(), student)).with(admin("can_guardian_read")))
+			.andExpect(jsonPath("$[0].accountActive").value(true));
+		resend(school, student, guardianId, "can_guardian_link").andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("GUARDIAN_ACCESS_ACTIVE"));
+	}
+
+	@Test
+	void aFailedResendKeepsThePreviousLinkValid() throws Exception {
+		Establishment school = newSchool();
+		String student = createStudent(school, "Child");
+		String guardianId = link(school, student, "failed-" + UUID.randomUUID() + "@example.org");
+		String token = lastInvitationToken();
+		org.mockito.Mockito.doThrow(new org.springframework.mail.MailSendException("down")).when(mailSender)
+			.send(org.mockito.ArgumentMatchers.any(SimpleMailMessage.class));
+		resend(school, student, guardianId, "can_guardian_link").andExpect(status().isServiceUnavailable());
+		accept(token).andExpect(status().isNoContent());
+	}
+
+	@Test
+	void resendingNeedsAnEmailAndReusesAnAccountCreatedMeanwhile() throws Exception {
+		Establishment school = newSchool();
+		String student = createStudent(school, "Child");
+		String email = "meanwhile-" + UUID.randomUUID() + "@example.org";
+		String guardianId = link(school, student, email);
+		jdbc.update("UPDATE guardians SET email = NULL WHERE id = ?", UUID.fromString(guardianId));
+		resend(school, student, guardianId, "can_guardian_link").andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("GUARDIAN_EMAIL_MISSING"));
+		jdbc.update("UPDATE guardians SET email = ? WHERE id = ?", email, UUID.fromString(guardianId));
+		securityAccountProvisioner.createEmployeeAccount(email, "existing-password-21", Set.of("STAFF"));
+		org.mockito.Mockito.clearInvocations(mailSender);
+		resend(school, student, guardianId, "can_guardian_link").andExpect(status().isOk())
+			.andExpect(jsonPath("$.accessStatus").value("ACCESS_ALREADY_ACTIVE")).andExpect(jsonPath("$.guardian.accountActive").value(true));
+		verifyNoInteractions(mailSender);
+	}
+
+	private org.springframework.test.web.servlet.ResultActions resend(Establishment school, String studentId, String guardianId,
+		String permission) throws Exception {
+		return mockMvc.perform(post(studentGuardiansUrl(school.id(), studentId) + "/" + guardianId + "/invitation").with(admin(permission)));
+	}
+
+	@Test
 	void refusesUnsafeOrInvalidGuardianIdentityChanges() throws Exception {
 		Establishment school = newSchool();
 		Establishment otherSchool = newSchool();

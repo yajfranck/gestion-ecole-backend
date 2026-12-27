@@ -4711,6 +4711,30 @@ paths:
         '404':
           description: Élève ou lien absent ou hors périmètre.
       x-permission-expression: hasAuthority('can_guardian_unlink')
+  "/api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}/invitation":
+    post:
+      tags: [Parents et tuteurs]
+      summary: Renvoyer l'e-mail d'activation d'un tuteur sans compte
+      operationId: resendGuardianInvitation
+      x-permission-expression: "hasAuthority('can_guardian_link')"
+      description: Révoque les liens précédents et en envoie un nouveau, valable 48 heures. Un compte existant à cette adresse est rattaché sans e-mail.
+      security:
+      - bearerAuth: []
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: guardianId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Invitation envoyée ou accès existant rattaché.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GuardianLinkResponse'}
+        '401': {description: Authentification requise.}
+        '403': {description: Permission ou périmètre refusé.}
+        '404': {description: "Établissement, élève ou lien inaccessible."}
+        '409': {description: "Renvoi impossible ; code GUARDIAN_ACCESS_ACTIVE, GUARDIAN_EMAIL_MISSING ou GUARDIAN_EMAIL_IN_USE."}
+        '503': {description: Envoi de l'e-mail impossible ; le lien précédent reste valable.}
   "/api/v1/guardians/invitations/accept":
     post:
       tags:
@@ -12200,7 +12224,9 @@ components:
       - firstName
       - lastName
       - email
+      - accountActive
       properties:
+        accountActive: {type: boolean, description: Faux tant que le tuteur n'a pas activé son accès.}
         phone: {type: [string, "null"], maxLength: 40}
         postalAddress: {type: [string, "null"], maxLength: 254}
         relationship: {$ref: '#/components/schemas/GuardianRelationship'}

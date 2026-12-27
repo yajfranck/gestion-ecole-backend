@@ -1658,7 +1658,7 @@ Toute personne peut être tuteur, sans condition de parenté ni restriction de r
 
 ### `GET /api/v1/establishments/{establishmentId}/students/{studentId}/guardians`
 
-Requiert `can_guardian_read`. Retourne les tuteurs actifs associés à l’élève, dans le périmètre de l’établissement. `email` vaut `null` pour un tuteur importé sans adresse.
+Requiert `can_guardian_read`. Retourne les tuteurs actifs associés à l’élève, dans le périmètre de l’établissement. `email` vaut `null` pour un tuteur importé sans adresse. `accountActive` vaut `false` tant que le tuteur n’a pas activé son accès ; toutes les réponses décrivant un tuteur le contiennent.
 
 ```json
 [
@@ -1718,13 +1718,17 @@ Modifie partiellement l’identité et les coordonnées d’un tuteur lié à l�
 
 Un nouvel e-mail annule les invitations déjà envoyées et en adresse une nouvelle, valable 48 heures. C’est aussi le moyen de donner accès au portail à un tuteur importé sans adresse. Renvoyer l’adresse inchangée ne déclenche aucun envoi.
 
-Réponse `200 OK` : `{id, firstName, lastName, email, phone, postalAddress, relationship}`. Erreurs : `400` corps invalide ou sans modification ; `401` ; `403` permission ou périmètre refusé ; `404` établissement, élève ou lien absent ; `409` avec un `code`, sans aucune modification :
+Réponse `200 OK` : `{id, firstName, lastName, email, phone, postalAddress, relationship, accountActive}`. Erreurs : `400` corps invalide ou sans modification ; `401` ; `403` permission ou périmètre refusé ; `404` établissement, élève ou lien absent ; `409` avec un `code`, sans aucune modification :
 
 - `GUARDIAN_EMAIL_LOCKED` : le tuteur possède un compte, son e-mail est son identifiant de connexion.
 - `GUARDIAN_EMAIL_IN_USE` : l’adresse appartient déjà à un autre tuteur ou compte. Retirer ce tuteur puis ajouter l’autre personne.
 - `GUARDIAN_SHARED` : le tuteur a aussi un enfant dans un autre établissement ; son nom et son e-mail ne sont pas modifiables, ses coordonnées pour cet élève le restent.
 
 Pour remplacer un tuteur par une autre personne, utiliser `DELETE` puis `POST`, et non un renommage : la fiche est commune à tous ses enfants.
+
+### `POST /api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}/invitation`
+
+Renvoie l’e-mail d’activation d’un tuteur sans compte, par exemple après expiration. Requiert `can_guardian_link`. Aucun corps. Les liens précédents deviennent inutilisables ; le nouveau est valable 48 heures. Réponse `200 OK` au format du `POST` de rattachement : `accessStatus` vaut `INVITATION_SENT`, ou `ACCESS_ALREADY_ACTIVE` si un compte existait à cette adresse et vient d’être rattaché, sans e-mail. `404` si le lien est absent ou hors périmètre ; `409` avec `code` `GUARDIAN_ACCESS_ACTIVE` (compte déjà activé), `GUARDIAN_EMAIL_MISSING` ou `GUARDIAN_EMAIL_IN_USE` ; `503` si l’envoi échoue, le lien précédent restant alors valable.
 
 ### `DELETE /api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}`
 
@@ -1930,7 +1934,7 @@ Réponse `204 No Content`; une fiche hors périmètre renvoie `404`.
 
 ## SMTP
 
-Par défaut (`MAIL_DELIVERY=log`), les messages sont écrits dans les logs et non envoyés ; `MAIL_DELIVERY=smtp` les envoie ; les réponses de l’API sont les mêmes. Configurer `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_AUTH`, `SMTP_STARTTLS`, `EMPLOYEE_INVITATION_FROM`, `EMPLOYEE_INVITATION_ACCEPT_URL`, `GUARDIAN_INVITATION_FROM` et `GUARDIAN_INVITATION_ACCEPT_URL` selon l’environnement. Les anciennes variables `STAFF_INVITATION_FROM` et `STAFF_INVITATION_ACCEPT_URL` restent acceptées en fallback. Les URL d’acceptation doivent pointer vers les écrans fournis par le client web; le dépôt actuel expose seulement l’API. Le token est placé dans le fragment de l’URL (`#token=...`) afin qu’il ne soit pas envoyé aux journaux HTTP du serveur frontal. Le client lit ce fragment puis appelle la route d’acceptation correspondante avec le token et le mot de passe choisi.
+Les messages sont toujours envoyés par le serveur SMTP configuré. Configurer `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_AUTH`, `SMTP_STARTTLS`, `EMPLOYEE_INVITATION_FROM`, `EMPLOYEE_INVITATION_ACCEPT_URL`, `GUARDIAN_INVITATION_FROM` et `GUARDIAN_INVITATION_ACCEPT_URL` selon l’environnement. Les anciennes variables `STAFF_INVITATION_FROM` et `STAFF_INVITATION_ACCEPT_URL` restent acceptées en fallback. Les URL d’acceptation doivent pointer vers les écrans fournis par le client web; le dépôt actuel expose seulement l’API. Le token est placé dans le fragment de l’URL (`#token=...`) afin qu’il ne soit pas envoyé aux journaux HTTP du serveur frontal. Le client lit ce fragment puis appelle la route d’acceptation correspondante avec le token et le mot de passe choisi.
 
 L’origine de ces liens se configure dans `src/main/resources/application.yaml`, sous `app.invitations.scheme` (`http` par défaut), `app.invitations.host` (`localhost`) et `app.invitations.port` (`4200`). Les variables `INVITATION_SCHEME`, `INVITATION_HOST` et `INVITATION_PORT` permettent de remplacer ces valeurs par environnement. L’hôte doit être renseigné sans protocole, port ni chemin ; le port est celui du client web, distinct de l’API et de SMTP. Par exemple, `https`, `ecole.example.org`, `443` donnent `https://ecole.example.org:443/accept-invitation#token=...` pour le personnel et le premier administrateur d’école, et `https://ecole.example.org:443/accept-guardian-invitation#token=...` pour les tuteurs. Une URL complète fournie par `EMPLOYEE_INVITATION_ACCEPT_URL` (prioritaire sur `STAFF_INVITATION_ACCEPT_URL`) ou `GUARDIAN_INVITATION_ACCEPT_URL` remplace entièrement cette construction.
 
@@ -2177,6 +2181,7 @@ Ce tableau décrit le contrôle fonctionnel de chaque méthode. Les sections pr�
 | GET | `/api/v1/establishments/{establishmentId}/students/{studentId}/guardians` | `hasAuthority('can_guardian_read')` |
 | POST | `/api/v1/establishments/{establishmentId}/students/{studentId}/guardians` | `hasAuthority('can_guardian_link')` |
 | PATCH | `/api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}` | `hasAuthority('can_guardian_update')` |
+| POST | `/api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}/invitation` | `hasAuthority('can_guardian_link')` |
 | DELETE | `/api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}` | `hasAuthority('can_guardian_unlink')` |
 | POST | `/api/v1/guardians/invitations/accept` | `PUBLIC` |
 | GET | `/api/v1/guardians/me/children` | `hasAuthority('can_guardian_read_children')` |
