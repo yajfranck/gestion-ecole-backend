@@ -53,6 +53,8 @@ class LicenseApplicationServiceTests {
 	private EmployeeApplicationService employeeApplicationService;
 
 	@Mock
+	private com.galactique.gestionecole.modules.domain.SchoolModuleRepository schoolModuleRepository;
+	@Mock
 	private UserAccountRepository userAccountRepository;
 
 	private LicenseApplicationService service;
@@ -62,7 +64,7 @@ class LicenseApplicationServiceTests {
 	void setUp() {
 		SecurityContextHolder.clearContext();
 		service = new LicenseApplicationService(licenseRepository, establishmentApplicationService,
-			employeeApplicationService);
+			employeeApplicationService, schoolModuleRepository);
 		offer = new LicenseOffer(OFFER_ID, "SCHOOL_PLUS", "School Plus",
 			Set.of(LicenseFeature.SCHOOL_MANAGEMENT, LicenseFeature.LEARNING_CONTENT), true, NOW);
 	}

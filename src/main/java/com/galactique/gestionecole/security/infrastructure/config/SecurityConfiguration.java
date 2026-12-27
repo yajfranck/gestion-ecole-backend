@@ -40,6 +40,7 @@ public class SecurityConfiguration {
 				.requestMatchers(HttpMethod.POST, "/api/v1/logout").permitAll()
 				.requestMatchers(HttpMethod.POST, "/api/v1/employees/invitations/accept").permitAll()
 				.requestMatchers(HttpMethod.POST, "/api/v1/guardians/invitations/accept").permitAll()
+				.requestMatchers(HttpMethod.POST, "/api/v1/parent-registrations", "/api/v1/parent-registrations/confirm").permitAll()
 				.requestMatchers("/actuator/health").permitAll()
 				.anyRequest().authenticated())
 			.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))

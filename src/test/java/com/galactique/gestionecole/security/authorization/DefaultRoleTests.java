@@ -43,7 +43,7 @@ class DefaultRoleTests {
 
 	@Test
 	void parentsReadOnlyTheirChildrenAndStaffKeepsPersonalAccess() {
-		assertEquals(new TreeSet<>(Set.of("can_guardian_read_children", "can_communication_read_self",
+		assertEquals(new TreeSet<>(Set.of("can_guardian_admission_read", "can_guardian_admission_write", "can_guardian_read_children", "can_communication_read_self",
 			"can_establishment_read", "can_academic_year_read", "can_user_change_password")), permissions("PARENT"));
 		assertEquals(new TreeSet<>(STAFF), permissions("STAFF"));
 	}

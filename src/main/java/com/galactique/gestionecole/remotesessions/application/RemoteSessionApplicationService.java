@@ -23,7 +23,7 @@ import com.galactique.gestionecole.enrollments.domain.EnrollmentRepository;
 import com.galactique.gestionecole.guardians.application.GuardianApplicationService;
 import com.galactique.gestionecole.guardians.application.GuardianNotFoundException;
 import com.galactique.gestionecole.licenses.application.LicenseApplicationService;
-import com.galactique.gestionecole.licenses.domain.LicenseFeature;
+import com.galactique.gestionecole.modules.domain.SchoolModule;
 import com.galactique.gestionecole.remotesessions.domain.ChildRemoteSession;
 import com.galactique.gestionecole.remotesessions.domain.ParticipationStatus;
 import com.galactique.gestionecole.remotesessions.domain.RemoteSession;
@@ -206,8 +206,8 @@ public class RemoteSessionApplicationService {
 		if (!student.establishmentId().equals(establishmentId)) {
 			throw new RemoteSessionNotFoundException();
 		}
-		requireFeature(establishmentId, LicenseFeature.PARENT_PORTAL);
-		requireFeature(establishmentId, LicenseFeature.LEARNING_CONTENT);
+		requireModule(establishmentId, SchoolModule.PARENT_PORTAL);
+		requireModule(establishmentId, SchoolModule.REMOTE_SESSIONS);
 		requirePage(page, size);
 		requirePeriod(from, to);
 		// Comme les autres écrans du portail : une année archivée reste consultable.
@@ -270,12 +270,12 @@ public class RemoteSessionApplicationService {
 		if (!callerScope.hasEstablishmentAccess(username, establishmentId)) {
 			throw new AccessDeniedException("Establishment is outside caller scope");
 		}
-		requireFeature(establishmentId, LicenseFeature.LEARNING_CONTENT);
+		requireModule(establishmentId, SchoolModule.REMOTE_SESSIONS);
 	}
 
-	private void requireFeature(UUID establishmentId, LicenseFeature feature) {
-		if (!licenses.canAccessFeature(establishmentId, feature, clock.instant())) {
-			throw new AccessDeniedException(feature + " entitlement is required");
+	private void requireModule(UUID establishmentId, SchoolModule module) {
+		if (!licenses.canUseModule(establishmentId, module, clock.instant())) {
+			throw new AccessDeniedException(module + " module is required");
 		}
 	}
 

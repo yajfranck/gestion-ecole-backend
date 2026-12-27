@@ -26,6 +26,7 @@ import com.galactique.gestionecole.enrollments.domain.Enrollment;
 import com.galactique.gestionecole.employees.application.EmployeeActor;
 import com.galactique.gestionecole.licenses.application.LicenseApplicationService;
 import com.galactique.gestionecole.licenses.domain.LicenseFeature;
+import com.galactique.gestionecole.modules.domain.SchoolModule;
 import com.galactique.gestionecole.students.domain.StudentRepository;
 import com.galactique.gestionecole.tuition.application.TuitionConflictException;
 import com.galactique.gestionecole.tuition.application.TuitionNotFoundException;
@@ -80,6 +81,11 @@ public class JpaEnrollmentFeeChargeGateway implements EnrollmentFeeChargeGateway
 	private List<EnrollmentPaymentReceipt> applyFees(Enrollment enrollment, List<EnrollmentPaymentInput> payments,
 		List<EnrollmentFinancialSelection> financialSelections, boolean paymentRequired, String deferralApprovalReason,
 		EmployeeActor actor) {
+		// Finances coupées par la plateforme : l'inscription reste possible, sans créance ni versement.
+		if (payments.isEmpty() && financialSelections.isEmpty()
+			&& !licenseApplicationService.isModuleEnabled(enrollment.establishmentId(), SchoolModule.TUITION)) {
+			return List.of();
+		}
 		scheduleRepository.lockStudent(enrollment.establishmentId(), enrollment.studentId());
 		var selections = PaymentScheduleApplicationService.selectionMap(financialSelections);
 		List<TuitionFee> fees = tuitionRepository.findFees(enrollment.establishmentId(), enrollment.academicYearId())

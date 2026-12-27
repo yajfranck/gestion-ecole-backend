@@ -14,6 +14,7 @@ import com.galactique.gestionecole.communication.domain.AnnouncementRepository;
 import com.galactique.gestionecole.communication.domain.ConversationViewer;
 import com.galactique.gestionecole.licenses.application.LicenseApplicationService;
 import com.galactique.gestionecole.licenses.domain.LicenseFeature;
+import com.galactique.gestionecole.modules.domain.SchoolModule;
 import com.galactique.gestionecole.security.application.AuthorizationResolver;
 import com.galactique.gestionecole.security.application.CallerScopeService;
 import com.galactique.gestionecole.security.domain.UserAccount;
@@ -60,7 +61,8 @@ public class CommunicationScopeService {
 	}
 
 	private Set<UUID> licensed(Collection<UUID> schools, LicenseFeature feature) {
-		return schools.stream().filter(school -> licenses.canAccessFeature(school, feature, clock.instant()))
+		return schools.stream().filter(school -> licenses.canAccessFeature(school, feature, clock.instant())
+				&& licenses.isModuleEnabled(school, SchoolModule.COMMUNICATION))
 			.collect(Collectors.toUnmodifiableSet());
 	}
 }

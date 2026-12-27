@@ -19,19 +19,23 @@ import com.galactique.gestionecole.licenses.domain.LicenseOffer;
 import com.galactique.gestionecole.licenses.domain.LicenseRepository;
 import com.galactique.gestionecole.licenses.domain.LicenseState;
 import com.galactique.gestionecole.licenses.domain.PlatformLicense;
+import com.galactique.gestionecole.modules.domain.SchoolModule;
+import com.galactique.gestionecole.modules.domain.SchoolModuleRepository;
 
 @Service
 public class LicenseApplicationService {
 	private final LicenseRepository licenseRepository;
 	private final EstablishmentApplicationService establishmentApplicationService;
 	private final EmployeeApplicationService employeeApplicationService;
+	private final SchoolModuleRepository modules;
 
 	public LicenseApplicationService(LicenseRepository licenseRepository,
 		EstablishmentApplicationService establishmentApplicationService,
-		EmployeeApplicationService employeeApplicationService) {
+		EmployeeApplicationService employeeApplicationService, SchoolModuleRepository modules) {
 		this.licenseRepository = licenseRepository;
 		this.establishmentApplicationService = establishmentApplicationService;
 		this.employeeApplicationService = employeeApplicationService;
+		this.modules = modules;
 	}
 
 	@Transactional(readOnly = true)
@@ -136,19 +140,38 @@ public class LicenseApplicationService {
 			"ENDED", "License ended by platform administrator");
 	}
 
-	/** Checks the establishment license identically for every caller. */
+	/** Checks the license and the module switch of the establishment identically for every caller. */
 	@Transactional(readOnly = true)
 	public boolean canAccessFeature(UUID establishmentId, LicenseFeature feature, Instant at) {
-		return hasFeature(establishmentId, feature, at);
+		return hasFeature(establishmentId, feature, at)
+			&& SchoolModule.governing(feature).map(module -> isModuleEnabled(establishmentId, module)).orElse(true);
+	}
+
+	/** Same check for a module that shares its license feature with others. */
+	@Transactional(readOnly = true)
+	public boolean canUseModule(UUID establishmentId, SchoolModule module, Instant at) {
+		return hasFeature(establishmentId, module.feature(), at) && isModuleEnabled(establishmentId, module);
+	}
+
+	/** Platform switch only, whatever the license grants. */
+	@Transactional(readOnly = true)
+	public boolean isModuleEnabled(UUID establishmentId, SchoolModule module) {
+		return !modules.findDisabled(establishmentId).contains(module);
+	}
+
+	/** Features granted by the active license, before any module switch. */
+	@Transactional(readOnly = true)
+	public Set<LicenseFeature> findActiveFeatures(UUID establishmentId, Instant at) {
+		return licenseRepository.findLicenses(establishmentId).stream()
+			.filter(license -> license.stateAt(at) == LicenseState.ACTIVE)
+			.flatMap(license -> licenseRepository.findEnabledOffer(license.offerId()).stream())
+			.flatMap(offer -> offer.features().stream()).collect(java.util.stream.Collectors.toUnmodifiableSet());
 	}
 
 	/** Reports the features actually granted by an establishment's active license. */
 	@Transactional(readOnly = true)
 	public boolean hasFeature(UUID establishmentId, LicenseFeature feature, Instant at) {
-		return licenseRepository.findLicenses(establishmentId).stream()
-			.filter(license -> license.stateAt(at) == LicenseState.ACTIVE)
-			.anyMatch(license -> licenseRepository.findEnabledOffer(license.offerId())
-				.map(offer -> offer.features().contains(feature)).orElse(false));
+		return findActiveFeatures(establishmentId, at).contains(feature);
 	}
 
 	private PlatformLicense lockLicense(UUID establishmentId, Long licenseId) {

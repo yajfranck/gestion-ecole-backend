@@ -38,7 +38,8 @@ public class JpaLicenseRepositoryAdapter implements LicenseRepository {
 	@Override
 	@Transactional(readOnly = true)
 	public Optional<LicenseOffer> findEnabledOffer(UUID offerId) {
-		return offerRepository.findByIdAndEnabledTrue(offerId).map(LicenseOfferEntity::toDomain);
+		// Recherche par identifiant : l'offre déjà chargée avec la licence n'est pas relue en base.
+		return offerRepository.findById(offerId).filter(LicenseOfferEntity::isEnabled).map(LicenseOfferEntity::toDomain);
 	}
 
 	@Override

@@ -23,6 +23,8 @@ tags:
 - name: Authentification
 - name: Administration de la sécurité
 - name: Établissements
+- name: Admissions
+- name: Modules
 - name: Catalogue scolaire
 - name: Calendrier scolaire
 - name: Élèves
@@ -8835,6 +8837,633 @@ paths:
       x-permission-expression: hasAuthority('can_subscription_read')
       security:
       - bearerAuth: []
+  "/api/v1/parent-registrations":
+    post:
+      tags: ['Admissions']
+      summary: 'Demander la création d’un compte parent'
+      operationId: registerParent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/ParentRegistrationRequest"}
+      responses:
+        '202':
+          description: Succès.
+        '400':
+          description: 'Requête ou fichier invalide.'
+        '429':
+          description: 'Trop de créations de compte.'
+        '503':
+          description: 'E-mail non envoyé ; rien n''est modifié.'
+      x-permission-expression: PUBLIC
+      security: []
+  "/api/v1/parent-registrations/confirm":
+    post:
+      tags: ['Admissions']
+      summary: 'Confirmer l’adresse et choisir le mot de passe'
+      operationId: confirmParentRegistration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/ConfirmParentRegistrationRequest"}
+      responses:
+        '204':
+          description: Succès.
+        '400':
+          description: 'Requête ou fichier invalide.'
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+      x-permission-expression: PUBLIC
+      security: []
+  "/api/v1/parent/admission-schools":
+    get:
+      tags: ['Admissions']
+      summary: 'Rechercher les écoles qui reçoivent des demandes'
+      operationId: searchAdmissionSchools
+      parameters:
+      - {name: type, in: query, required: false, schema: {type: string, enum: [MATERNELLE, PRIMAIRE, COLLEGE, LYCEE, NURSERY, PRIMARY, SECONDARY, HIGH_SCHOOL]}}
+      - {name: search, in: query, required: false, schema: {type: string, maxLength: 100}}
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 10}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AdmissionSchoolPage"}
+        '400':
+          description: 'Requête ou fichier invalide.'
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission, périmètre ou module manquant.'
+      x-permission-expression: hasAuthority('can_guardian_admission_read')
+      security:
+      - bearerAuth: []
+  "/api/v1/parent/admission-schools/{schoolId}":
+    get:
+      tags: ['Admissions']
+      summary: 'Consulter le dossier demandé par une école'
+      operationId: getAdmissionSchool
+      parameters:
+      - {name: schoolId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AdmissionSchoolDetailResponse"}
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission, périmètre ou module manquant.'
+        '404':
+          description: 'Ressource absente ou hors périmètre.'
+      x-permission-expression: hasAuthority('can_guardian_admission_read')
+      security:
+      - bearerAuth: []
+  "/api/v1/parent/admission-requests":
+    get:
+      tags: ['Admissions']
+      summary: 'Lister mes demandes d’admission'
+      operationId: listMyAdmissions
+      parameters:
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 10}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AdmissionPage"}
+        '400':
+          description: 'Requête ou fichier invalide.'
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission, périmètre ou module manquant.'
+      x-permission-expression: hasAuthority('can_guardian_admission_read')
+      security:
+      - bearerAuth: []
+    post:
+      tags: ['Admissions']
+      summary: 'Créer une demande d’admission'
+      operationId: createAdmission
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/CreateAdmissionRequest"}
+      responses:
+        '201':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AdmissionDetailResponse"}
+        '400':
+          description: 'Requête ou fichier invalide.'
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission, périmètre ou module manquant.'
+        '409':
+          description: 'État incompatible ; voir la propriété code.'
+      x-permission-expression: hasAuthority('can_guardian_admission_write')
+      security:
+      - bearerAuth: []
+  "/api/v1/parent/admission-requests/{requestId}":
+    get:
+      tags: ['Admissions']
+      summary: 'Consulter une de mes demandes'
+      operationId: getMyAdmission
+      parameters:
+      - {name: requestId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AdmissionDetailResponse"}
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission, périmètre ou module manquant.'
+        '404':
+          description: 'Ressource absente ou hors périmètre.'
+      x-permission-expression: hasAuthority('can_guardian_admission_read')
+      security:
+      - bearerAuth: []
+    put:
+      tags: ['Admissions']
+      summary: 'Modifier les informations d’une demande'
+      operationId: updateAdmission
+      parameters:
+      - {name: requestId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/AdmissionDetailsRequest"}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AdmissionDetailResponse"}
+        '400':
+          description: 'Requête ou fichier invalide.'
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission, périmètre ou module manquant.'
+        '404':
+          description: 'Ressource absente ou hors périmètre.'
+        '409':
+          description: 'État incompatible ; voir la propriété code.'
+      x-permission-expression: hasAuthority('can_guardian_admission_write')
+      security:
+      - bearerAuth: []
+  "/api/v1/parent/admission-requests/{requestId}/documents":
+    post:
+      tags: ['Admissions']
+      summary: 'Ajouter un fichier au dossier'
+      operationId: addAdmissionDocument
+      parameters:
+      - {name: requestId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: {type: object, required: [documentTypeId, file], properties: {documentTypeId: {type: string, format: uuid}, file: {type: string, format: binary}}}
+      responses:
+        '201':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AdmissionDocumentResponse"}
+        '400':
+          description: 'Requête ou fichier invalide.'
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission, périmètre ou module manquant.'
+        '404':
+          description: 'Ressource absente ou hors périmètre.'
+        '409':
+          description: 'État incompatible ; voir la propriété code.'
+        '413':
+          description: 'Fichier trop volumineux.'
+      x-permission-expression: hasAuthority('can_guardian_admission_write')
+      security:
+      - bearerAuth: []
+  "/api/v1/parent/admission-requests/{requestId}/documents/{documentId}":
+    get:
+      tags: ['Admissions']
+      summary: 'Télécharger un de mes fichiers'
+      operationId: downloadMyAdmissionDocument
+      parameters:
+      - {name: requestId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: documentId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            '*/*':
+              schema: {type: string, format: binary}
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission, périmètre ou module manquant.'
+        '404':
+          description: 'Ressource absente ou hors périmètre.'
+      x-permission-expression: hasAuthority('can_guardian_admission_read')
+      security:
+      - bearerAuth: []
+    delete:
+      tags: ['Admissions']
+      summary: 'Supprimer un fichier du dossier'
+      operationId: deleteAdmissionDocument
+      parameters:
+      - {name: requestId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: documentId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '204':
+          description: Succès.
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission, périmètre ou module manquant.'
+        '404':
+          description: 'Ressource absente ou hors périmètre.'
+        '409':
+          description: 'État incompatible ; voir la propriété code.'
+      x-permission-expression: hasAuthority('can_guardian_admission_write')
+      security:
+      - bearerAuth: []
+  "/api/v1/parent/admission-requests/{requestId}/submit":
+    post:
+      tags: ['Admissions']
+      summary: 'Envoyer le dossier à l’école'
+      operationId: submitAdmission
+      parameters:
+      - {name: requestId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AdmissionDetailResponse"}
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission, périmètre ou module manquant.'
+        '404':
+          description: 'Ressource absente ou hors périmètre.'
+        '409':
+          description: 'État incompatible ; voir la propriété code.'
+      x-permission-expression: hasAuthority('can_guardian_admission_write')
+      security:
+      - bearerAuth: []
+  "/api/v1/parent/admission-requests/{requestId}/withdraw":
+    post:
+      tags: ['Admissions']
+      summary: 'Retirer une demande'
+      operationId: withdrawAdmission
+      parameters:
+      - {name: requestId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '204':
+          description: Succès.
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission, périmètre ou module manquant.'
+        '404':
+          description: 'Ressource absente ou hors périmètre.'
+        '409':
+          description: 'État incompatible ; voir la propriété code.'
+      x-permission-expression: hasAuthority('can_guardian_admission_write')
+      security:
+      - bearerAuth: []
+  "/api/v1/parent/admission-requests/{requestId}/invitation/accept":
+    post:
+      tags: ['Admissions']
+      summary: 'Accepter l’invitation de l’école'
+      operationId: acceptAdmissionInvitation
+      parameters:
+      - {name: requestId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AdmissionDetailResponse"}
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission, périmètre ou module manquant.'
+        '404':
+          description: 'Ressource absente ou hors périmètre.'
+        '409':
+          description: 'État incompatible ; voir la propriété code.'
+      x-permission-expression: hasAuthority('can_guardian_admission_write')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/admission-settings":
+    get:
+      tags: ['Admissions']
+      summary: 'Consulter le dossier demandé aux nouveaux élèves'
+      operationId: getAdmissionSettings
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AdmissionSettings"}
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission, périmètre ou module manquant.'
+        '404':
+          description: 'Ressource absente ou hors périmètre.'
+      x-permission-expression: hasAuthority('can_admission_read')
+      security:
+      - bearerAuth: []
+    put:
+      tags: ['Admissions']
+      summary: 'Configurer le dossier demandé'
+      operationId: updateAdmissionSettings
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/AdmissionSettings"}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AdmissionSettings"}
+        '400':
+          description: 'Requête ou fichier invalide.'
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission, périmètre ou module manquant.'
+        '404':
+          description: 'Ressource absente ou hors périmètre.'
+      x-permission-expression: hasAuthority('can_admission_settings_update')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/admissions":
+    get:
+      tags: ['Admissions']
+      summary: 'Lister les demandes reçues'
+      operationId: listAdmissions
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: status, in: query, required: false, schema: {"$ref": "#/components/schemas/AdmissionStatus"}}
+      - {name: search, in: query, required: false, schema: {type: string, maxLength: 100}}
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 10}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AdmissionPage"}
+        '400':
+          description: 'Requête ou fichier invalide.'
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission, périmètre ou module manquant.'
+        '404':
+          description: 'Ressource absente ou hors périmètre.'
+      x-permission-expression: hasAuthority('can_admission_read')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/admissions/{requestId}":
+    get:
+      tags: ['Admissions']
+      summary: 'Consulter un dossier reçu'
+      operationId: getAdmission
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: requestId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AdmissionDetailResponse"}
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission, périmètre ou module manquant.'
+        '404':
+          description: 'Ressource absente ou hors périmètre.'
+      x-permission-expression: hasAuthority('can_admission_read')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/admissions/{requestId}/documents/{documentId}":
+    get:
+      tags: ['Admissions']
+      summary: 'Télécharger une pièce reçue'
+      operationId: downloadAdmissionDocument
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: requestId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: documentId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            '*/*':
+              schema: {type: string, format: binary}
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission, périmètre ou module manquant.'
+        '404':
+          description: 'Ressource absente ou hors périmètre.'
+      x-permission-expression: hasAuthority('can_admission_read')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/admissions/{requestId}/request-changes":
+    post:
+      tags: ['Admissions']
+      summary: 'Demander un complément'
+      operationId: requestAdmissionChanges
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: requestId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/AdmissionMessageRequest"}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AdmissionDetailResponse"}
+        '400':
+          description: 'Requête ou fichier invalide.'
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission, périmètre ou module manquant.'
+        '404':
+          description: 'Ressource absente ou hors périmètre.'
+        '409':
+          description: 'État incompatible ; voir la propriété code.'
+        '503':
+          description: 'E-mail non envoyé ; rien n''est modifié.'
+      x-permission-expression: hasAuthority('can_admission_review')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/admissions/{requestId}/reject":
+    post:
+      tags: ['Admissions']
+      summary: 'Refuser une demande'
+      operationId: rejectAdmission
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: requestId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/AdmissionMessageRequest"}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AdmissionDetailResponse"}
+        '400':
+          description: 'Requête ou fichier invalide.'
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission, périmètre ou module manquant.'
+        '404':
+          description: 'Ressource absente ou hors périmètre.'
+        '409':
+          description: 'État incompatible ; voir la propriété code.'
+        '503':
+          description: 'E-mail non envoyé ; rien n''est modifié.'
+      x-permission-expression: hasAuthority('can_admission_review')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/admissions/{requestId}/accept":
+    post:
+      tags: ['Admissions']
+      summary: 'Accepter une demande et inviter le parent'
+      operationId: acceptAdmission
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: requestId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AdmissionDetailResponse"}
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission, périmètre ou module manquant.'
+        '404':
+          description: 'Ressource absente ou hors périmètre.'
+        '409':
+          description: 'État incompatible ; voir la propriété code.'
+        '503':
+          description: 'E-mail non envoyé ; rien n''est modifié.'
+      x-permission-expression: hasAuthority('can_admission_review') and hasAuthority('can_student_create')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/admissions/{requestId}/invitation":
+    post:
+      tags: ['Admissions']
+      summary: 'Renvoyer l’invitation'
+      operationId: resendAdmissionInvitation
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: requestId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '204':
+          description: Succès.
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission, périmètre ou module manquant.'
+        '404':
+          description: 'Ressource absente ou hors périmètre.'
+        '409':
+          description: 'État incompatible ; voir la propriété code.'
+        '503':
+          description: 'E-mail non envoyé ; rien n''est modifié.'
+      x-permission-expression: hasAuthority('can_admission_review')
+      security:
+      - bearerAuth: []
+  "/api/v1/admin/establishment-modules":
+    get:
+      tags: ['Modules']
+      summary: 'Lister les modules des écoles ouvertes'
+      description: 'Habilitation plateforme. Un module est utilisable s''il est activé et inclus dans l''offre de licence active.'
+      operationId: listEstablishmentModules
+      parameters:
+      - {name: search, in: query, required: false, description: Nom ou code., schema: {type: string, maxLength: 100}}
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 10}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/SchoolModulesPage"}
+        '400':
+          description: Paramètre invalide.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission ou habilitation plateforme manquante.'
+      x-permission-expression: hasAuthority('can_establishment_module_read')
+      security:
+      - bearerAuth: []
+    put:
+      tags: ['Modules']
+      summary: 'Activer ou désactiver des modules pour une ou plusieurs écoles'
+      description: 'Habilitation plateforme. Tout ou rien ; un module absent des deux listes ne change pas.'
+      operationId: updateEstablishmentModules
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/UpdateSchoolModulesRequest"}
+      responses:
+        '204':
+          description: Modules mis à jour.
+        '400':
+          description: Aucune école, aucun module, module inconnu ou présent dans les deux listes.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission ou habilitation plateforme manquante.'
+        '404':
+          description: École inconnue ou fermée ; rien n'est modifié.
+      x-permission-expression: hasAuthority('can_establishment_module_update')
+      security:
+      - bearerAuth: []
   "/api/v1/admin/subscriptions":
     get:
       tags: ['Abonnements SaaS']
@@ -9559,6 +10188,169 @@ components:
         last: {type: boolean}
         totalElements: {type: integer}
         totalPages: {type: integer}
+    SchoolModule:
+      type: string
+      enum: [TUITION, ATTENDANCE, LEARNING_CONTENT, REMOTE_SESSIONS, TIMETABLE, COMMUNICATION, PARENT_PORTAL, MULTI_CAMPUS, ADMISSIONS, STUDENT_IMPORT, STUDENT_REPORTS]
+    SchoolModulesResponse:
+      type: object
+      required: [establishmentId, establishmentCode, establishmentName, modules]
+      properties:
+        establishmentId: {type: string, format: uuid}
+        establishmentCode: {type: string}
+        establishmentName: {type: string}
+        modules:
+          type: array
+          items:
+            type: object
+            required: [module, enabled, licensed]
+            properties:
+              module: {"$ref": "#/components/schemas/SchoolModule"}
+              enabled: {type: boolean}
+              licensed: {type: boolean, description: L'offre de licence active inclut le module.}
+    AdmissionStatus:
+      type: string
+      enum: [DRAFT, SUBMITTED, CHANGES_REQUESTED, REJECTED, INVITED, JOINED, WITHDRAWN]
+    ParentRegistrationRequest:
+      type: object
+      required: [firstName, lastName, email]
+      properties:
+        firstName: {type: string, maxLength: 100}
+        lastName: {type: string, maxLength: 100}
+        email: {type: string, format: email, maxLength: 100}
+    ConfirmParentRegistrationRequest:
+      type: object
+      required: [token, password]
+      properties:
+        token: {type: string, maxLength: 100}
+        password: {type: string, format: password, minLength: 12, maxLength: 72}
+    AdmissionDetailsRequest:
+      type: object
+      required: [childFirstName, childLastName, childDateOfBirth, requestedLevel, relationship, phone]
+      properties:
+        childFirstName: {type: string, maxLength: 100}
+        childLastName: {type: string, maxLength: 100}
+        childDateOfBirth: {type: string, format: date}
+        requestedLevel: {type: string, maxLength: 100}
+        relationship: {type: string, enum: [FATHER, MOTHER, UNCLE, AUNT, SIBLING, OTHER]}
+        phone: {type: string, maxLength: 40}
+        message: {type: string, maxLength: 2000, nullable: true}
+    CreateAdmissionRequest:
+      type: object
+      required: [establishmentId, details]
+      properties:
+        establishmentId: {type: string, format: uuid}
+        details: {"$ref": "#/components/schemas/AdmissionDetailsRequest"}
+    AdmissionMessageRequest:
+      type: object
+      required: [message]
+      properties:
+        message: {type: string, minLength: 1, maxLength: 1000}
+    AdmissionDocumentType:
+      type: object
+      required: [label, required]
+      properties:
+        id: {type: string, format: uuid, nullable: true}
+        label: {type: string, maxLength: 150}
+        instructions: {type: string, maxLength: 500, nullable: true}
+        required: {type: boolean}
+    AdmissionSettings:
+      type: object
+      required: [open, documentTypes]
+      properties:
+        open: {type: boolean}
+        instructions: {type: string, maxLength: 2000, nullable: true}
+        documentTypes: {type: array, maxItems: 20, items: {"$ref": "#/components/schemas/AdmissionDocumentType"}}
+    AdmissionSchoolResponse:
+      type: object
+      required: [id, name, types]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        city: {type: string, nullable: true}
+        types: {type: array, items: {type: string}}
+    AdmissionSchoolDetailResponse:
+      type: object
+      required: [school, file]
+      properties:
+        school: {"$ref": "#/components/schemas/AdmissionSchoolResponse"}
+        file: {"$ref": "#/components/schemas/AdmissionSettings"}
+    AdmissionResponse:
+      type: object
+      required: [id, establishmentId, establishmentName, status]
+      properties:
+        id: {type: string, format: uuid}
+        establishmentId: {type: string, format: uuid}
+        establishmentName: {type: string}
+        status: {"$ref": "#/components/schemas/AdmissionStatus"}
+        childFirstName: {type: string, maxLength: 100}
+        childLastName: {type: string, maxLength: 100}
+        childDateOfBirth: {type: string, format: date}
+        requestedLevel: {type: string, maxLength: 100}
+        relationship: {type: string, enum: [FATHER, MOTHER, UNCLE, AUNT, SIBLING, OTHER]}
+        phone: {type: string, maxLength: 40}
+        message: {type: string, maxLength: 2000, nullable: true}
+        guardianName: {type: string}
+        guardianEmail: {type: string}
+        schoolMessage: {type: string, nullable: true}
+        studentId: {type: string, format: uuid, nullable: true}
+        createdAt: {type: string, format: date-time}
+        submittedAt: {type: string, format: date-time, nullable: true}
+        decidedAt: {type: string, format: date-time, nullable: true}
+    AdmissionDocumentResponse:
+      type: object
+      required: [id, documentTypeId, label, fileName]
+      properties:
+        id: {type: string, format: uuid}
+        documentTypeId: {type: string, format: uuid}
+        label: {type: string}
+        fileName: {type: string}
+        mediaType: {type: string}
+        size: {type: integer, format: int64}
+        uploadedAt: {type: string, format: date-time}
+    AdmissionDetailResponse:
+      type: object
+      required: [request, file, documents]
+      properties:
+        request: {"$ref": "#/components/schemas/AdmissionResponse"}
+        file: {"$ref": "#/components/schemas/AdmissionSettings"}
+        documents: {type: array, items: {"$ref": "#/components/schemas/AdmissionDocumentResponse"}}
+    AdmissionPage:
+      type: object
+      required: [content, page, first, last, totalElements, totalPages]
+      properties:
+        content: {type: array, items: {"$ref": "#/components/schemas/AdmissionResponse"}}
+        page: {type: integer}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer}
+        totalPages: {type: integer}
+    AdmissionSchoolPage:
+      type: object
+      required: [content, page, first, last, totalElements, totalPages]
+      properties:
+        content: {type: array, items: {"$ref": "#/components/schemas/AdmissionSchoolResponse"}}
+        page: {type: integer}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer}
+        totalPages: {type: integer}
+    SchoolModulesPage:
+      type: object
+      required: [content, page, first, last, totalElements, totalPages]
+      properties:
+        content: {type: array, items: {"$ref": "#/components/schemas/SchoolModulesResponse"}}
+        page: {type: integer}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer}
+        totalPages: {type: integer}
+    UpdateSchoolModulesRequest:
+      type: object
+      required: [establishmentIds]
+      properties:
+        establishmentIds: {type: array, minItems: 1, maxItems: 200, uniqueItems: true, items: {type: string, format: uuid}}
+        enabledModules: {type: array, uniqueItems: true, items: {"$ref": "#/components/schemas/SchoolModule"}}
+        disabledModules: {type: array, uniqueItems: true, items: {"$ref": "#/components/schemas/SchoolModule"}}
     SubscriptionPage:
       type: object
       required: [content, page, first, last, totalElements, totalPages]
@@ -10772,6 +11564,7 @@ components:
       - platformScope
       - platformPermissions
       - establishmentPermissions
+      - disabledModules
       properties:
         permissions:
           type: array
@@ -10787,11 +11580,18 @@ components:
             type: string
         establishmentPermissions:
           type: object
-          description: Permissions par identifiant d'établissement accessible.
+          description: Permissions par identifiant d'établissement accessible, hors modules désactivés.
           additionalProperties:
             type: array
             items:
               type: string
+        disabledModules:
+          type: object
+          description: Modules désactivés par la plateforme, pour les seules écoles concernées.
+          additionalProperties:
+            type: array
+            items:
+              "$ref": "#/components/schemas/SchoolModule"
     ApplyTuitionFeeRequest:
       type: object
       additionalProperties: false

@@ -12,6 +12,7 @@ Ce document décrit la cible. Une fonctionnalité citée plus bas n'est donc pas
 |---|---|
 | Établissements, années, périodes, classes, salles, matières, emplois du temps, reprise d'année | Implémenté |
 | Comptes, rôles, postes, personnel, tuteurs, portail parent | Implémenté |
+| Compte parent en ligne, recherche d’école, dossier d’admission configurable et invitation | Implémenté |
 | Élèves, statuts de dossier et historique, inscriptions, import CSV, certificats | Implémenté |
 | Présences journalières (présent, absent, en retard) | Implémenté |
 | Frais, échéanciers, encaissements, reçus, rapports | Implémenté |
@@ -625,7 +626,7 @@ Organisation proposée par domaines fonctionnels, à ajuster à mesure que le co
 
 Chaque domaine peut contenir ses propres api/controller, application/service, domain et infrastructure/repository. Les contrôleurs exposent des DTO plutôt que les entités JPA. Les règles métier ne doivent pas dépendre directement d’un fournisseur de paiement ou de visioconférence.
 
-Dans le backend actuel, les modules sont sous `com.galactique.gestionecole` et suivent ces frontières. Le portail parent expose des informations de l’enfant après vérification du lien actif; `learning` gère les leçons/devoirs publiés et leurs pièces jointes en stockage privé; `licenses` gère les offres, périodes, suspensions et entitlements par établissement. La baseline inclut l’offre de référence legacy, sans attribuer de licence en l’absence d’établissement. Tout nouvel établissement nécessite une attribution explicite; aucun prix, quota ou essai n’est défini par défaut. Le contrat HTTP détaillé est maintenu dans `doc-api.md` et `swagger.yaml`.
+Dans le backend actuel, les modules sont sous `com.galactique.gestionecole` et suivent ces frontières. Le portail parent expose des informations de l’enfant après vérification du lien actif; `learning` gère les leçons/devoirs publiés et leurs pièces jointes en stockage privé; `licenses` gère les offres, périodes, suspensions et entitlements par établissement. `modules` permet à la plateforme de désactiver un module pour une ou plusieurs écoles, sans jamais étendre l’offre. La baseline inclut l’offre de référence legacy, sans attribuer de licence en l’absence d’établissement. Tout nouvel établissement nécessite une attribution explicite; aucun prix, quota ou essai n’est défini par défaut. Le contrat HTTP détaillé est maintenu dans `doc-api.md` et `swagger.yaml`.
 
 ### 7.5 Modèle de données de départ
 

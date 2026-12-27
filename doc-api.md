@@ -53,7 +53,8 @@ Le compte `admin-tech` est créé uniquement avec les migrations locales; il n�
 		"permissions": ["can_student_read", "can_tuition_read"],
 		"platformScope": false,
 		"platformPermissions": [],
-		"establishmentPermissions": {"<uuid-etablissement>": ["can_student_read", "can_tuition_read"]}
+		"establishmentPermissions": {"<uuid-etablissement>": ["can_student_read", "can_tuition_read"]},
+		"disabledModules": {"<uuid-etablissement>": ["TIMETABLE"]}
 	}
 }
 ```
@@ -62,7 +63,8 @@ Le compte `admin-tech` est créé uniquement avec les migrations locales; il n�
 
 - `permissions` : union de tous les contextes du compte ;
 - `platformScope` et `platformPermissions` : habilitation plateforme et permissions qui en viennent. Elles valent dans tous les établissements ;
-- `establishmentPermissions` : permissions par établissement accessible, écoles des enfants d’un tuteur comprises. Pour un compte plateforme, la liste se limite à ses propres emplois.
+- `establishmentPermissions` : permissions par établissement accessible, écoles des enfants d’un tuteur comprises. Pour un compte plateforme, la liste se limite à ses propres emplois. Les permissions des modules désactivés n’y figurent pas ;
+- `disabledModules` : modules désactivés par la plateforme, pour les seules écoles concernées (voir « Modules par établissement »).
 
 Cet instantané n’accorde rien : le serveur relit les droits en base à chaque requête. Il est renouvelé par `POST /api/v1/refresh`.
 
@@ -2058,6 +2060,101 @@ En modification, un champ omis ou `null` est conservé ; un texte vide efface `i
 
 Participation : `{"entries":[{"studentId":"…","status":"PRESENT"}]}`, dès le début de la séance (`409 REMOTE_SESSION_NOT_STARTED` avant). Les élèves absents du corps gardent leur état. Le tuteur ne voit les séances que si l’enfant a une inscription active ; `participationStatus` vaut `null` sans saisie.
 
+## Comptes parents et admissions (V45)
+
+Un parent crée son compte, recherche une école, prépare le dossier de son enfant et l’envoie. **Il n’accède à l’école qu’après avoir accepté l’invitation** envoyée quand l’école retient la demande.
+
+### Création du compte (routes publiques)
+
+| Méthode et route | Corps | Réponse |
+| --- | --- | --- |
+| `POST /parent-registrations` | `{"firstName":"Awa","lastName":"Exemple","email":"awa@example.org"}` | `202`, identique que l’adresse soit connue ou non ; `400`, `429`, `503` (e-mail non envoyé, rien n’est enregistré). |
+| `POST /parent-registrations/confirm` | `{"token":"…","password":"…"}` | `204` ; `400` mot de passe hors règles (12 caractères au moins, 72 octets au plus) ; `401` lien invalide, expiré ou utilisé. |
+
+Le lien `/register/confirm#token=…` est à usage unique et valable 24 heures. Le compte n’existe qu’après confirmation, avec le seul rôle `PARENT` et aucun établissement. Une adresse qui a déjà un compte reçoit un e-mail l’invitant à se connecter ; une adresse déjà invitée par une école est renvoyée vers cette invitation. Limites : trois messages par adresse et par heure, puis `app.admissions.max-registrations-per-hour` (200) pour toute la plateforme.
+
+### Parcours du parent
+
+Chaque route ne porte que sur les demandes du compte connecté (`404` pour celles des autres).
+
+| Méthode et route | Permission | Effet |
+| --- | --- | --- |
+| `GET /parent/admission-schools` | `can_guardian_admission_read` | Page d’écoles qui reçoivent des demandes. Filtres `type` (cycle), `search` (nom ou ville), `page`, `size` (10 par défaut, 100 au plus). |
+| `GET /parent/admission-schools/{schoolId}` | `can_guardian_admission_read` | École et dossier demandé ; `404` si elle ne reçoit pas de demandes. |
+| `GET /parent/admission-requests` | `can_guardian_admission_read` | Page de ses demandes. |
+| `GET /parent/admission-requests/{requestId}` | `can_guardian_admission_read` | Demande, dossier demandé et pièces envoyées. |
+| `POST /parent/admission-requests` | `can_guardian_admission_write` | `201`, brouillon : `{"establishmentId":"…","details":{…}}`. |
+| `PUT /parent/admission-requests/{requestId}` | `can_guardian_admission_write` | Remplace `details`. |
+| `POST …/{requestId}/documents` | `can_guardian_admission_write` | `201`, multipart `documentTypeId` et `file`. |
+| `GET …/{requestId}/documents/{documentId}` | `can_guardian_admission_read` | Fichier, toujours en pièce jointe. |
+| `DELETE …/{requestId}/documents/{documentId}` | `can_guardian_admission_write` | `204`. |
+| `POST …/{requestId}/submit` | `can_guardian_admission_write` | Envoie le dossier ; les pièces obligatoires sont exigées. |
+| `POST …/{requestId}/withdraw` | `can_guardian_admission_write` | `204` ; les fichiers sont supprimés. |
+| `POST …/{requestId}/invitation/accept` | `can_guardian_admission_write` | Rattache le parent à l’élève : seule étape qui ouvre l’accès à l’école. Renouveler ensuite la session. |
+
+`details` : `childFirstName`, `childLastName`, `childDateOfBirth`, `requestedLevel`, `relationship` (`FATHER`, `MOTHER`, `UNCLE`, `AUNT`, `SIBLING`, `OTHER`), `phone`, et `message` facultatif. Fichiers : PDF, PNG, JPEG ou WebP dont le contenu correspond au type, 10 Mo au plus, cinq par pièce.
+
+### Côté école
+
+| Méthode et route | Permission | Effet |
+| --- | --- | --- |
+| `GET /establishments/{establishmentId}/admission-settings` | `can_admission_read` | Dossier demandé. |
+| `PUT /establishments/{establishmentId}/admission-settings` | `can_admission_settings_update` | Remplace le dossier : `{"open":true,"instructions":null,"documentTypes":[{"id":null,"label":"Acte de naissance","instructions":null,"required":true}]}`. |
+| `GET /establishments/{establishmentId}/admissions` | `can_admission_read` | Page des demandes envoyées. Filtres `status`, `search` (enfant, parent, e-mail), `page`, `size`. |
+| `GET …/admissions/{requestId}` | `can_admission_read` | Dossier complet. |
+| `GET …/admissions/{requestId}/documents/{documentId}` | `can_admission_read` | Fichier, en pièce jointe. |
+| `POST …/admissions/{requestId}/request-changes` | `can_admission_review` | `{"message":"…"}` : rend le dossier au parent. |
+| `POST …/admissions/{requestId}/reject` | `can_admission_review` | `{"message":"…"}` : motif obligatoire. |
+| `POST …/admissions/{requestId}/accept` | `can_admission_review` et `can_student_create` | Crée la fiche élève et envoie l’invitation. |
+| `POST …/admissions/{requestId}/invitation` | `can_admission_review` | `204` : renvoie l’e-mail d’invitation. |
+
+Dans `documentTypes` (20 au plus), garder l’`id` d’une pièce conservée ; une pièce omise n’est plus demandée mais les fichiers reçus restent lisibles. Sans réglage, une école ne reçoit aucune demande. L’inscription en classe et les frais suivent le parcours habituel après l’admission.
+
+États : `DRAFT` → `SUBMITTED` → `CHANGES_REQUESTED` (retour au parent), `REJECTED` ou `INVITED` → `JOINED` ; `WITHDRAWN` après retrait. L’école ne voit ni les brouillons ni les demandes retirées. Chaque décision envoie un e-mail ; s’il échoue (`503`), rien n’est modifié.
+
+Erreurs avec `code` : `400` `INVALID_REQUEST`, `INVALID_DOCUMENT`, `DOCUMENT_TYPE_UNKNOWN`, `FILE_REQUIRED` ; `409` `SCHOOL_CLOSED`, `TOO_MANY_REQUESTS` (20 demandes en cours), `DUPLICATE_REQUEST`, `STATUS_CHANGED`, `TOO_MANY_DOCUMENTS`, `DOCUMENTS_MISSING`.
+
+## Modules par établissement (V44)
+
+La plateforme active ou désactive des modules pour une ou plusieurs écoles. Ces routes exigent la permission **et** l’habilitation plateforme ; le rôle `ADMIN` reçoit les deux permissions, qui ne sont pas délégables à un rôle d’école.
+
+| Méthode et route | Permission | Réponse |
+| --- | --- | --- |
+| `GET /admin/establishment-modules` | `can_establishment_module_read` | `200` : page d’écoles ouvertes, par nom, avec l’état de chaque module. Paramètres `search` (nom ou code, 100 caractères au plus), `page` (défaut 0), `size` (défaut 10, 100 au plus). |
+| `PUT /admin/establishment-modules` | `can_establishment_module_update` | `204` : règle les modules cités pour toutes les écoles citées. |
+
+```json
+{"establishmentIds":["<uuid>","<uuid>"],"enabledModules":["TIMETABLE"],"disabledModules":["TUITION","REMOTE_SESSIONS"]}
+```
+
+`establishmentIds` : 1 à 200 écoles. Un module absent des deux listes ne change pas. L’opération est tout ou rien. Erreurs : `400` (aucune école, aucun module, module inconnu ou présent dans les deux listes), `403`, `404` (école inconnue ou fermée : rien n’est modifié).
+
+Élément de `content` :
+
+```json
+{"establishmentId":"<uuid>","establishmentCode":"LYCEENORD","establishmentName":"Lycée Nord","modules":[{"module":"TUITION","enabled":false,"licensed":true}]}
+```
+
+`licensed` indique si l’offre de licence active inclut le module. Un module est utilisable s’il est `enabled` **et** `licensed` : l’activer n’étend jamais l’offre. Sans réglage, un module est actif.
+
+| Module | Permissions retirées dans l’école | Fonctionnalité de licence |
+| --- | --- | --- |
+| `TUITION` | `can_tuition_*`, `can_payment_*` | `TUITION` |
+| `STUDENT_REPORTS` | `can_student_report_*` (exige aussi `TUITION`) | `TUITION` |
+| `ATTENDANCE` | `can_attendance_*` | `ATTENDANCE` |
+| `TIMETABLE` | `can_timetable_*` | `SCHOOL_MANAGEMENT` |
+| `LEARNING_CONTENT` | `can_learning_content_*` | `LEARNING_CONTENT` |
+| `REMOTE_SESSIONS` | `can_remote_session_*` | `LEARNING_CONTENT` |
+| `COMMUNICATION` | `can_announcement_*`, `can_conversation_*` | `SCHOOL_MANAGEMENT` |
+| `PARENT_PORTAL` | aucune : l’accès des tuteurs est refusé par le portail | `PARENT_PORTAL` |
+| `MULTI_CAMPUS` | `can_campus_*` | `MULTI_CAMPUS` |
+| `ADMISSIONS` | `can_admission_*` ; l’école quitte aussi la recherche des parents | `STUDENT_RECORDS` |
+| `STUDENT_IMPORT` | `can_student_import` | `STUDENT_RECORDS` |
+
+**Effets.** Les routes d’un module désactivé, lecture comprise, répondent `403` pour tous les comptes de l’école, plateforme comprise, dès la requête suivante. Le portail parent refuse aussi les rubriques concernées ; sans `TUITION`, le résumé de l’enfant renvoie `balances: []`. Aucune donnée n’est supprimée.
+
+**Sans `TUITION`**, une inscription ne crée aucune créance, le certificat de scolarité n’exige aucun règlement, les rappels de paiement sont suspendus et l’annulation d’une inscription est refusée. Après réactivation, `POST …/tuition-fees/{feeId}/apply` crée les créances des élèves inscrits entre-temps.
+
 ## Abonnements SaaS (V39)
 
 Ces montants sont ceux dus à l’éditeur ; ils sont séparés des frais scolaires. Les routes `/admin` exigent aussi l’habilitation plateforme.
@@ -2322,6 +2419,31 @@ Ce tableau décrit le contrôle fonctionnel de chaque méthode. Les sections pr�
 | PUT | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/remote-sessions/{sessionId}/participation` | `hasAuthority('can_remote_session_attendance_write')` |
 | GET | `/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/remote-sessions` | `hasAuthority('can_guardian_read_children')` |
 | GET | `/api/v1/establishments/{establishmentId}/subscription` | `hasAuthority('can_subscription_read')` |
+| POST | `/api/v1/parent-registrations` | Public |
+| POST | `/api/v1/parent-registrations/confirm` | Public |
+| GET | `/api/v1/parent/admission-schools` | `hasAuthority('can_guardian_admission_read')` |
+| GET | `/api/v1/parent/admission-schools/{schoolId}` | `hasAuthority('can_guardian_admission_read')` |
+| GET | `/api/v1/parent/admission-requests` | `hasAuthority('can_guardian_admission_read')` |
+| POST | `/api/v1/parent/admission-requests` | `hasAuthority('can_guardian_admission_write')` |
+| GET | `/api/v1/parent/admission-requests/{requestId}` | `hasAuthority('can_guardian_admission_read')` |
+| PUT | `/api/v1/parent/admission-requests/{requestId}` | `hasAuthority('can_guardian_admission_write')` |
+| POST | `/api/v1/parent/admission-requests/{requestId}/documents` | `hasAuthority('can_guardian_admission_write')` |
+| GET | `/api/v1/parent/admission-requests/{requestId}/documents/{documentId}` | `hasAuthority('can_guardian_admission_read')` |
+| DELETE | `/api/v1/parent/admission-requests/{requestId}/documents/{documentId}` | `hasAuthority('can_guardian_admission_write')` |
+| POST | `/api/v1/parent/admission-requests/{requestId}/submit` | `hasAuthority('can_guardian_admission_write')` |
+| POST | `/api/v1/parent/admission-requests/{requestId}/withdraw` | `hasAuthority('can_guardian_admission_write')` |
+| POST | `/api/v1/parent/admission-requests/{requestId}/invitation/accept` | `hasAuthority('can_guardian_admission_write')` |
+| GET | `/api/v1/establishments/{establishmentId}/admission-settings` | `hasAuthority('can_admission_read')` |
+| PUT | `/api/v1/establishments/{establishmentId}/admission-settings` | `hasAuthority('can_admission_settings_update')` |
+| GET | `/api/v1/establishments/{establishmentId}/admissions` | `hasAuthority('can_admission_read')` |
+| GET | `/api/v1/establishments/{establishmentId}/admissions/{requestId}` | `hasAuthority('can_admission_read')` |
+| GET | `/api/v1/establishments/{establishmentId}/admissions/{requestId}/documents/{documentId}` | `hasAuthority('can_admission_read')` |
+| POST | `/api/v1/establishments/{establishmentId}/admissions/{requestId}/request-changes` | `hasAuthority('can_admission_review')` |
+| POST | `/api/v1/establishments/{establishmentId}/admissions/{requestId}/reject` | `hasAuthority('can_admission_review')` |
+| POST | `/api/v1/establishments/{establishmentId}/admissions/{requestId}/accept` | `hasAuthority('can_admission_review') and hasAuthority('can_student_create')` |
+| POST | `/api/v1/establishments/{establishmentId}/admissions/{requestId}/invitation` | `hasAuthority('can_admission_review')` |
+| GET | `/api/v1/admin/establishment-modules` | `hasAuthority('can_establishment_module_read')` |
+| PUT | `/api/v1/admin/establishment-modules` | `hasAuthority('can_establishment_module_update')` |
 | GET | `/api/v1/admin/subscriptions` | `hasAuthority('can_subscription_read_all')` |
 | POST | `/api/v1/admin/establishments/{establishmentId}/subscriptions` | `hasAuthority('can_subscription_create')` |
 | POST | `/api/v1/admin/subscriptions/{subscriptionId}/suspend` | `hasAuthority('can_subscription_update')` |

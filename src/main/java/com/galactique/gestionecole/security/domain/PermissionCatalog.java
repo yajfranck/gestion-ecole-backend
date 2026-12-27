@@ -9,7 +9,7 @@ public final class PermissionCatalog {
 		"can_establishment_onboard", "can_establishment_delete",
 		"can_license_offer_read", "can_license_offer_create", "can_license_assign",
 		"can_license_suspend", "can_license_reactivate", "can_license_end", "can_license_event_read",
-		"can_platform_audit_event_read",
+		"can_platform_audit_event_read", "can_establishment_module_read", "can_establishment_module_update",
 		"can_subscription_read_all", "can_subscription_create", "can_subscription_update",
 		"can_saas_invoice_create", "can_saas_payment_record");
 

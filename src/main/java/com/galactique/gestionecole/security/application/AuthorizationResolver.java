@@ -17,6 +17,7 @@ import com.galactique.gestionecole.employees.domain.Employee;
 import com.galactique.gestionecole.employees.domain.EmployeeRepository;
 import com.galactique.gestionecole.establishments.application.EstablishmentVisibilityApplicationService;
 import com.galactique.gestionecole.establishments.domain.Establishment;
+import com.galactique.gestionecole.modules.domain.SchoolModuleRepository;
 import com.galactique.gestionecole.positions.domain.PositionRepository;
 import com.galactique.gestionecole.security.domain.Role;
 import com.galactique.gestionecole.security.domain.SecurityDirectoryRepository;
@@ -31,18 +32,20 @@ public class AuthorizationResolver {
 	private final SecurityDirectoryRepository directory;
 	private final PositionRepository positions;
 	private final EstablishmentVisibilityApplicationService visibility;
+	private final SchoolModuleRepository modules;
 
 	public AuthorizationResolver(CallerScopeService scope, EmployeeRepository employees,
 		SecurityDirectoryRepository directory, PositionRepository positions,
-		EstablishmentVisibilityApplicationService visibility) {
+		EstablishmentVisibilityApplicationService visibility, SchoolModuleRepository modules) {
 		this.scope = scope;
 		this.employees = employees;
 		this.directory = directory;
 		this.positions = positions;
 		this.visibility = visibility;
+		this.modules = modules;
 	}
 
-	/** Permissions du compte dans un établissement, ou l'union de ses contextes si {@code establishmentId} est nul. */
+	/** Permissions du compte dans un établissement, hors modules coupés pour celui-ci, ou l'union de ses contextes si {@code establishmentId} est nul. */
 	public Set<String> resolve(UserAccount account, UUID establishmentId) {
 		return resolve(account, establishmentId, employees.findAllByUserAccountId(account.id()));
 	}
@@ -63,7 +66,8 @@ public class AuthorizationResolver {
 		establishmentIds.stream().sorted().forEach(id ->
 			establishmentPermissions.put(id, sorted(resolve(account, id, memberships))));
 		return new AuthorizationSnapshot(sorted(resolve(account, null, memberships)), platformScope,
-			List.copyOf(platformPermissions), establishmentPermissions);
+			List.copyOf(platformPermissions), establishmentPermissions,
+			platformScope ? modules.findAllDisabled() : modules.findDisabled(establishmentIds));
 	}
 
 	private Set<String> resolve(UserAccount account, UUID establishmentId, List<Employee> memberships) {
@@ -92,6 +96,10 @@ public class AuthorizationResolver {
 			if (memberRole || globalRole) {
 				role.permissions().forEach(permission -> permissions.add(permission.code()));
 			}
+		}
+		if (establishmentId != null) {
+			var disabled = modules.findDisabled(establishmentId);
+			permissions.removeIf(permission -> disabled.stream().anyMatch(module -> module.covers(permission)));
 		}
 		return permissions;
 	}

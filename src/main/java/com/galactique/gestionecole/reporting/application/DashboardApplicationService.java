@@ -22,6 +22,8 @@ import com.galactique.gestionecole.reporting.domain.Dashboard;
 import com.galactique.gestionecole.reporting.domain.DashboardRepository;
 import com.galactique.gestionecole.schoolclasses.domain.AcademicYear;
 import com.galactique.gestionecole.schoolclasses.domain.AcademicYearRepository;
+import com.galactique.gestionecole.modules.domain.SchoolModule;
+import com.galactique.gestionecole.modules.domain.SchoolModuleRepository;
 import com.galactique.gestionecole.security.application.CallerScopeService;
 import com.galactique.gestionecole.security.domain.UserAccountRepository;
 
@@ -33,16 +35,18 @@ public class DashboardApplicationService {
 	private final AcademicYearRepository years;
 	private final LicenseRepository licenses;
 	private final DashboardRepository dashboard;
+	private final SchoolModuleRepository modules;
 
 	public DashboardApplicationService(UserAccountRepository accounts,
 		EstablishmentRepository establishments, AcademicYearRepository years, LicenseRepository licenses,
-		DashboardRepository dashboard, CallerScopeService callerScope) {
+		DashboardRepository dashboard, CallerScopeService callerScope, SchoolModuleRepository modules) {
 		this.callerScope = callerScope;
 		this.accounts = accounts;
 		this.establishments = establishments;
 		this.years = years;
 		this.licenses = licenses;
 		this.dashboard = dashboard;
+		this.modules = modules;
 	}
 
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -72,13 +76,17 @@ public class DashboardApplicationService {
 			? new Dashboard.LicenseSummary("UNLICENSED", null, null, null, List.of())
 			: new Dashboard.LicenseSummary(selected.stateAt(now).name(), selected.offerCode(), selected.validFrom(),
 				selected.validUntil(), features.stream().map(Enum::name).sorted().toList());
+		Set<SchoolModule> disabled = modules.findDisabled(school.id());
+		Set<LicenseFeature> shown = features.stream()
+			.filter(feature -> SchoolModule.governing(feature).filter(disabled::contains).isEmpty())
+			.collect(java.util.stream.Collectors.toSet());
 		UUID yearId = year == null ? null : year.id();
 		var counts = dashboard.findSchoolCounts(school.id(), yearId);
 		return new Dashboard("ESTABLISHMENT", now, null, new Dashboard.SchoolSummary(school, year, license,
 			counts, dashboard.findClassEnrollments(school.id(), yearId),
-			features.contains(LicenseFeature.ATTENDANCE) ? dashboard.findAttendance(school.id(), yearId, date, counts.enrollments()) : null,
-			features.contains(LicenseFeature.TUITION) ? dashboard.findFinance(school.id(), yearId, date) : null,
-			features.contains(LicenseFeature.LEARNING_CONTENT) ? dashboard.findLearning(school.id(), yearId) : null));
+			shown.contains(LicenseFeature.ATTENDANCE) ? dashboard.findAttendance(school.id(), yearId, date, counts.enrollments()) : null,
+			shown.contains(LicenseFeature.TUITION) ? dashboard.findFinance(school.id(), yearId, date) : null,
+			shown.contains(LicenseFeature.LEARNING_CONTENT) ? dashboard.findLearning(school.id(), yearId) : null));
 	}
 
 	private AcademicYear resolveYear(UUID schoolId, UUID requestedId, LocalDate today) {

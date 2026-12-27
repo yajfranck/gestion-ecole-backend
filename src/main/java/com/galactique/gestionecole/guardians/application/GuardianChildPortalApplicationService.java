@@ -28,6 +28,7 @@ import com.galactique.gestionecole.learning.domain.LearningContentPage;
 import com.galactique.gestionecole.learning.domain.LearningContentType;
 import com.galactique.gestionecole.licenses.application.LicenseApplicationService;
 import com.galactique.gestionecole.licenses.domain.LicenseFeature;
+import com.galactique.gestionecole.modules.domain.SchoolModule;
 import com.galactique.gestionecole.schoolclasses.application.AcademicCalendarNotFoundException;
 import com.galactique.gestionecole.schoolclasses.application.SchoolCalendarApplicationService;
 import com.galactique.gestionecole.schoolclasses.application.SchoolCatalogApplicationService;
@@ -80,8 +81,9 @@ public class GuardianChildPortalApplicationService {
 		AcademicYear year = findYear(student.establishmentId(), academicYearId);
 		var enrollment = findEnrollment(student.establishmentId(), academicYearId, studentId);
 		SchoolClass schoolClass = findClass(student.establishmentId(), academicYearId, enrollment.schoolClassId());
-		List<ChargeBalance> charges = tuitionApplicationService.findStudentChargesForGuardian(
-			student.establishmentId(), studentId, academicYearId);
+		List<ChargeBalance> charges = licenseApplicationService.isModuleEnabled(establishmentId, SchoolModule.TUITION)
+			? tuitionApplicationService.findStudentChargesForGuardian(student.establishmentId(), studentId, academicYearId)
+			: List.of();
 		Map<String, CurrencyBalanceAccumulator> byCurrency = new TreeMap<>();
 		for (ChargeBalance charge : charges) {
 			CurrencyBalanceAccumulator total = byCurrency.computeIfAbsent(charge.charge().currency(),

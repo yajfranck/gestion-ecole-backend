@@ -53,3 +53,10 @@ app:
   guardians:
     invitation-accept-url: ${GUARDIAN_INVITATION_ACCEPT_URL:${app.invitations.scheme}://${app.invitations.host}:${app.invitations.port}/accept-guardian-invitation}
     invitation-from: ${GUARDIAN_INVITATION_FROM:${SMTP_USERNAME:no-reply@localhost}}
+  admissions:
+    # Sous-dossier du stockage existant : il profite du même volume persistant.
+    storage-root: ${ADMISSIONS_STORAGE_ROOT:${app.learning.storage-root}/admissions}
+    max-file-size-bytes: ${ADMISSIONS_MAX_FILE_SIZE_BYTES:10485760}
+    # Freine l'envoi d'e-mails en masse par la création de compte publique, toutes adresses confondues.
+    max-registrations-per-hour: ${ADMISSIONS_MAX_REGISTRATIONS_PER_HOUR:200}
+    client-url: ${ADMISSIONS_CLIENT_URL:${app.invitations.scheme}://${app.invitations.host}:${app.invitations.port}}
