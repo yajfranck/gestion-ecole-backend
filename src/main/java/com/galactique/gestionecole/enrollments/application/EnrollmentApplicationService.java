@@ -108,7 +108,7 @@ public class EnrollmentApplicationService {
 	/** Élèves actifs d’une classe, recherchés et paginés par la base. */
 	@Transactional(readOnly = true)
 	public ResultPage<ClassroomAssignmentCandidate> searchStudentsByClass(UUID establishmentId, UUID academicYearId,
-		UUID schoolClassId, String search, int page, int size, EmployeeActor actor) {
+		UUID schoolClassId, String search, UUID classroomId, boolean withoutClassroom, int page, int size, EmployeeActor actor) {
 		if (!ResultPage.accepts(page, size, search)) {
 			throw new IllegalArgumentException("Invalid page, size or search");
 		}
@@ -121,7 +121,7 @@ public class EnrollmentApplicationService {
 			throw new EnrollmentAccessDeniedException();
 		}
 		var result = rosters.findClassCandidates(establishmentId, academicYearId, schoolClassId,
-			search == null || search.isBlank() ? null : search.strip(), false, page, size);
+			search == null || search.isBlank() ? null : search.strip(), withoutClassroom, classroomId, page, size);
 		return new ResultPage<>(result.content(), page, size, result.totalElements());
 	}
 

@@ -96,7 +96,7 @@ public class ClassroomAssignmentApplicationService {
 		ClassroomAssignmentCandidatePage rows;
 		if (studentIds == null || studentIds.isEmpty()) {
 			rows = candidates.findClassCandidates(establishmentId, academicYearId, schoolClassId, normalizedSearch,
-				withoutClassroomOnly, page, size);
+				withoutClassroomOnly, null, page, size);
 		} else {
 			List<UUID> requested = distinct(studentIds);
 			requireActiveStudents(establishmentId, requested, actor);

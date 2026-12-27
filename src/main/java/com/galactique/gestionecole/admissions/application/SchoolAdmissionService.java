@@ -21,6 +21,7 @@ import com.galactique.gestionecole.employees.application.EmployeeApplicationServ
 import com.galactique.gestionecole.establishments.application.EstablishmentApplicationService;
 import com.galactique.gestionecole.licenses.application.LicenseApplicationService;
 import com.galactique.gestionecole.modules.domain.SchoolModule;
+import com.galactique.gestionecole.schoolclasses.domain.SchoolClassRepository;
 import com.galactique.gestionecole.shared.ResultPage;
 import com.galactique.gestionecole.students.application.CreateStudentCommand;
 import com.galactique.gestionecole.students.application.StudentApplicationService;
@@ -35,11 +36,12 @@ public class SchoolAdmissionService {
 	private final EstablishmentApplicationService establishments;
 	private final LicenseApplicationService licenses;
 	private final StudentApplicationService students;
+	private final SchoolClassRepository classes;
 	private final Clock clock;
 
 	public SchoolAdmissionService(AdmissionRepository admissions, AdmissionFiles files, AdmissionMailer mailer,
 		EmployeeApplicationService employees, EstablishmentApplicationService establishments, LicenseApplicationService licenses,
-		StudentApplicationService students, Clock clock) {
+		StudentApplicationService students, SchoolClassRepository classes, Clock clock) {
 		this.admissions = admissions;
 		this.files = files;
 		this.mailer = mailer;
@@ -47,6 +49,7 @@ public class SchoolAdmissionService {
 		this.establishments = establishments;
 		this.licenses = licenses;
 		this.students = students;
+		this.classes = classes;
 		this.clock = clock;
 	}
 
@@ -63,6 +66,9 @@ public class SchoolAdmissionService {
 		establishments.lockForLicenseManagement(establishmentId);
 		if (settings.open() && settings.documentTypes().isEmpty()) {
 			throw new AdmissionException(Reason.FILE_REQUIRED, "At least one document is required to open admissions");
+		}
+		if (settings.open() && classes.findAllByEstablishmentId(establishmentId).isEmpty()) {
+			throw new AdmissionException(Reason.CLASS_REQUIRED, "At least one class is required to open admissions");
 		}
 		Set<UUID> known = admissions.findSettings(establishmentId).documentTypes().stream()
 			.map(AdmissionSettings.DocumentType::id).collect(Collectors.toSet());
@@ -139,7 +145,8 @@ public class SchoolAdmissionService {
 	}
 
 	private AdmissionDetail detail(Admission admission) {
-		return new AdmissionDetail(admission, admissions.findSettings(admission.establishmentId()), admissions.findDocuments(admission.id()));
+		return new AdmissionDetail(admission, admissions.findSettings(admission.establishmentId()),
+			classes.findAllByEstablishmentId(admission.establishmentId()), admissions.findDocuments(admission.id()));
 	}
 
 	private Admission require(UUID establishmentId, UUID id, AdmissionStatus status, EmployeeActor actor) {

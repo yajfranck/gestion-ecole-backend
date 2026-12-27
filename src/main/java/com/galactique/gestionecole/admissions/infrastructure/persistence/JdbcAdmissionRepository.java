@@ -143,8 +143,8 @@ public class JdbcAdmissionRepository implements AdmissionRepository {
 		UUID id = UUID.randomUUID();
 		jdbc.update("""
 			INSERT INTO admission_requests (id, establishment_id, guardian_id, child_first_name, child_last_name, child_date_of_birth,
-			 requested_level, relationship, phone, message, status, created_at)
-			VALUES (:id, :school, :guardian, :childFirstName, :childLastName, :childDateOfBirth, :requestedLevel, :relationship,
+			 requested_class_id, requested_level, relationship, phone, message, status, created_at)
+			VALUES (:id, :school, :guardian, :childFirstName, :childLastName, :childDateOfBirth, :requestedClassId, :requestedLevel, :relationship,
 			 :phone, :message, 'DRAFT', :at)
 			""", details(details).addValue("id", id).addValue("school", establishmentId).addValue("guardian", guardianId)
 				.addValue("at", utc(at)));
@@ -155,7 +155,7 @@ public class JdbcAdmissionRepository implements AdmissionRepository {
 	public void updateDetails(UUID id, Admission.Details details) {
 		jdbc.update("""
 			UPDATE admission_requests SET child_first_name = :childFirstName, child_last_name = :childLastName,
-			 child_date_of_birth = :childDateOfBirth, requested_level = :requestedLevel, relationship = :relationship,
+			 child_date_of_birth = :childDateOfBirth, requested_class_id = :requestedClassId, requested_level = :requestedLevel, relationship = :relationship,
 			 phone = :phone, message = :message WHERE id = :id
 			""", details(details).addValue("id", id));
 	}
@@ -277,7 +277,8 @@ public class JdbcAdmissionRepository implements AdmissionRepository {
 
 	private static MapSqlParameterSource details(Admission.Details details) {
 		return new MapSqlParameterSource("childFirstName", details.childFirstName()).addValue("childLastName", details.childLastName())
-			.addValue("childDateOfBirth", details.childDateOfBirth()).addValue("requestedLevel", details.requestedLevel())
+			.addValue("childDateOfBirth", details.childDateOfBirth()).addValue("requestedClassId", details.requestedClassId())
+			.addValue("requestedLevel", details.requestedLevel())
 			.addValue("relationship", details.relationship().name()).addValue("phone", details.phone()).addValue("message", details.message());
 	}
 
@@ -285,7 +286,7 @@ public class JdbcAdmissionRepository implements AdmissionRepository {
 		return new Admission(rs.getObject("id", UUID.class), rs.getObject("establishment_id", UUID.class), rs.getString("establishment_name"),
 			rs.getObject("guardian_id", UUID.class), rs.getString("guardian_first_name"), rs.getString("guardian_last_name"),
 			rs.getString("guardian_email"), new Admission.Details(rs.getString("child_first_name"), rs.getString("child_last_name"),
-				rs.getObject("child_date_of_birth", LocalDate.class), rs.getString("requested_level"),
+				rs.getObject("child_date_of_birth", LocalDate.class), rs.getObject("requested_class_id", UUID.class), rs.getString("requested_level"),
 				GuardianRelationship.valueOf(rs.getString("relationship")), rs.getString("phone"), rs.getString("message")),
 			AdmissionStatus.valueOf(rs.getString("status")), rs.getString("school_message"), rs.getObject("student_id", UUID.class),
 			instant(rs, "created_at"), instant(rs, "submitted_at"), instant(rs, "decided_at"));

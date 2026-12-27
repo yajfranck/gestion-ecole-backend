@@ -5,5 +5,8 @@ import java.util.List;
 import com.galactique.gestionecole.admissions.domain.Admission;
 import com.galactique.gestionecole.admissions.domain.AdmissionDocument;
 import com.galactique.gestionecole.admissions.domain.AdmissionSettings;
+import com.galactique.gestionecole.schoolclasses.domain.SchoolClass;
 
-public record AdmissionDetail(Admission admission, AdmissionSettings settings, List<AdmissionDocument> documents) { }
+/** {@code classes} : classes actives que l'école propose. */
+public record AdmissionDetail(Admission admission, AdmissionSettings settings, List<SchoolClass> classes,
+	List<AdmissionDocument> documents) { }

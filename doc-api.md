@@ -925,7 +925,7 @@ Requiert `can_enrollment_read`. Retourne les élèves actifs inscrits dans cette
 
 ### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/students/search`
 
-Requiert `can_enrollment_read`. Recherche paginée des élèves inscrits dans la classe : `search` (100 caractères au plus ; nom, prénom ou matricule), `page` (défaut 0) et `size` (défaut 10, de 1 à 100). Réponse paginée des mêmes objets que la liste ci-dessus ; mêmes erreurs, et `400` pour un paramètre invalide.
+Requiert `can_enrollment_read`. Recherche paginée des élèves inscrits dans la classe : `search` (100 caractères au plus ; nom, prénom ou matricule), `classroomId` (élèves de cette salle), `withoutClassroom` (`true` : seulement les élèves sans salle), `page` (défaut 0) et `size` (défaut 10, de 1 à 100). Réponse paginée des mêmes objets que la liste ci-dessus, avec en plus `classroomId` et `classroomName`, `null` pour un élève sans salle ; mêmes erreurs, et `400` pour un paramètre invalide.
 
 ## Rattacher des élèves inscrits à une salle
 
@@ -2060,7 +2060,7 @@ En modification, un champ omis ou `null` est conservé ; un texte vide efface `i
 
 Participation : `{"entries":[{"studentId":"…","status":"PRESENT"}]}`, dès le début de la séance (`409 REMOTE_SESSION_NOT_STARTED` avant). Les élèves absents du corps gardent leur état. Le tuteur ne voit les séances que si l’enfant a une inscription active ; `participationStatus` vaut `null` sans saisie.
 
-## Comptes parents et admissions (V45)
+## Comptes parents et admissions (V45, V46)
 
 Un parent crée son compte, recherche une école, prépare le dossier de son enfant et l’envoie. **Il n’accède à l’école qu’après avoir accepté l’invitation** envoyée quand l’école retient la demande.
 
@@ -2092,7 +2092,9 @@ Chaque route ne porte que sur les demandes du compte connecté (`404` pour celle
 | `POST …/{requestId}/withdraw` | `can_guardian_admission_write` | `204` ; les fichiers sont supprimés. |
 | `POST …/{requestId}/invitation/accept` | `can_guardian_admission_write` | Rattache le parent à l’élève : seule étape qui ouvre l’accès à l’école. Renouveler ensuite la session. |
 
-`details` : `childFirstName`, `childLastName`, `childDateOfBirth`, `requestedLevel`, `relationship` (`FATHER`, `MOTHER`, `UNCLE`, `AUNT`, `SIBLING`, `OTHER`), `phone`, et `message` facultatif. Fichiers : PDF, PNG, JPEG ou WebP dont le contenu correspond au type, 10 Mo au plus, cinq par pièce.
+`details` : `childFirstName`, `childLastName`, `childDateOfBirth`, `requestedClassId` (une classe active de l’école), `relationship` (`FATHER`, `MOTHER`, `UNCLE`, `AUNT`, `SIBLING`, `OTHER`), `phone`, et `message` facultatif. Fichiers : PDF, PNG, JPEG ou WebP dont le contenu correspond au type, 10 Mo au plus, cinq par pièce.
+
+`GET /parent/admission-schools/{schoolId}` et le détail d’une demande renvoient `classes` : `[{"id":"…","name":"Sixième","series":null}]`, les classes actives de l’école. La demande renvoie `requestedClassId` et `requestedLevel`, libellé de la classe au moment du choix. Depuis la V46, `requestedLevel` n’est plus accepté en entrée ; une ancienne demande en texte libre a `requestedClassId` à `null` et doit recevoir une classe avant son envoi.
 
 ### Côté école
 
@@ -2108,11 +2110,11 @@ Chaque route ne porte que sur les demandes du compte connecté (`404` pour celle
 | `POST …/admissions/{requestId}/accept` | `can_admission_review` et `can_student_create` | Crée la fiche élève et envoie l’invitation. |
 | `POST …/admissions/{requestId}/invitation` | `can_admission_review` | `204` : renvoie l’e-mail d’invitation. |
 
-Dans `documentTypes` (20 au plus), garder l’`id` d’une pièce conservée ; une pièce omise n’est plus demandée mais les fichiers reçus restent lisibles. Sans réglage, une école ne reçoit aucune demande. L’inscription en classe et les frais suivent le parcours habituel après l’admission.
+Dans `documentTypes` (20 au plus), garder l’`id` d’une pièce conservée ; une pièce omise n’est plus demandée mais les fichiers reçus restent lisibles. Sans réglage, une école ne reçoit aucune demande. Au moins une classe active est exigée pour ouvrir les demandes (`CLASS_REQUIRED`). L’inscription en classe et les frais suivent le parcours habituel une fois l’invitation acceptée, avec la classe demandée comme proposition.
 
 États : `DRAFT` → `SUBMITTED` → `CHANGES_REQUESTED` (retour au parent), `REJECTED` ou `INVITED` → `JOINED` ; `WITHDRAWN` après retrait. L’école ne voit ni les brouillons ni les demandes retirées. Chaque décision envoie un e-mail ; s’il échoue (`503`), rien n’est modifié.
 
-Erreurs avec `code` : `400` `INVALID_REQUEST`, `INVALID_DOCUMENT`, `DOCUMENT_TYPE_UNKNOWN`, `FILE_REQUIRED` ; `409` `SCHOOL_CLOSED`, `TOO_MANY_REQUESTS` (20 demandes en cours), `DUPLICATE_REQUEST`, `STATUS_CHANGED`, `TOO_MANY_DOCUMENTS`, `DOCUMENTS_MISSING`.
+Erreurs avec `code` : `400` `INVALID_REQUEST`, `INVALID_DOCUMENT`, `DOCUMENT_TYPE_UNKNOWN`, `FILE_REQUIRED`, `CLASS_REQUIRED` ; `409` `SCHOOL_CLOSED`, `TOO_MANY_REQUESTS` (20 demandes en cours), `DUPLICATE_REQUEST`, `STATUS_CHANGED`, `TOO_MANY_DOCUMENTS`, `DOCUMENTS_MISSING`, `CLASS_UNAVAILABLE` (classe absente, archivée ou d’une autre école).
 
 ## Modules par établissement (V44)
 

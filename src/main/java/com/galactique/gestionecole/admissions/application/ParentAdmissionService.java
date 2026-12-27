@@ -1,6 +1,7 @@
 package com.galactique.gestionecole.admissions.application;
 
 import java.time.Clock;
+import java.util.List;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -16,13 +17,15 @@ import com.galactique.gestionecole.admissions.domain.AdmissionStatus;
 import com.galactique.gestionecole.establishments.domain.EstablishmentType;
 import com.galactique.gestionecole.guardians.domain.Guardian;
 import com.galactique.gestionecole.guardians.domain.GuardianRepository;
+import com.galactique.gestionecole.schoolclasses.domain.SchoolClass;
+import com.galactique.gestionecole.schoolclasses.domain.SchoolClassRepository;
 import com.galactique.gestionecole.security.domain.UserAccountRepository;
 import com.galactique.gestionecole.shared.ResultPage;
 
 /** Demandes d'admission vues par le parent : il n'accède qu'aux siennes. */
 @Service
 public class ParentAdmissionService {
-	public record SchoolDetail(School school, AdmissionSettings settings) { }
+	public record SchoolDetail(School school, AdmissionSettings settings, List<SchoolClass> classes) { }
 
 	private static final int MAX_IN_PROGRESS = 20;
 	private static final int MAX_FILES_PER_TYPE = 5;
@@ -31,14 +34,16 @@ public class ParentAdmissionService {
 	private final AdmissionFiles files;
 	private final UserAccountRepository accounts;
 	private final GuardianRepository guardians;
+	private final SchoolClassRepository classes;
 	private final Clock clock;
 
 	public ParentAdmissionService(AdmissionRepository admissions, AdmissionFiles files, UserAccountRepository accounts,
-		GuardianRepository guardians, Clock clock) {
+		GuardianRepository guardians, SchoolClassRepository classes, Clock clock) {
 		this.admissions = admissions;
 		this.files = files;
 		this.accounts = accounts;
 		this.guardians = guardians;
+		this.classes = classes;
 		this.clock = clock;
 	}
 
@@ -51,7 +56,7 @@ public class ParentAdmissionService {
 	@Transactional(readOnly = true)
 	public SchoolDetail findSchool(UUID establishmentId) {
 		return new SchoolDetail(admissions.findOpenSchool(establishmentId, clock.instant()).orElseThrow(AdmissionNotFoundException::new),
-			admissions.findSettings(establishmentId));
+			admissions.findSettings(establishmentId), classes.findAllByEstablishmentId(establishmentId));
 	}
 
 	@Transactional(readOnly = true)
@@ -75,14 +80,14 @@ public class ParentAdmissionService {
 			throw new AdmissionException(Reason.TOO_MANY_REQUESTS, "Too many admission requests are in progress");
 		}
 		requireNoDuplicate(guardian, establishmentId, details, null);
-		return detail(admissions.findById(admissions.create(establishmentId, guardian, details, clock.instant())).orElseThrow());
+		return detail(admissions.findById(admissions.create(establishmentId, guardian, withClass(establishmentId, details), clock.instant())).orElseThrow());
 	}
 
 	@Transactional
 	public AdmissionDetail update(UUID id, Admission.Details details, String username) {
 		Admission admission = editable(id, username);
 		requireNoDuplicate(admission.guardianId(), admission.establishmentId(), details, id);
-		admissions.updateDetails(id, details);
+		admissions.updateDetails(id, withClass(admission.establishmentId(), details));
 		return detail(admissions.findById(id).orElseThrow());
 	}
 
@@ -123,6 +128,8 @@ public class ParentAdmissionService {
 		if (admission.status() == AdmissionStatus.DRAFT) {
 			requireOpen(admission.establishmentId());
 		}
+		// La classe a pu être archivée depuis le choix du parent.
+		withClass(admission.establishmentId(), admission.details());
 		var provided = admissions.findDocuments(id).stream().map(AdmissionDocument::documentTypeId).toList();
 		if (admissions.findSettings(admission.establishmentId()).documentTypes().stream()
 			.anyMatch(type -> type.required() && !provided.contains(type.id()))) {
@@ -160,7 +167,17 @@ public class ParentAdmissionService {
 	}
 
 	private AdmissionDetail detail(Admission admission) {
-		return new AdmissionDetail(admission, admissions.findSettings(admission.establishmentId()), admissions.findDocuments(admission.id()));
+		return new AdmissionDetail(admission, admissions.findSettings(admission.establishmentId()),
+			classes.findAllByEstablishmentId(admission.establishmentId()), admissions.findDocuments(admission.id()));
+	}
+
+	/** Le libellé vient toujours de la classe de l'école, jamais du client. */
+	private Admission.Details withClass(UUID establishmentId, Admission.Details details) {
+		SchoolClass schoolClass = java.util.Optional.ofNullable(details.requestedClassId())
+			.flatMap(id -> classes.findByIdAndEstablishmentId(id, establishmentId))
+			.orElseThrow(() -> new AdmissionException(Reason.CLASS_UNAVAILABLE, "The requested class is not offered by this school"));
+		return details.withClass(schoolClass.id(),
+			schoolClass.series() == null ? schoolClass.name() : schoolClass.name() + " · " + schoolClass.series());
 	}
 
 	private Admission editable(UUID id, String username) {

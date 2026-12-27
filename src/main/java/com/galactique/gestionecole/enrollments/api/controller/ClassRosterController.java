@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.galactique.gestionecole.shared.api.dto.PageResponse;
 import com.galactique.gestionecole.employees.application.EmployeeActor;
+import com.galactique.gestionecole.enrollments.api.dto.ClassRosterStudentResponse;
 import com.galactique.gestionecole.enrollments.api.dto.ClassStudentResponse;
 import com.galactique.gestionecole.enrollments.application.EnrollmentApplicationService;
 
@@ -35,12 +36,13 @@ public class ClassRosterController {
 	/** Recherche paginée dans les élèves actifs de la classe. */
 	@GetMapping("/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/students/search")
 	@PreAuthorize("hasAuthority('can_enrollment_read')")
-	public PageResponse<ClassStudentResponse> searchClassStudents(@PathVariable UUID establishmentId,
+	public PageResponse<ClassRosterStudentResponse> searchClassStudents(@PathVariable UUID establishmentId,
 		@PathVariable UUID academicYearId, @PathVariable UUID schoolClassId, @RequestParam(required = false) String search,
+		@RequestParam(required = false) UUID classroomId, @RequestParam(defaultValue = "false") boolean withoutClassroom,
 		@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "10") int size, Authentication authentication) {
 		return PageResponse.of(enrollmentApplicationService.searchStudentsByClass(establishmentId, academicYearId,
-			schoolClassId, search, page, size, toActor(authentication)).map(student -> new ClassStudentResponse(
-				student.studentId(), student.studentNumber(), student.firstName(), student.lastName())));
+			schoolClassId, search, classroomId, withoutClassroom, page, size, toActor(authentication))
+			.map(ClassRosterStudentResponse::from));
 	}
 
 	private EmployeeActor toActor(Authentication authentication) {

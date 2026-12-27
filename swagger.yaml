@@ -4138,6 +4138,8 @@ paths:
       x-permission-expression: hasAuthority('can_enrollment_read')
       parameters:
       - {name: search, in: query, required: false, schema: {type: string, maxLength: 100}, description: 'Nom, prénom ou matricule.'}
+      - {name: classroomId, in: query, required: false, schema: {type: string, format: uuid}, description: Élèves de cette salle.}
+      - {name: withoutClassroom, in: query, required: false, schema: {type: boolean, default: false}, description: Seulement les élèves sans salle.}
       - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
       - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 10}}
       - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
@@ -10225,12 +10227,12 @@ components:
         password: {type: string, format: password, minLength: 12, maxLength: 72}
     AdmissionDetailsRequest:
       type: object
-      required: [childFirstName, childLastName, childDateOfBirth, requestedLevel, relationship, phone]
+      required: [childFirstName, childLastName, childDateOfBirth, requestedClassId, relationship, phone]
       properties:
         childFirstName: {type: string, maxLength: 100}
         childLastName: {type: string, maxLength: 100}
         childDateOfBirth: {type: string, format: date}
-        requestedLevel: {type: string, maxLength: 100}
+        requestedClassId: {type: string, format: uuid, description: Classe active de l’école.}
         relationship: {type: string, enum: [FATHER, MOTHER, UNCLE, AUNT, SIBLING, OTHER]}
         phone: {type: string, maxLength: 40}
         message: {type: string, maxLength: 2000, nullable: true}
@@ -10268,12 +10270,20 @@ components:
         name: {type: string}
         city: {type: string, nullable: true}
         types: {type: array, items: {type: string}}
+    AdmissionClassResponse:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        series: {type: string, nullable: true}
     AdmissionSchoolDetailResponse:
       type: object
-      required: [school, file]
+      required: [school, file, classes]
       properties:
         school: {"$ref": "#/components/schemas/AdmissionSchoolResponse"}
         file: {"$ref": "#/components/schemas/AdmissionSettings"}
+        classes: {type: array, items: {"$ref": "#/components/schemas/AdmissionClassResponse"}}
     AdmissionResponse:
       type: object
       required: [id, establishmentId, establishmentName, status]
@@ -10285,7 +10295,8 @@ components:
         childFirstName: {type: string, maxLength: 100}
         childLastName: {type: string, maxLength: 100}
         childDateOfBirth: {type: string, format: date}
-        requestedLevel: {type: string, maxLength: 100}
+        requestedClassId: {type: string, format: uuid, nullable: true}
+        requestedLevel: {type: string, maxLength: 210, description: Libellé de la classe au moment du choix.}
         relationship: {type: string, enum: [FATHER, MOTHER, UNCLE, AUNT, SIBLING, OTHER]}
         phone: {type: string, maxLength: 40}
         message: {type: string, maxLength: 2000, nullable: true}
@@ -10309,10 +10320,11 @@ components:
         uploadedAt: {type: string, format: date-time}
     AdmissionDetailResponse:
       type: object
-      required: [request, file, documents]
+      required: [request, file, classes, documents]
       properties:
         request: {"$ref": "#/components/schemas/AdmissionResponse"}
         file: {"$ref": "#/components/schemas/AdmissionSettings"}
+        classes: {type: array, items: {"$ref": "#/components/schemas/AdmissionClassResponse"}}
         documents: {type: array, items: {"$ref": "#/components/schemas/AdmissionDocumentResponse"}}
     AdmissionPage:
       type: object
@@ -10471,11 +10483,21 @@ components:
         last: {type: boolean}
         totalElements: {type: integer, minimum: 0}
         totalPages: {type: integer, minimum: 0}
+    ClassRosterStudentResponse:
+      type: object
+      required: [id, studentNumber, firstName, lastName]
+      properties:
+        id: {type: string, format: uuid}
+        studentNumber: {type: string}
+        firstName: {type: string}
+        lastName: {type: string}
+        classroomId: {type: string, format: uuid, nullable: true}
+        classroomName: {type: string, nullable: true}
     ClassStudentPage:
       type: object
       required: [content, page, first, last, totalElements, totalPages]
       properties:
-        content: {type: array, items: {$ref: '#/components/schemas/ClassStudentResponse'}}
+        content: {type: array, items: {$ref: '#/components/schemas/ClassRosterStudentResponse'}}
         page: {type: integer, minimum: 0}
         first: {type: boolean}
         last: {type: boolean}

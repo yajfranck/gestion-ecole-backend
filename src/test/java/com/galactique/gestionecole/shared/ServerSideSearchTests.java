@@ -143,6 +143,14 @@ class ServerSideSearchTests {
 			.andExpect(jsonPath("$.content[*].firstName", contains("Ada", "Bob")));
 		search(url + "search=roster cleo", "can_enrollment_read").andExpect(jsonPath("$.content[*].firstName", contains("Cleo")));
 		search(url + "search=dan", "can_enrollment_read").andExpect(jsonPath("$.totalElements").value(0));
+		// Bob n'a pas de salle : les filtres séparent les élèves d'une salle et ceux à rattacher.
+		var jdbc = world.bean(org.springframework.jdbc.core.JdbcTemplate.class);
+		UUID room = jdbc.queryForObject("SELECT id FROM classrooms WHERE school_class_id = ?", UUID.class, school.classId());
+		jdbc.update("UPDATE enrollments SET classroom_id = ? WHERE student_id IN (SELECT id FROM students WHERE establishment_id = ? AND first_name <> 'Bob')", room, school.id());
+		search(url + "classroomId=" + room, "can_enrollment_read").andExpect(jsonPath("$.content[*].firstName", contains("Ada", "Cleo")))
+			.andExpect(jsonPath("$.content[0].classroomName").value("A"));
+		search(url + "withoutClassroom=true", "can_enrollment_read").andExpect(jsonPath("$.content[*].firstName", contains("Bob")))
+			.andExpect(jsonPath("$.content[0].classroomId").isEmpty());
 		for (String invalid : INVALID) { search(url + invalid, "can_enrollment_read").andExpect(status().isBadRequest()); }
 		search(school.yearUrl() + "/classes/" + UUID.randomUUID() + "/students/search", "can_enrollment_read").andExpect(status().isNotFound());
 		search(url, "can_student_read").andExpect(status().isForbidden());

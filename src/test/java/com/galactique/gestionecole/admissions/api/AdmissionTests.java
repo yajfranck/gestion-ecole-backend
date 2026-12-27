@@ -199,12 +199,12 @@ class AdmissionTests {
 		String staff = staff(school);
 		String request = submitted(school, parent);
 		String url = school.url() + "/admissions/" + request;
-		send(put(REQUESTS + "/" + request), parent, details("Zoé")).andExpect(status().isConflict());
+		send(put(REQUESTS + "/" + request), parent, details(school, "Zoé")).andExpect(status().isConflict());
 		send(post(url + "/request-changes"), staff, "{\"message\":\" \"}").andExpect(status().isBadRequest());
 		send(post(url + "/request-changes"), staff, "{\"message\":\"Acte illisible\"}").andExpect(status().isOk());
 		assertTrue(lastMail().getText().contains("Acte illisible"));
 		send(get(REQUESTS + "/" + request), parent).andExpect(jsonPath("$.request.schoolMessage").value("Acte illisible"));
-		send(put(REQUESTS + "/" + request), parent, details("Zoé-Anne")).andExpect(status().isOk());
+		send(put(REQUESTS + "/" + request), parent, details(school, "Zoé-Anne")).andExpect(status().isOk());
 		send(post(REQUESTS + "/" + request + "/submit"), parent).andExpect(status().isOk())
 			.andExpect(jsonPath("$.request.schoolMessage").isEmpty());
 		send(post(url + "/reject"), staff, "{\"message\":\"Classe complète\"}").andExpect(status().isOk())
@@ -286,6 +286,41 @@ class AdmissionTests {
 		send(get(school.url() + "/admissions/" + request), staff).andExpect(jsonPath("$.documents[0].label").value("Acte de naissance"));
 	}
 
+	@Test
+	void theParentChoosesAClassOfTheSchool() throws Exception {
+		School school = openSchool();
+		School other = openSchool();
+		String parent = parent();
+		String name = jdbc.queryForObject("SELECT name FROM school_classes WHERE id = ?", String.class, school.classId());
+		send(get(SCHOOLS + "/" + school.id()), parent).andExpect(jsonPath("$.classes.length()").value(1))
+			.andExpect(jsonPath("$.classes[0].id").value(school.classId().toString())).andExpect(jsonPath("$.classes[0].name").value(name));
+		send(post(REQUESTS), parent, "{\"establishmentId\":\"" + school.id() + "\",\"details\":" + details(other, "Zoé") + "}")
+			.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CLASS_UNAVAILABLE"));
+		String request = JsonPath.read(body(create(school, parent).andExpect(status().isCreated())
+			.andExpect(jsonPath("$.request.requestedLevel").value(name))
+			.andExpect(jsonPath("$.request.requestedClassId").value(school.classId().toString()))), "$.request.id");
+		upload(request, requiredType(school), "acte.pdf", "application/pdf", PDF, parent).andExpect(status().isCreated());
+
+		// Une classe archivée entre-temps doit être choisie à nouveau avant l'envoi.
+		UUID replacement = world.schoolClass(school, "NEW");
+		jdbc.update("UPDATE school_classes SET series = 'Littéraire' WHERE id = ?", replacement);
+		jdbc.update("UPDATE school_classes SET enabled = FALSE WHERE id = ?", school.classId());
+		send(post(REQUESTS + "/" + request + "/submit"), parent).andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("CLASS_UNAVAILABLE"));
+		send(put(REQUESTS + "/" + request), parent, details(replacement, "Zoé")).andExpect(status().isOk())
+			.andExpect(jsonPath("$.request.requestedLevel").value(org.hamcrest.Matchers.endsWith(" · Littéraire")));
+		// Demande saisie en texte libre avant le choix dans la liste.
+		jdbc.update("UPDATE admission_requests SET requested_class_id = NULL, requested_level = 'CE1' WHERE id = ?", UUID.fromString(request));
+		send(get(REQUESTS + "/" + request), parent).andExpect(status().isOk()).andExpect(jsonPath("$.request.requestedLevel").value("CE1"));
+		send(post(REQUESTS + "/" + request + "/submit"), parent).andExpect(status().isConflict());
+		send(put(REQUESTS + "/" + request), parent, details(replacement, "Zoé")).andExpect(status().isOk());
+		send(post(REQUESTS + "/" + request + "/submit"), parent).andExpect(status().isOk());
+
+		jdbc.update("UPDATE school_classes SET enabled = FALSE WHERE establishment_id = ?", other.id());
+		send(put(other.url() + "/admission-settings"), staff(other), settings(true)).andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("CLASS_REQUIRED"));
+	}
+
 	private School openSchool() throws Exception {
 		School school = world.school();
 		send(get(school.url() + "/admission-settings"), staff(school)).andExpect(status().isOk()).andExpect(jsonPath("$.open").value(false));
@@ -311,12 +346,16 @@ class AdmissionTests {
 	}
 
 	private ResultActions create(School school, String parent) throws Exception {
-		return send(post(REQUESTS), parent, "{\"establishmentId\":\"" + school.id() + "\",\"details\":" + details("Zoé") + "}");
+		return send(post(REQUESTS), parent, "{\"establishmentId\":\"" + school.id() + "\",\"details\":" + details(school, "Zoé") + "}");
 	}
 
-	private static String details(String firstName) {
+	private static String details(School school, String firstName) {
+		return details(school.classId(), firstName);
+	}
+
+	private static String details(UUID classId, String firstName) {
 		return "{\"childFirstName\":\"" + firstName + "\",\"childLastName\":\"Mballa\",\"childDateOfBirth\":\"2018-04-02\","
-			+ "\"requestedLevel\":\"CE1\",\"relationship\":\"MOTHER\",\"phone\":\"+237 600000000\"}";
+			+ "\"requestedClassId\":\"" + classId + "\",\"relationship\":\"MOTHER\",\"phone\":\"+237 600000000\"}";
 	}
 
 	private ResultActions upload(String request, String type, String name, String media, byte[] bytes, String parent) throws Exception {

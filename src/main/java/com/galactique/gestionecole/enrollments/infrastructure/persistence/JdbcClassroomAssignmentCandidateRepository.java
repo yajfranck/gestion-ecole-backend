@@ -33,7 +33,7 @@ public class JdbcClassroomAssignmentCandidateRepository implements ClassroomAssi
 	@Override
 	@Transactional(readOnly = true)
 	public ClassroomAssignmentCandidatePage findClassCandidates(UUID establishmentId, UUID academicYearId,
-		UUID schoolClassId, String search, boolean withoutClassroomOnly, int page, int size) {
+		UUID schoolClassId, String search, boolean withoutClassroomOnly, UUID classroomId, int page, int size) {
 		var parameters = new MapSqlParameterSource().addValue("school", establishmentId)
 			.addValue("year", academicYearId).addValue("schoolClass", schoolClassId);
 		StringBuilder from = new StringBuilder("""
@@ -47,6 +47,10 @@ public class JdbcClassroomAssignmentCandidateRepository implements ClassroomAssi
 			""");
 		if (withoutClassroomOnly) {
 			from.append(" AND e.classroom_id IS NULL");
+		}
+		if (classroomId != null) {
+			from.append(" AND e.classroom_id = :classroom");
+			parameters.addValue("classroom", classroomId);
 		}
 		if (search != null) {
 			// Les jokers saisis sont recherchés littéralement, comme dans la recherche des élèves.
