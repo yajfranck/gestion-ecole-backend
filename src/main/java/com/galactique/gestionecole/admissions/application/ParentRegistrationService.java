@@ -53,7 +53,7 @@ public class ParentRegistrationService {
 
 	/** Se comporte de la même façon que l'adresse soit connue ou non : seul l'e-mail reçu diffère. */
 	@Transactional
-	public void register(String firstName, String lastName, String email) {
+	public void register(String firstName, String lastName, String email, String phone) {
 		Instant now = clock.instant();
 		String address = email.strip().toLowerCase(Locale.ROOT);
 		if (registrations.countSince(now.minus(WINDOW)) >= maxPerHour) {
@@ -66,8 +66,8 @@ public class ParentRegistrationService {
 		byte[] bytes = new byte[32];
 		RANDOM.nextBytes(bytes);
 		String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-		registrations.save(new ParentRegistration(UUID.randomUUID(), firstName.strip(), lastName.strip(), address, hash(token), now,
-			now.plus(LINK_TTL), null));
+		registrations.save(new ParentRegistration(UUID.randomUUID(), firstName.strip(), lastName.strip(), address, phone.strip(),
+			hash(token), now, now.plus(LINK_TTL), null));
 		if (accounts.findByUsername(address).isPresent()) {
 			mailer.sendAccountExists(address);
 		} else if (guardians.findByEmail(address).isPresent()) {
@@ -92,7 +92,8 @@ public class ParentRegistrationService {
 		}
 		try {
 			UUID account = provisioner.createGuardianAccount(registration.email(), password);
-			UUID guardian = guardians.save(registration.firstName(), registration.lastName(), registration.email()).id();
+			UUID guardian = guardians.save(registration.firstName(), registration.lastName(), registration.email(),
+				registration.phone()).id();
 			guardians.attachUserAccount(guardian, account);
 		} catch (DataIntegrityViolationException exception) {
 			throw new InvalidParentRegistrationException();

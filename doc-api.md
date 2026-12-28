@@ -1914,7 +1914,7 @@ Requiert la permission de l’opération indiquée dans le tableau ci-dessous et
 }
 ```
 
-Réponse `200 OK` avec la fiche à jour. Une fiche hors périmètre renvoie `404`; un email déjà utilisé dans l’établissement renvoie `409`, de même que le changement d’email d’un compte partagé avec un emploi actif d’une autre école.
+Réponse `200 OK` avec la fiche à jour. Une fiche hors périmètre renvoie `404`; un email déjà utilisé dans l’établissement renvoie `409`, de même que le changement d’email d’un compte partagé avec un emploi actif d’une autre école, ou d’un compte portant aussi le rôle `PARENT` ou un rôle plateforme (`detail` : `Email is used by a guardian or platform account`). Les autres champs restent modifiables.
 
 ### `PUT /api/v1/establishments/{establishmentId}/employees/{employeeId}/roles`
 
@@ -2060,16 +2060,18 @@ En modification, un champ omis ou `null` est conservé ; un texte vide efface `i
 
 Participation : `{"entries":[{"studentId":"…","status":"PRESENT"}]}`, dès le début de la séance (`409 REMOTE_SESSION_NOT_STARTED` avant). Les élèves absents du corps gardent leur état. Le tuteur ne voit les séances que si l’enfant a une inscription active ; `participationStatus` vaut `null` sans saisie.
 
-## Comptes parents et admissions (V45, V46)
+## Comptes parents et admissions (V45 à V48)
 
-Un parent crée son compte, recherche une école, prépare le dossier de son enfant et l’envoie. **Il n’accède à l’école qu’après avoir accepté l’invitation** envoyée quand l’école retient la demande.
+Un parent crée son compte, recherche une école, prépare le dossier de son enfant et l’envoie. **Il n’accède à l’école qu’après avoir accepté l’invitation** envoyée quand l’école a retenu la demande et que le premier frais requis est réglé, sauf si l’école choisit de ne pas attendre ce paiement.
 
 ### Création du compte (routes publiques)
 
 | Méthode et route | Corps | Réponse |
 | --- | --- | --- |
-| `POST /parent-registrations` | `{"firstName":"Awa","lastName":"Exemple","email":"awa@example.org"}` | `202`, identique que l’adresse soit connue ou non ; `400`, `429`, `503` (e-mail non envoyé, rien n’est enregistré). |
+| `POST /parent-registrations` | `{"firstName":"Awa","lastName":"Exemple","email":"awa@example.org","phone":"+237 600000000"}` | `202`, identique que l’adresse soit connue ou non ; `400`, `429`, `503` (e-mail non envoyé, rien n’est enregistré). |
 | `POST /parent-registrations/confirm` | `{"token":"…","password":"…"}` | `204` ; `400` mot de passe hors règles (12 caractères au moins, 72 octets au plus) ; `401` lien invalide, expiré ou utilisé. |
+
+Depuis la V47, `phone` est obligatoire : 8 à 15 chiffres, `+`, espaces, points, tirets et parenthèses acceptés, 40 caractères au plus. Il est enregistré sur le compte du parent et n’est pas transmis aux écoles : chacune reçoit le `phone` de la demande.
 
 Le lien `/register/confirm#token=…` est à usage unique et valable 24 heures. Le compte n’existe qu’après confirmation, avec le seul rôle `PARENT` et aucun établissement. Une adresse qui a déjà un compte reçoit un e-mail l’invitant à se connecter ; une adresse déjà invitée par une école est renvoyée vers cette invitation. Limites : trois messages par adresse et par heure, puis `app.admissions.max-registrations-per-hour` (200) pour toute la plateforme.
 
@@ -2094,7 +2096,7 @@ Chaque route ne porte que sur les demandes du compte connecté (`404` pour celle
 
 `details` : `childFirstName`, `childLastName`, `childDateOfBirth`, `requestedClassId` (une classe active de l’école), `relationship` (`FATHER`, `MOTHER`, `UNCLE`, `AUNT`, `SIBLING`, `OTHER`), `phone`, et `message` facultatif. Fichiers : PDF, PNG, JPEG ou WebP dont le contenu correspond au type, 10 Mo au plus, cinq par pièce.
 
-`GET /parent/admission-schools/{schoolId}` et le détail d’une demande renvoient `classes` : `[{"id":"…","name":"Sixième","series":null}]`, les classes actives de l’école. La demande renvoie `requestedClassId` et `requestedLevel`, libellé de la classe au moment du choix. Depuis la V46, `requestedLevel` n’est plus accepté en entrée ; une ancienne demande en texte libre a `requestedClassId` à `null` et doit recevoir une classe avant son envoi.
+`GET /parent/admission-schools/{schoolId}` et le détail d’une demande renvoient `classes` : `[{"id":"…","name":"Sixième","series":null}]`, les classes actives de l’école. L’école renvoie aussi `guardianPhone`, téléphone du compte connecté à proposer dans la demande (`null` pour un compte antérieur à la V47). La demande renvoie `requestedClassId` et `requestedLevel`, libellé de la classe au moment du choix. Depuis la V46, `requestedLevel` n’est plus accepté en entrée ; une ancienne demande en texte libre a `requestedClassId` à `null` et doit recevoir une classe avant son envoi.
 
 ### Côté école
 
@@ -2104,17 +2106,22 @@ Chaque route ne porte que sur les demandes du compte connecté (`404` pour celle
 | `PUT /establishments/{establishmentId}/admission-settings` | `can_admission_settings_update` | Remplace le dossier : `{"open":true,"instructions":null,"documentTypes":[{"id":null,"label":"Acte de naissance","instructions":null,"required":true}]}`. |
 | `GET /establishments/{establishmentId}/admissions` | `can_admission_read` | Page des demandes envoyées. Filtres `status`, `search` (enfant, parent, e-mail), `page`, `size`. |
 | `GET …/admissions/{requestId}` | `can_admission_read` | Dossier complet. |
-| `GET …/admissions/{requestId}/documents/{documentId}` | `can_admission_read` | Fichier, en pièce jointe. |
+| `GET …/admissions/{requestId}/documents/{documentId}` | `can_admission_read` | Fichier (PDF ou image), en pièce jointe ; le client web l’affiche dans sa visionneuse. |
 | `POST …/admissions/{requestId}/request-changes` | `can_admission_review` | `{"message":"…"}` : rend le dossier au parent. |
 | `POST …/admissions/{requestId}/reject` | `can_admission_review` | `{"message":"…"}` : motif obligatoire. |
-| `POST …/admissions/{requestId}/accept` | `can_admission_review` et `can_student_create` | Crée la fiche élève et envoie l’invitation. |
-| `POST …/admissions/{requestId}/invitation` | `can_admission_review` | `204` : renvoie l’e-mail d’invitation. |
+| `POST …/admissions/{requestId}/accept` | `can_admission_review` et `can_student_create` | `{"paymentRequired":true}` (obligatoire, sinon `400`). Crée la fiche élève. `true` : `AWAITING_PAYMENT` et e-mail annonçant le frais à régler, ou `INVITED` si aucun frais n’est requis. `false` : `INVITED` et invitation immédiate, par exemple si un reçu est joint au dossier ; le frais reste dû. |
+| `POST …/admissions/{requestId}/invitation` | `can_admission_review` | `204` : renvoie l’invitation, ou l’envoie si le premier frais est réglé, exonéré ou retiré ; sinon `409 FIRST_FEE_UNPAID`. Avec `?paymentRequired=false` (défaut `true`), l’envoie sans attendre le paiement ; le frais reste dû. |
+| `GET …/students/{studentId}/pending-admission` | `can_guardian_read` | `{"awaitingPayment":true,"guardianName":"Awa Exemple"}` : l’élève peut être inscrit sans tuteur, son parent sera invité après le paiement. |
 
-Dans `documentTypes` (20 au plus), garder l’`id` d’une pièce conservée ; une pièce omise n’est plus demandée mais les fichiers reçus restent lisibles. Sans réglage, une école ne reçoit aucune demande. Au moins une classe active est exigée pour ouvrir les demandes (`CLASS_REQUIRED`). L’inscription en classe et les frais suivent le parcours habituel une fois l’invitation acceptée, avec la classe demandée comme proposition.
+Dans `documentTypes` (20 au plus), garder l’`id` d’une pièce conservée ; une pièce omise n’est plus demandée mais les fichiers reçus restent lisibles. Sans réglage, une école ne reçoit aucune demande. Au moins une classe active est exigée pour ouvrir les demandes (`CLASS_REQUIRED`). L’inscription en classe suit le parcours habituel, avec la classe demandée comme proposition.
 
-États : `DRAFT` → `SUBMITTED` → `CHANGES_REQUESTED` (retour au parent), `REJECTED` ou `INVITED` → `JOINED` ; `WITHDRAWN` après retrait. L’école ne voit ni les brouillons ni les demandes retirées. Chaque décision envoie un e-mail ; s’il échoue (`503`), rien n’est modifié.
+**Premier frais requis (V48).** C’est le premier type de frais, selon son rang dans l’ordre de paiement, qui a un frais actif applicable à l’élève et à la classe demandée ; si l’ordre de paiement est activé, seuls les types bloquants comptent. Le type `AUTRES` est ignoré. Il est réglé quand son solde est nul ou, hors ordre de paiement en mode `FULL_PAYMENT`, quand la première tranche et celles déjà exigibles sont payées. Avec plusieurs années non terminées, le premier frais d’une seule suffit. L’invitation part après tout encaissement qui remplit cette condition (caisse, échéancier, inscription). Si l’e-mail échoue, le paiement est conservé et la demande reste `AWAITING_PAYMENT` : l’école relance avec `POST …/invitation`. Une exonération n’envoie pas l’invitation d’elle-même.
 
-Erreurs avec `code` : `400` `INVALID_REQUEST`, `INVALID_DOCUMENT`, `DOCUMENT_TYPE_UNKNOWN`, `FILE_REQUIRED`, `CLASS_REQUIRED` ; `409` `SCHOOL_CLOSED`, `TOO_MANY_REQUESTS` (20 demandes en cours), `DUPLICATE_REQUEST`, `STATUS_CHANGED`, `TOO_MANY_DOCUMENTS`, `DOCUMENTS_MISSING`, `CLASS_UNAVAILABLE` (classe absente, archivée ou d’une autre école).
+Le détail d’une demande renvoie `requiredFees` (pour l’école : aux états `SUBMITTED`, `AWAITING_PAYMENT`, `INVITED` et `JOINED` ; pour le parent : seulement `AWAITING_PAYMENT`) : `[{"academicYearId":"…","academicYearName":"2026-2027","feeTypeId":"…","feeTypeName":"Préinscription","name":"Préinscription","amount":10000,"balance":10000,"currency":"XAF","enrollmentRequired":false,"settled":false}]`. `enrollmentRequired` : le frais se règle pendant l’inscription en classe.
+
+États : `DRAFT` → `SUBMITTED` → `CHANGES_REQUESTED` (retour au parent), `REJECTED`, `AWAITING_PAYMENT` puis `INVITED`, ou directement `INVITED` ; enfin `INVITED` → `JOINED` ; `WITHDRAWN` après retrait. L’école ne voit ni les brouillons ni les demandes retirées. Chaque décision envoie un e-mail ; s’il échoue (`503`), rien n’est modifié.
+
+Erreurs avec `code` : `400` `INVALID_REQUEST`, `INVALID_DOCUMENT`, `DOCUMENT_TYPE_UNKNOWN`, `FILE_REQUIRED`, `CLASS_REQUIRED` ; `409` `SCHOOL_CLOSED`, `TOO_MANY_REQUESTS` (20 demandes en cours), `DUPLICATE_REQUEST`, `STATUS_CHANGED`, `TOO_MANY_DOCUMENTS`, `DOCUMENTS_MISSING`, `CLASS_UNAVAILABLE` (classe absente, archivée ou d’une autre école), `FIRST_FEE_UNPAID`.
 
 ## Modules par établissement (V44)
 
@@ -2444,6 +2451,7 @@ Ce tableau décrit le contrôle fonctionnel de chaque méthode. Les sections pr�
 | POST | `/api/v1/establishments/{establishmentId}/admissions/{requestId}/reject` | `hasAuthority('can_admission_review')` |
 | POST | `/api/v1/establishments/{establishmentId}/admissions/{requestId}/accept` | `hasAuthority('can_admission_review') and hasAuthority('can_student_create')` |
 | POST | `/api/v1/establishments/{establishmentId}/admissions/{requestId}/invitation` | `hasAuthority('can_admission_review')` |
+| GET | `/api/v1/establishments/{establishmentId}/students/{studentId}/pending-admission` | `hasAuthority('can_guardian_read')` |
 | GET | `/api/v1/admin/establishment-modules` | `hasAuthority('can_establishment_module_read')` |
 | PUT | `/api/v1/admin/establishment-modules` | `hasAuthority('can_establishment_module_update')` |
 | GET | `/api/v1/admin/subscriptions` | `hasAuthority('can_subscription_read_all')` |

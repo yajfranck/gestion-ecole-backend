@@ -8,9 +8,11 @@ import com.galactique.gestionecole.students.domain.Student;
 
 public interface GuardianRepository {
 	Optional<Guardian> findByEmail(String email);
+	/** Avec le téléphone du compte, et non celui connu d'une école. */
 	Optional<Guardian> findByUserAccountId(UUID userAccountId);
 	Optional<Guardian> findByIdForUpdate(UUID guardianId);
 	Guardian save(String firstName, String lastName, String email);
+	Guardian save(String firstName, String lastName, String email, String phone);
 	Guardian updateIdentity(UUID guardianId, String firstName, String lastName, String email);
 	boolean hasStudentOutside(UUID guardianId, UUID establishmentId);
 	boolean existsLink(UUID guardianId, UUID studentId);

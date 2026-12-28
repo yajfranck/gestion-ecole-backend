@@ -23,6 +23,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
@@ -52,6 +54,13 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import com.galactique.gestionecole.tuition.application.CreateTuitionFeeCommand;
+import com.galactique.gestionecole.tuition.application.TuitionApplicationService;
+import com.galactique.gestionecole.tuition.domain.DefaultTuitionFeeType;
+import com.galactique.gestionecole.tuition.domain.PaymentPlanTerms;
+import com.galactique.gestionecole.tuition.domain.PaymentScheduleRepository;
+import com.galactique.gestionecole.tuition.domain.TuitionFeeTypeDraft;
+import com.galactique.gestionecole.tuition.domain.TuitionRepository;
 import com.galactique.gestionecole.security.application.AuthorizationResolver;
 import com.galactique.gestionecole.security.infrastructure.jwt.JwtTokenService;
 import com.galactique.gestionecole.support.SchoolWorld;
@@ -68,6 +77,7 @@ class AdmissionTests {
 	private static final String SCHOOLS = "/api/v1/parent/admission-schools";
 	private static final String REQUESTS = "/api/v1/parent/admission-requests";
 	private static final String PASSWORD = "mot-de-passe-solide";
+	private static final String ACCEPT = "{\"paymentRequired\":true}";
 	private static final byte[] PDF = "%PDF-1.7 acte".getBytes(StandardCharsets.US_ASCII);
 
 	@TempDir static Path storage;
@@ -136,6 +146,22 @@ class AdmissionTests {
 	}
 
 	@Test
+	void theAccountPhoneIsRequiredAndProposedInRequests() throws Exception {
+		for (String phone : new String[] {"null", "\" \"", "\"abcdefgh\"", "\"1234567\"", "\"1234567890123456\""}) {
+			String email = email();
+			register(email, phone).andExpect(status().isBadRequest());
+			assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM parent_registrations WHERE email = ?", Integer.class, email));
+		}
+		School school = openSchool();
+		String parent = parent();
+		send(get(SCHOOLS + "/" + school.id()), parent).andExpect(status().isOk())
+			.andExpect(jsonPath("$.guardianPhone").value("+237 611 22 33 44"));
+		jdbc.update("UPDATE guardians SET phone = NULL WHERE email = ?", parent);
+		send(get(SCHOOLS + "/" + school.id()), parent).andExpect(status().isOk())
+			.andExpect(jsonPath("$.guardianPhone").value(org.hamcrest.Matchers.nullValue()));
+	}
+
+	@Test
 	void onlySchoolsThatOpenedAdmissionsAreFound() throws Exception {
 		School open = openSchool();
 		School closed = world.school();
@@ -174,13 +200,13 @@ class AdmissionTests {
 			.andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, org.hamcrest.Matchers.startsWith("attachment")));
 
 		send(post(REQUESTS + "/" + request + "/invitation/accept"), parent).andExpect(status().isConflict());
-		send(post(url + "/accept"), staff).andExpect(status().isOk()).andExpect(jsonPath("$.request.status").value("INVITED"))
+		send(post(url + "/accept"), staff, ACCEPT).andExpect(status().isOk()).andExpect(jsonPath("$.request.status").value("INVITED"))
 			.andExpect(jsonPath("$.request.studentId").isNotEmpty());
 		assertTrue(lastMail().getText().contains("/parent/admissions/" + request));
 		// L'école a accepté, mais le parent n'a encore aucun accès.
 		assertTrue(authorizations.snapshot(parent).establishmentPermissions().isEmpty());
 		send(get("/api/v1/guardians/me/children"), parent).andExpect(jsonPath("$").isEmpty());
-		send(post(url + "/accept"), staff).andExpect(status().isConflict());
+		send(post(url + "/accept"), staff, ACCEPT).andExpect(status().isConflict());
 		send(post(url + "/invitation"), staff).andExpect(status().isNoContent());
 
 		send(post(REQUESTS + "/" + request + "/invitation/accept"), parent()).andExpect(status().isNotFound());
@@ -190,6 +216,145 @@ class AdmissionTests {
 		send(get("/api/v1/guardians/me/children"), parent).andExpect(jsonPath("$.length()").value(1))
 			.andExpect(jsonPath("$[0].firstName").value("Zoé"));
 		send(post(REQUESTS + "/" + request + "/invitation/accept"), parent).andExpect(status().isConflict());
+	}
+
+	@Test
+	void theInvitationIsSentOnceTheFirstRequiredFeeIsPaid() throws Exception {
+		School school = openSchool();
+		String parent = parent();
+		String staff = staff(school);
+		UUID type = feeType(school, DefaultTuitionFeeType.PRE_REGISTRATION);
+		UUID fee = fee(school, type, "Préinscription", "10000", school.classId());
+		fee(school, feeType(school, DefaultTuitionFeeType.REGISTRATION), "Inscription", "50000", null);
+		String request = submitted(school, parent);
+		String url = school.url() + "/admissions/" + request;
+		String accepted = body(send(post(url + "/accept"), staff, ACCEPT).andExpect(status().isOk())
+			.andExpect(jsonPath("$.request.status").value("AWAITING_PAYMENT")).andExpect(jsonPath("$.requiredFees.length()").value(1))
+			.andExpect(jsonPath("$.requiredFees[0].name").value("Préinscription")).andExpect(jsonPath("$.requiredFees[0].balance").value(10000))
+			.andExpect(jsonPath("$.requiredFees[0].enrollmentRequired").value(false)));
+		assertTrue(lastMail().getText().contains("Préinscription (Year) : 10 000 FCFA"));
+		UUID student = UUID.fromString(JsonPath.read(accepted, "$.request.studentId"));
+
+		send(get(REQUESTS + "/" + request), parent).andExpect(jsonPath("$.requiredFees[0].name").value("Préinscription"));
+		send(post(REQUESTS + "/" + request + "/invitation/accept"), parent).andExpect(status().isConflict());
+		send(post(REQUESTS + "/" + request + "/withdraw"), parent).andExpect(status().isConflict());
+		create(school, parent).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DUPLICATE_REQUEST"));
+		send(post(url + "/invitation"), staff).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("FIRST_FEE_UNPAID"));
+		assertPending(school, student, staff, true);
+		send(get(school.url() + "/students/" + student + "/pending-admission"), staff(openSchool())).andExpect(status().isNotFound());
+
+		pay(school, student, type, fee, "4000", staff).andExpect(status().isCreated());
+		assertEquals("AWAITING_PAYMENT", statusOf(request));
+		clearInvocations(mailSender);
+		pay(school, student, type, fee, "6000", staff).andExpect(status().isCreated());
+		assertEquals("INVITED", statusOf(request));
+		verify(mailSender).send(any(SimpleMailMessage.class));
+		assertTrue(lastMail().getSubject().contains("Invitation"));
+		assertPending(school, student, staff, false);
+		assertTrue(authorizations.snapshot(parent).establishmentPermissions().isEmpty());
+		send(post(REQUESTS + "/" + request + "/invitation/accept"), parent).andExpect(status().isOk())
+			.andExpect(jsonPath("$.request.status").value("JOINED")).andExpect(jsonPath("$.requiredFees").isEmpty());
+	}
+
+	@Test
+	void theSchoolCanInviteWithoutWaitingForThePayment() throws Exception {
+		School school = openSchool();
+		String staff = staff(school);
+		UUID type = feeType(school, DefaultTuitionFeeType.PRE_REGISTRATION);
+		UUID fee = fee(school, type, "Préinscription", "10000", null);
+		String parent = parent();
+		String request = submitted(school, parent);
+		String url = school.url() + "/admissions/" + request;
+		// L'école voit le frais avant de décider ; le parent ne le voit pas encore.
+		send(get(url), staff).andExpect(jsonPath("$.requiredFees[0].balance").value(10000));
+		send(get(REQUESTS + "/" + request), parent).andExpect(jsonPath("$.requiredFees").isEmpty());
+		send(post(url + "/accept"), staff, "{}").andExpect(status().isBadRequest());
+		assertEquals("SUBMITTED", statusOf(request));
+		clearInvocations(mailSender);
+		UUID student = UUID.fromString(JsonPath.read(body(send(post(url + "/accept"), staff, "{\"paymentRequired\":false}")
+			.andExpect(status().isOk()).andExpect(jsonPath("$.request.status").value("INVITED"))
+			.andExpect(jsonPath("$.requiredFees[0].settled").value(false))), "$.request.studentId"));
+		verify(mailSender).send(any(SimpleMailMessage.class));
+		assertTrue(lastMail().getSubject().contains("Invitation"));
+		send(get(REQUESTS + "/" + request), parent).andExpect(jsonPath("$.requiredFees").isEmpty());
+		// Le frais reste dû : le reçu s'enregistre ensuite, sans nouvelle invitation.
+		clearInvocations(mailSender);
+		pay(school, student, type, fee, "10000", staff).andExpect(status().isCreated());
+		verify(mailSender, never()).send(any(SimpleMailMessage.class));
+		send(get(url), staff).andExpect(jsonPath("$.requiredFees[0].settled").value(true));
+	}
+
+	@Test
+	void theSchoolCanStopWaitingForThePayment() throws Exception {
+		School school = openSchool();
+		String staff = staff(school);
+		fee(school, feeType(school, DefaultTuitionFeeType.PRE_REGISTRATION), "Préinscription", "10000", null);
+		String request = submitted(school, parent());
+		String url = school.url() + "/admissions/" + request;
+		send(post(url + "/invitation?paymentRequired=false"), staff).andExpect(status().isConflict());
+		send(post(url + "/accept"), staff, ACCEPT).andExpect(jsonPath("$.request.status").value("AWAITING_PAYMENT"));
+		send(post(url + "/invitation"), staff).andExpect(status().isConflict());
+		send(post(url + "/invitation?paymentRequired=false"), staff).andExpect(status().isNoContent());
+		assertEquals("INVITED", statusOf(request));
+		assertTrue(lastMail().getSubject().contains("Invitation"));
+	}
+
+	@Test
+	void aMailFailureNeverCancelsThePayment() throws Exception {
+		School school = openSchool();
+		String staff = staff(school);
+		UUID type = feeType(school, DefaultTuitionFeeType.PRE_REGISTRATION);
+		UUID fee = fee(school, type, "Préinscription", "10000", null);
+		String request = submitted(school, parent());
+		String url = school.url() + "/admissions/" + request;
+		UUID student = UUID.fromString(JsonPath.read(body(send(post(url + "/accept"), staff, ACCEPT)), "$.request.studentId"));
+		doThrow(new MailSendException("panne")).when(mailSender).send(any(SimpleMailMessage.class));
+		pay(school, student, type, fee, "10000", staff).andExpect(status().isCreated()).andExpect(jsonPath("$.balance").value(0));
+		assertEquals("AWAITING_PAYMENT", statusOf(request));
+		send(get(url), staff).andExpect(jsonPath("$.requiredFees[0].settled").value(true));
+		doNothing().when(mailSender).send(any(SimpleMailMessage.class));
+		send(post(url + "/invitation"), staff).andExpect(status().isNoContent());
+		assertEquals("INVITED", statusOf(request));
+	}
+
+	@Test
+	void aRegistrationFeeIsPaidByEnrollingTheStudentBeforeTheParentJoins() throws Exception {
+		School school = openSchool();
+		String staff = staff(school);
+		UUID fee = fee(school, feeType(school, DefaultTuitionFeeType.REGISTRATION), "Inscription", "50000", null);
+		// Un frais d'une autre classe ne concerne pas l'enfant.
+		fee(school, feeType(school, DefaultTuitionFeeType.PRE_REGISTRATION), "Préinscription", "1000", world.schoolClass(school, "OTHER"));
+		String request = submitted(school, parent());
+		String accepted = body(send(post(school.url() + "/admissions/" + request + "/accept"), staff, ACCEPT)
+			.andExpect(jsonPath("$.request.status").value("AWAITING_PAYMENT")).andExpect(jsonPath("$.requiredFees[0].name").value("Inscription"))
+			.andExpect(jsonPath("$.requiredFees[0].enrollmentRequired").value(true)));
+		String student = JsonPath.read(accepted, "$.request.studentId");
+		send(post(school.yearUrl() + "/enrollments"), staff, "{\"studentId\":\"" + student + "\",\"schoolClassId\":\"" + school.classId()
+			+ "\",\"payments\":[{\"feeId\":\"" + fee + "\",\"amount\":50000,\"paymentMethodCode\":\"CASH\"}]}").andExpect(status().isCreated());
+		assertEquals("INVITED", statusOf(request));
+	}
+
+	@Test
+	void theFirstInstallmentIsEnoughUnlessFullPaymentIsRequired() throws Exception {
+		for (boolean full : new boolean[] {false, true}) {
+			School school = openSchool();
+			String staff = staff(school);
+			UUID type = feeType(school, DefaultTuitionFeeType.PRE_REGISTRATION);
+			UUID fee = fee(school, type, "Préinscription", "10000", null);
+			jdbc.update("UPDATE establishments SET payment_order_enabled = ? WHERE id = ?", full, school.id());
+			var terms = new PaymentPlanTerms(PaymentPlanTerms.Mode.INSTALLMENTS, PaymentPlanTerms.ChargeMode.ANNUAL, null, null, false, null, null,
+				false, false, List.of(item("Tranche 1", LocalDate.now().plusMonths(1)), item("Tranche 2", LocalDate.now().plusMonths(2))),
+				null, null, null, null, null, 0);
+			UUID plan = UUID.randomUUID();
+			world.bean(PaymentScheduleRepository.class).savePlan(new PaymentScheduleRepository.Plan(plan, school.id(), type, null, null, List.of(), List.of(),
+				null, "Deux tranches", 1, null, true, true, terms, Instant.now(), "admin-tech"));
+			String request = submitted(school, parent());
+			UUID student = UUID.fromString(JsonPath.read(body(send(post(school.url() + "/admissions/" + request + "/accept"), staff, ACCEPT)), "$.request.studentId"));
+			pay(school, student, type, fee, "5000", staff).andExpect(status().isCreated());
+			assertEquals(full ? "AWAITING_PAYMENT" : "INVITED", statusOf(request));
+			pay(school, student, type, fee, "5000", staff).andExpect(status().isCreated());
+			assertEquals("INVITED", statusOf(request));
+		}
 	}
 
 	@Test
@@ -258,7 +423,7 @@ class AdmissionTests {
 		School school = openSchool();
 		String request = submitted(school, parent());
 		doThrow(new MailSendException("panne")).when(mailSender).send(any(SimpleMailMessage.class));
-		send(post(school.url() + "/admissions/" + request + "/accept"), staff(school)).andExpect(status().isServiceUnavailable());
+		send(post(school.url() + "/admissions/" + request + "/accept"), staff(school), ACCEPT).andExpect(status().isServiceUnavailable());
 		doNothing().when(mailSender).send(any(SimpleMailMessage.class));
 		assertEquals("SUBMITTED", jdbc.queryForObject("SELECT status FROM admission_requests WHERE id = ?", String.class, UUID.fromString(request)));
 		assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM students WHERE establishment_id = ?", Integer.class, school.id()));
@@ -272,7 +437,7 @@ class AdmissionTests {
 		String request = submitted(school, parent);
 		send(get(school.url() + "/admissions/" + request), staff(other)).andExpect(status().isNotFound());
 		send(get(other.url() + "/admissions/" + request), staff(other)).andExpect(status().isNotFound());
-		send(post(other.url() + "/admissions/" + request + "/accept"), staff(other)).andExpect(status().isNotFound());
+		send(post(other.url() + "/admissions/" + request + "/accept"), staff(other), ACCEPT).andExpect(status().isNotFound());
 		send(get(school.url() + "/admissions"), parent).andExpect(status().isForbidden());
 		send(put(school.url() + "/admission-settings"), world.employee(school).email(), settings(false)).andExpect(status().isForbidden());
 
@@ -319,6 +484,39 @@ class AdmissionTests {
 		jdbc.update("UPDATE school_classes SET enabled = FALSE WHERE establishment_id = ?", other.id());
 		send(put(other.url() + "/admission-settings"), staff(other), settings(true)).andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("CLASS_REQUIRED"));
+	}
+
+	private static PaymentPlanTerms.Item item(String label, LocalDate due) {
+		return new PaymentPlanTerms.Item(label, new PaymentPlanTerms.Value(null, new BigDecimal("50"), null),
+			new PaymentPlanTerms.DateRule(PaymentPlanTerms.Anchor.FIXED, due, null), false, 0);
+	}
+
+	private UUID feeType(School school, DefaultTuitionFeeType type) {
+		UUID id = world.bean(TuitionRepository.class).saveFeeType(new TuitionFeeTypeDraft(school.id(), type.code(), type.label(), true)).id();
+		jdbc.update("UPDATE tuition_fee_types SET payment_priority = ? WHERE id = ?", type.ordinal() + 1, id);
+		return id;
+	}
+
+	private UUID fee(School school, UUID type, String name, String amount, UUID schoolClass) {
+		var tuition = world.bean(TuitionApplicationService.class);
+		tuition.replacePaymentMethods(school.id(), List.of(new TuitionApplicationService.PaymentMethodInput("CASH", "Espèces")), SchoolWorld.PLATFORM);
+		return tuition.createFee(school.id(), school.yearId(), new CreateTuitionFeeCommand(name, new BigDecimal(amount), "XAF",
+			LocalDate.of(2039, 6, 30), type, schoolClass, null, null), SchoolWorld.PLATFORM).fee().id();
+	}
+
+	private ResultActions pay(School school, UUID student, UUID type, UUID fee, String amount, String staff) throws Exception {
+		return send(post(school.yearUrl() + "/fee-collections").header("Idempotency-Key", UUID.randomUUID().toString()), staff,
+			"{\"studentId\":\"" + student + "\",\"feeTypeId\":\"" + type + "\",\"feeId\":\"" + fee + "\",\"schoolClassId\":\"" + school.classId()
+				+ "\",\"amount\":" + amount + ",\"paymentMethodCode\":\"CASH\"}");
+	}
+
+	private String statusOf(String request) {
+		return jdbc.queryForObject("SELECT status FROM admission_requests WHERE id = ?", String.class, UUID.fromString(request));
+	}
+
+	private void assertPending(School school, UUID student, String staff, boolean expected) throws Exception {
+		send(get(school.url() + "/students/" + student + "/pending-admission"), staff).andExpect(status().isOk())
+			.andExpect(jsonPath("$.awaitingPayment").value(expected));
 	}
 
 	private School openSchool() throws Exception {
@@ -379,8 +577,12 @@ class AdmissionTests {
 	}
 
 	private ResultActions register(String email) throws Exception {
+		return register(email, "\" +237 611 22 33 44 \"");
+	}
+
+	private ResultActions register(String email, String phone) throws Exception {
 		return mvc.perform(post(REGISTER).contentType(MediaType.APPLICATION_JSON)
-			.content("{\"firstName\":\"Awa\",\"lastName\":\"Mballa\",\"email\":\"" + email + "\"}"));
+			.content("{\"firstName\":\"Awa\",\"lastName\":\"Mballa\",\"email\":\"" + email + "\",\"phone\":" + phone + "}"));
 	}
 
 	private ResultActions confirm(String token, String password) throws Exception {

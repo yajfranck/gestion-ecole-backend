@@ -293,6 +293,9 @@ public class EmployeeApplicationService implements EstablishmentEmployeeDeactiva
 				.anyMatch(other -> other.enabled() && !other.id().equals(id))) {
 			throw new EmployeeConflictException("Email is shared with an active employment in another establishment");
 		}
+		if (emailChanged && current.userAccountId() != null && servesBeyondEmployment(current.userAccountId())) {
+			throw new EmployeeConflictException("Email is used by a guardian or platform account");
+		}
 
 		Employee updated = employeeRepository.updateProfile(id, firstName, lastName, email, positionId);
 		Set<String> effectiveRoleCodes = effectiveRoleCodes(updated.directRoleCodes(), position.roleCodes());
@@ -305,6 +308,12 @@ public class EmployeeApplicationService implements EstablishmentEmployeeDeactiva
 				employeeRepository.findOtherActiveRoleCodes(updated.userAccountId(), id));
 		}
 		return updated;
+	}
+
+	/** Portail tuteur ou périmètre plateforme : l'identifiant n'appartient pas à l'école qui emploie la personne. */
+	private boolean servesBeyondEmployment(UUID userAccountId) {
+		return accounts.findById(userAccountId).orElseThrow().roles().stream()
+			.anyMatch(role -> "PARENT".equals(role.code()) || callerScope.isPlatformRole(role.code()));
 	}
 
 	@Transactional

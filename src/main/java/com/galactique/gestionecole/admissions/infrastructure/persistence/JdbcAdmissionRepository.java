@@ -47,7 +47,7 @@ public class JdbcAdmissionRepository implements AdmissionRepository {
 		""";
 	private static final String FROM_ADMISSIONS =
 		" FROM admission_requests r JOIN establishments e ON e.id = r.establishment_id JOIN guardians g ON g.id = r.guardian_id";
-	private static final String IN_PROGRESS = " status IN ('DRAFT', 'SUBMITTED', 'CHANGES_REQUESTED', 'INVITED')";
+	private static final String IN_PROGRESS = " status IN ('DRAFT', 'SUBMITTED', 'CHANGES_REQUESTED', 'AWAITING_PAYMENT', 'INVITED')";
 
 	private final NamedParameterJdbcTemplate jdbc;
 
@@ -181,6 +181,12 @@ public class JdbcAdmissionRepository implements AdmissionRepository {
 	public Optional<Admission> findById(UUID id) {
 		return jdbc.query(ADMISSIONS + FROM_ADMISSIONS + " WHERE r.id = :id", new MapSqlParameterSource("id", id),
 			JdbcAdmissionRepository::admission).stream().findFirst();
+	}
+
+	@Override
+	public Optional<Admission> findAwaitingPayment(UUID studentId) {
+		return jdbc.query(ADMISSIONS + FROM_ADMISSIONS + " WHERE r.student_id = :student AND r.status = 'AWAITING_PAYMENT'",
+			new MapSqlParameterSource("student", studentId), JdbcAdmissionRepository::admission).stream().findFirst();
 	}
 
 	@Override

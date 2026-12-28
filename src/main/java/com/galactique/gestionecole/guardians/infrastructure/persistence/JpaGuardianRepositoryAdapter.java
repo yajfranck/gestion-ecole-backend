@@ -31,7 +31,8 @@ public class JpaGuardianRepositoryAdapter implements GuardianRepository {
 	@Override
 	@Transactional(readOnly = true)
 	public Optional<Guardian> findByUserAccountId(UUID userAccountId) {
-		return guardianJpaRepository.findByUserAccountId(userAccountId).map(GuardianEntity::toDomain);
+		return guardianJpaRepository.findByUserAccountId(userAccountId)
+			.map(guardian -> guardian.toDomain().withContact(guardian.getPhone(), null, null));
 	}
 
 	@Override
@@ -43,7 +44,13 @@ public class JpaGuardianRepositoryAdapter implements GuardianRepository {
 	@Override
 	@Transactional
 	public Guardian save(String firstName, String lastName, String email) {
-		return guardianJpaRepository.save(new GuardianEntity(firstName, lastName, email)).toDomain();
+		return save(firstName, lastName, email, null);
+	}
+
+	@Override
+	@Transactional
+	public Guardian save(String firstName, String lastName, String email, String phone) {
+		return guardianJpaRepository.save(new GuardianEntity(firstName, lastName, email, phone)).toDomain();
 	}
 
 	@Override

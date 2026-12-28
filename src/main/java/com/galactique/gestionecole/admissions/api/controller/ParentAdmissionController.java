@@ -53,8 +53,8 @@ public class ParentAdmissionController {
 
 	@GetMapping("/admission-schools/{schoolId}")
 	@PreAuthorize("hasAuthority('can_guardian_admission_read')")
-	public AdmissionSchoolDetailResponse school(@PathVariable UUID schoolId) {
-		return AdmissionSchoolDetailResponse.from(admissions.findSchool(schoolId));
+	public AdmissionSchoolDetailResponse school(@PathVariable UUID schoolId, Authentication authentication) {
+		return AdmissionSchoolDetailResponse.from(admissions.findSchool(schoolId, authentication.getName()));
 	}
 
 	@GetMapping("/admission-requests")

@@ -27,7 +27,7 @@ public class ParentRegistrationController {
 	@PostMapping
 	@ResponseStatus(HttpStatus.ACCEPTED)
 	public void registerParent(@Valid @RequestBody ParentRegistrationRequest request) {
-		registrations.register(request.firstName(), request.lastName(), request.email());
+		registrations.register(request.firstName(), request.lastName(), request.email(), request.phone());
 	}
 
 	@PostMapping("/confirm")

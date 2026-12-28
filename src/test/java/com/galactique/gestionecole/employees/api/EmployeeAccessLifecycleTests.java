@@ -19,6 +19,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.net.URI;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -277,6 +278,66 @@ class EmployeeAccessLifecycleTests {
 		String access = JsonPath.read(response, "$.accessToken");
 		mvc.perform(get("/api/v1/establishments/not-a-uuid/employees").header("Authorization", "Bearer " + access))
 			.andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void anEncodedPathGrantsOnlyTheRightsOfTheRequestedSchool() throws Exception {
+		UUID staffSchool = school();
+		UUID adminSchool = school();
+		String email = email();
+		UUID account = accounts.createEmployeeAccount(email, PASSWORD, Set.of("STAFF", "ESTABLISHMENT_ADMIN"));
+		member(staffSchool, email, "STAFF", account);
+		member(adminSchool, email, "ESTABLISHMENT_ADMIN", account);
+		String bearer = "Bearer " + JsonPath.read(login(email).andReturn().getResponse().getContentAsString(), "$.accessToken");
+
+		for (String segment : new String[] {"establishments", "%65stablishments", "establishment%73"}) {
+			// URI.create conserve l'encodage tel quel, comme un client HTTP.
+			assertEquals(403, employeesStatus(segment, staffSchool.toString(), bearer), segment);
+		}
+		assertEquals(200, employeesStatus("%65stablishments", adminSchool.toString(), bearer));
+		String encodedDash = "%2D";
+		assertEquals(403, employeesStatus("establishments", staffSchool.toString().replace("-", encodedDash), bearer));
+		assertEquals(200, employeesStatus("establishments", adminSchool.toString().replace("-", encodedDash), bearer));
+	}
+
+	@Test
+	void aSchoolCannotChangeTheLoginOfAGuardianOrPlatformAccount() throws Exception {
+		UUID school = school();
+		String guardianEmail = email();
+		UUID guardian = accounts.createGuardianAccount(guardianEmail, PASSWORD);
+		String platformEmail = email();
+		UUID platform = accounts.createEmployeeAccount(platformEmail, PASSWORD, Set.of("STAFF"));
+		jdbc.update("INSERT INTO security_user_roles(user_account_id, role_id) SELECT ?, id FROM security_roles WHERE code = 'ADMIN'", platform);
+
+		for (String email : new String[] {guardianEmail, platformEmail}) {
+			Employee employee = invite(school, email);
+			assertEquals(email.equals(guardianEmail) ? guardian : platform, employee.userAccountId());
+			String replacement = email();
+			send(patch(url(school, employee)), "{\"email\":\"" + replacement + "\"}", "can_employee_update")
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value("Email is used by a guardian or platform account"));
+			assertEquals(email, employees.findById(employee.id()).orElseThrow().email());
+			login(email).andExpect(status().isOk());
+			login(replacement).andExpect(status().isUnauthorized());
+			send(patch(url(school, employee)), "{\"firstName\":\"Renamed\",\"email\":\"" + email + "\"}", "can_employee_update")
+				.andExpect(status().isOk());
+		}
+	}
+
+	@Test
+	void aSchoolCanStillCorrectTheLoginOfItsOwnEmployee() throws Exception {
+		UUID school = school();
+		String email = email();
+		Employee employee = member(school, email, "STAFF", accounts.createEmployeeAccount(email, PASSWORD, Set.of("STAFF")));
+		String corrected = email();
+		send(patch(url(school, employee)), "{\"email\":\"" + corrected + "\"}", "can_employee_update").andExpect(status().isOk());
+		login(corrected).andExpect(status().isOk());
+		login(email).andExpect(status().isUnauthorized());
+	}
+
+	private int employeesStatus(String segment, String school, String bearer) throws Exception {
+		return mvc.perform(get(URI.create("/api/v1/" + segment + "/" + school + "/employees")).header("Authorization", bearer))
+			.andReturn().getResponse().getStatus();
 	}
 
 	private UUID school() {

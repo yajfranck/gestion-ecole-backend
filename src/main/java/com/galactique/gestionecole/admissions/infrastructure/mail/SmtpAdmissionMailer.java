@@ -1,5 +1,9 @@
 package com.galactique.gestionecole.admissions.infrastructure.mail;
 
+import java.util.List;
+import java.util.Locale;
+import java.util.stream.Collectors;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -8,6 +12,7 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 import com.galactique.gestionecole.admissions.application.AdmissionMailer;
 import com.galactique.gestionecole.admissions.domain.Admission;
+import com.galactique.gestionecole.tuition.application.FirstRequiredFeeService.RequiredFee;
 
 @Component
 public class SmtpAdmissionMailer implements AdmissionMailer {
@@ -57,6 +62,22 @@ public class SmtpAdmissionMailer implements AdmissionMailer {
 		send(admission.guardianEmail(), "Réponse à votre demande d'admission", greeting(admission)
 			+ admission.establishmentName() + " n'a pas retenu la demande de " + child(admission) + ".\n\nMotif : " + reason
 			+ "\n\nDétail de la demande :\n" + link(admission));
+	}
+
+	@Override
+	public void sendAcceptance(Admission admission, List<RequiredFee> fees) {
+		String expected = fees.stream().filter(fee -> !fee.settled()).map(fee -> "- " + fee.name() + " (" + fee.academicYearName() + ") : "
+			+ amount(fee)).collect(Collectors.joining("\n"));
+		send(admission.guardianEmail(), "Votre demande d'admission est acceptée", greeting(admission)
+			+ admission.establishmentName() + " a accepté la demande de " + child(admission) + ".\n\n"
+			+ "Pour poursuivre, réglez auprès de l'école :\n" + expected
+			+ "\n\nVous recevrez l'invitation à rejoindre l'école dès que ce paiement sera enregistré.\n\nSuivi de la demande :\n"
+			+ link(admission));
+	}
+
+	private static String amount(RequiredFee fee) {
+		return String.format(Locale.FRANCE, fee.balance().stripTrailingZeros().scale() > 0 ? "%,.2f" : "%,.0f", fee.balance())
+			.replace('\u202f', ' ').replace('\u00a0', ' ') + " " + (fee.currency().equals("XAF") ? "FCFA" : fee.currency());
 	}
 
 	@Override

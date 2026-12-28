@@ -17,10 +17,12 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.galactique.gestionecole.admissions.api.dto.AcceptAdmissionRequest;
 import com.galactique.gestionecole.admissions.api.dto.AdmissionDetailResponse;
 import com.galactique.gestionecole.admissions.api.dto.AdmissionMessageRequest;
 import com.galactique.gestionecole.admissions.api.dto.AdmissionResponse;
 import com.galactique.gestionecole.admissions.api.dto.AdmissionSettingsDto;
+import com.galactique.gestionecole.admissions.api.dto.PendingAdmissionResponse;
 import com.galactique.gestionecole.admissions.application.SchoolAdmissionService;
 import com.galactique.gestionecole.admissions.domain.AdmissionStatus;
 import com.galactique.gestionecole.employees.application.EmployeeActor;
@@ -87,15 +89,27 @@ public class SchoolAdmissionController {
 
 	@PostMapping("/admissions/{requestId}/accept")
 	@PreAuthorize("hasAuthority('can_admission_review') and hasAuthority('can_student_create')")
-	public AdmissionDetailResponse accept(@PathVariable UUID establishmentId, @PathVariable UUID requestId, Authentication authentication) {
-		return AdmissionDetailResponse.from(admissions.accept(establishmentId, requestId, actor(authentication)));
+	public AdmissionDetailResponse accept(@PathVariable UUID establishmentId, @PathVariable UUID requestId,
+		@Valid @RequestBody AcceptAdmissionRequest request, Authentication authentication) {
+		return AdmissionDetailResponse.from(admissions.accept(establishmentId, requestId, request.paymentRequired(), actor(authentication)));
 	}
 
 	@PostMapping("/admissions/{requestId}/invitation")
 	@PreAuthorize("hasAuthority('can_admission_review')")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
-	public void resendInvitation(@PathVariable UUID establishmentId, @PathVariable UUID requestId, Authentication authentication) {
-		admissions.resendInvitation(establishmentId, requestId, actor(authentication));
+	public void sendInvitation(@PathVariable UUID establishmentId, @PathVariable UUID requestId,
+		@RequestParam(defaultValue = "true") boolean paymentRequired, Authentication authentication) {
+		admissions.sendInvitation(establishmentId, requestId, paymentRequired, actor(authentication));
+	}
+
+	/** Indique si le parent de cet élève sera invité après le règlement du premier frais. */
+	@GetMapping("/students/{studentId}/pending-admission")
+	@PreAuthorize("hasAuthority('can_guardian_read')")
+	public PendingAdmissionResponse pendingAdmission(@PathVariable UUID establishmentId, @PathVariable UUID studentId,
+		Authentication authentication) {
+		return admissions.findAwaitingPayment(establishmentId, studentId, actor(authentication))
+			.map(item -> new PendingAdmissionResponse(true, item.guardianFirstName() + " " + item.guardianLastName()))
+			.orElseGet(() -> new PendingAdmissionResponse(false, null));
 	}
 
 	private static EmployeeActor actor(Authentication authentication) {

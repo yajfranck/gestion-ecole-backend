@@ -19,7 +19,8 @@ public class TuitionPaymentRecorder {
 	private final PaymentScheduleManager schedules;
 	private final PaymentOrderService paymentOrder;
 	private final com.galactique.gestionecole.tuition.domain.PaymentScheduleRepository scheduleRepository;
-	public TuitionPaymentRecorder(TuitionRepository repository, PaymentScheduleManager schedules, PaymentOrderService paymentOrder, com.galactique.gestionecole.tuition.domain.PaymentScheduleRepository scheduleRepository) { this.repository = repository; this.schedules = schedules; this.paymentOrder = paymentOrder; this.scheduleRepository = scheduleRepository; }
+	private final org.springframework.context.ApplicationEventPublisher events;
+	public TuitionPaymentRecorder(TuitionRepository repository, PaymentScheduleManager schedules, PaymentOrderService paymentOrder, com.galactique.gestionecole.tuition.domain.PaymentScheduleRepository scheduleRepository, org.springframework.context.ApplicationEventPublisher events) { this.repository = repository; this.schedules = schedules; this.paymentOrder = paymentOrder; this.scheduleRepository = scheduleRepository; this.events = events; }
 
 	@Transactional
 	public RecordedPayment record(UUID establishmentId, UUID studentId, UUID chargeId, BigDecimal amount,
@@ -92,6 +93,7 @@ public class TuitionPaymentRecorder {
 			throw new TuitionConflictException();
 		}
 		schedules.allocate(payment, allocations);
+		events.publishEvent(new StudentPaymentRecorded(establishmentId, studentId));
 		BigDecimal updatedPaid = paid.add(normalizedAmount);
 		return new RecordedPayment(payment, charge, updatedPaid, charge.amount().subtract(updatedPaid));
 	}

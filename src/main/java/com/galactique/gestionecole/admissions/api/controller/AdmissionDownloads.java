@@ -14,7 +14,7 @@ import com.galactique.gestionecole.admissions.application.AdmissionDownload;
 final class AdmissionDownloads {
 	private AdmissionDownloads() { }
 
-	/** Toujours en pièce jointe : un fichier reçu d'un tiers n'est jamais affiché par l'application. */
+	/** Toujours en pièce jointe : ouvrir l'adresse n'affiche jamais un fichier reçu d'un tiers. La visionneuse web n'affiche que PDF et images. */
 	static ResponseEntity<InputStreamResource> response(AdmissionDownload download) {
 		var document = download.document();
 		return ResponseEntity.ok().contentType(MediaType.parseMediaType(document.mediaType())).cacheControl(CacheControl.noStore())

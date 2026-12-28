@@ -39,6 +39,9 @@ public interface AdmissionRepository {
 
 	Optional<Admission> findById(UUID id);
 
+	/** Demande acceptée de cet élève dont le premier frais reste à régler. */
+	Optional<Admission> findAwaitingPayment(UUID studentId);
+
 	/** Verrouille la demande jusqu'à la fin de la transaction. */
 	Optional<Admission> findByIdForUpdate(UUID id);
 

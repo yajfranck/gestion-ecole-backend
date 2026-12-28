@@ -5162,7 +5162,8 @@ paths:
         '404':
           description: Fiche absente ou hors périmètre.
         '409':
-          description: Email ou matricule déjà utilisé.
+          description: Email déjà utilisé, ou changement d'email refusé car le compte sert
+            aussi à un autre emploi actif, à un tuteur ou à la plateforme.
       x-permission-expression: hasAuthority('can_employee_update')
       security:
       - bearerAuth: []
@@ -9162,6 +9163,8 @@ paths:
           content:
             application/json:
               schema: {"$ref": "#/components/schemas/AdmissionDetailResponse"}
+        '400':
+          description: 'Choix paymentRequired absent.'
         '401':
           description: 'JWT absent/invalide/expiré ou lien invalide.'
         '403':
@@ -9369,11 +9372,16 @@ paths:
   "/api/v1/establishments/{establishmentId}/admissions/{requestId}/accept":
     post:
       tags: ['Admissions']
-      summary: 'Accepter une demande et inviter le parent'
+      summary: 'Accepter une demande ; le parent est invité tout de suite ou après le premier frais requis'
       operationId: acceptAdmission
       parameters:
       - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
       - {name: requestId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/AcceptAdmissionRequest"}
       responses:
         '200':
           description: Succès.
@@ -9396,11 +9404,12 @@ paths:
   "/api/v1/establishments/{establishmentId}/admissions/{requestId}/invitation":
     post:
       tags: ['Admissions']
-      summary: 'Renvoyer l’invitation'
-      operationId: resendAdmissionInvitation
+      summary: 'Renvoyer l’invitation, ou l’envoyer si le premier frais est réglé'
+      operationId: sendAdmissionInvitation
       parameters:
       - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
       - {name: requestId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: paymentRequired, in: query, required: false, description: 'false : inviter sans attendre le paiement ; le frais reste dû.', schema: {type: boolean, default: true}}
       responses:
         '204':
           description: Succès.
@@ -9415,6 +9424,29 @@ paths:
         '503':
           description: 'E-mail non envoyé ; rien n''est modifié.'
       x-permission-expression: hasAuthority('can_admission_review')
+      security:
+      - bearerAuth: []
+  "/api/v1/establishments/{establishmentId}/students/{studentId}/pending-admission":
+    get:
+      tags: ['Admissions']
+      summary: 'Savoir si le parent de l’élève sera invité après le premier paiement'
+      operationId: findPendingAdmission
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/PendingAdmissionResponse"}
+        '401':
+          description: 'JWT absent/invalide/expiré ou lien invalide.'
+        '403':
+          description: 'Permission ou périmètre manquant.'
+        '404':
+          description: 'Ressource absente ou hors périmètre.'
+      x-permission-expression: hasAuthority('can_guardian_read')
       security:
       - bearerAuth: []
   "/api/v1/admin/establishment-modules":
@@ -10211,14 +10243,15 @@ components:
               licensed: {type: boolean, description: L'offre de licence active inclut le module.}
     AdmissionStatus:
       type: string
-      enum: [DRAFT, SUBMITTED, CHANGES_REQUESTED, REJECTED, INVITED, JOINED, WITHDRAWN]
+      enum: [DRAFT, SUBMITTED, CHANGES_REQUESTED, REJECTED, AWAITING_PAYMENT, INVITED, JOINED, WITHDRAWN]
     ParentRegistrationRequest:
       type: object
-      required: [firstName, lastName, email]
+      required: [firstName, lastName, email, phone]
       properties:
         firstName: {type: string, maxLength: 100}
         lastName: {type: string, maxLength: 100}
         email: {type: string, format: email, maxLength: 100}
+        phone: {type: string, maxLength: 40, description: 'De 8 à 15 chiffres, indicatif et séparateurs courants acceptés.'}
     ConfirmParentRegistrationRequest:
       type: object
       required: [token, password]
@@ -10279,11 +10312,12 @@ components:
         series: {type: string, nullable: true}
     AdmissionSchoolDetailResponse:
       type: object
-      required: [school, file, classes]
+      required: [school, file, classes, guardianPhone]
       properties:
         school: {"$ref": "#/components/schemas/AdmissionSchoolResponse"}
         file: {"$ref": "#/components/schemas/AdmissionSettings"}
         classes: {type: array, items: {"$ref": "#/components/schemas/AdmissionClassResponse"}}
+        guardianPhone: {type: string, nullable: true, description: Téléphone du compte parent connecté.}
     AdmissionResponse:
       type: object
       required: [id, establishmentId, establishmentName, status]
@@ -10318,14 +10352,40 @@ components:
         mediaType: {type: string}
         size: {type: integer, format: int64}
         uploadedAt: {type: string, format: date-time}
+    AcceptAdmissionRequest:
+      type: object
+      required: [paymentRequired]
+      properties:
+        paymentRequired: {type: boolean, description: 'true : attendre le premier frais requis ; false : inviter tout de suite, le frais reste dû.'}
     AdmissionDetailResponse:
       type: object
-      required: [request, file, classes, documents]
+      required: [request, file, classes, documents, requiredFees]
       properties:
         request: {"$ref": "#/components/schemas/AdmissionResponse"}
         file: {"$ref": "#/components/schemas/AdmissionSettings"}
         classes: {type: array, items: {"$ref": "#/components/schemas/AdmissionClassResponse"}}
         documents: {type: array, items: {"$ref": "#/components/schemas/AdmissionDocumentResponse"}}
+        requiredFees: {type: array, description: "Premier frais de chaque année proposée. École : SUBMITTED, AWAITING_PAYMENT, INVITED et JOINED ; parent : AWAITING_PAYMENT seulement.", items: {"$ref": "#/components/schemas/RequiredFeeResponse"}}
+    RequiredFeeResponse:
+      type: object
+      required: [academicYearId, academicYearName, feeTypeId, feeTypeName, name, amount, balance, currency, enrollmentRequired, settled]
+      properties:
+        academicYearId: {type: string, format: uuid}
+        academicYearName: {type: string}
+        feeTypeId: {type: string, format: uuid}
+        feeTypeName: {type: string}
+        name: {type: string}
+        amount: {type: number}
+        balance: {type: number}
+        currency: {type: string}
+        enrollmentRequired: {type: boolean, description: Le frais se règle pendant l’inscription en classe.}
+        settled: {type: boolean}
+    PendingAdmissionResponse:
+      type: object
+      required: [awaitingPayment, guardianName]
+      properties:
+        awaitingPayment: {type: boolean}
+        guardianName: {type: string, nullable: true}
     AdmissionPage:
       type: object
       required: [content, page, first, last, totalElements, totalPages]

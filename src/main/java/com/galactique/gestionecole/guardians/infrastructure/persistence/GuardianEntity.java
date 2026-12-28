@@ -26,6 +26,9 @@ public class GuardianEntity {
 	/** Absent uniquement pour un tuteur importé sans accès au portail. */
 	@Column(unique = true, length = 254)
 	private String email;
+	/** Donné par le parent à la création de son compte ; chaque école garde le sien sur le lien avec l'élève. */
+	@Column(length = 40)
+	private String phone;
 	@Column(unique = true)
 	private UUID userAccountId;
 	@Column(nullable = false)
@@ -36,10 +39,11 @@ public class GuardianEntity {
 	protected GuardianEntity() {
 	}
 
-	public GuardianEntity(String firstName, String lastName, String email) {
+	public GuardianEntity(String firstName, String lastName, String email, String phone) {
 		this.firstName = firstName;
 		this.lastName = lastName;
 		this.email = email;
+		this.phone = phone;
 	}
 
 	@PrePersist
@@ -49,6 +53,7 @@ public class GuardianEntity {
 	public String getFirstName() { return firstName; }
 	public String getLastName() { return lastName; }
 	public String getEmail() { return email; }
+	public String getPhone() { return phone; }
 	public UUID getUserAccountId() { return userAccountId; }
 	public boolean isEnabled() { return enabled; }
 	public Instant getCreatedAt() { return createdAt; }

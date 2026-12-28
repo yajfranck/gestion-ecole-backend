@@ -25,7 +25,7 @@ import com.galactique.gestionecole.shared.ResultPage;
 /** Demandes d'admission vues par le parent : il n'accède qu'aux siennes. */
 @Service
 public class ParentAdmissionService {
-	public record SchoolDetail(School school, AdmissionSettings settings, List<SchoolClass> classes) { }
+	public record SchoolDetail(School school, AdmissionSettings settings, List<SchoolClass> classes, String guardianPhone) { }
 
 	private static final int MAX_IN_PROGRESS = 20;
 	private static final int MAX_FILES_PER_TYPE = 5;
@@ -35,15 +35,17 @@ public class ParentAdmissionService {
 	private final UserAccountRepository accounts;
 	private final GuardianRepository guardians;
 	private final SchoolClassRepository classes;
+	private final AdmissionInvitationService invitations;
 	private final Clock clock;
 
 	public ParentAdmissionService(AdmissionRepository admissions, AdmissionFiles files, UserAccountRepository accounts,
-		GuardianRepository guardians, SchoolClassRepository classes, Clock clock) {
+		GuardianRepository guardians, SchoolClassRepository classes, AdmissionInvitationService invitations, Clock clock) {
 		this.admissions = admissions;
 		this.files = files;
 		this.accounts = accounts;
 		this.guardians = guardians;
 		this.classes = classes;
+		this.invitations = invitations;
 		this.clock = clock;
 	}
 
@@ -54,9 +56,9 @@ public class ParentAdmissionService {
 	}
 
 	@Transactional(readOnly = true)
-	public SchoolDetail findSchool(UUID establishmentId) {
+	public SchoolDetail findSchool(UUID establishmentId, String username) {
 		return new SchoolDetail(admissions.findOpenSchool(establishmentId, clock.instant()).orElseThrow(AdmissionNotFoundException::new),
-			admissions.findSettings(establishmentId), classes.findAllByEstablishmentId(establishmentId));
+			admissions.findSettings(establishmentId), classes.findAllByEstablishmentId(establishmentId), guardian(username).phone());
 	}
 
 	@Transactional(readOnly = true)
@@ -168,7 +170,8 @@ public class ParentAdmissionService {
 
 	private AdmissionDetail detail(Admission admission) {
 		return new AdmissionDetail(admission, admissions.findSettings(admission.establishmentId()),
-			classes.findAllByEstablishmentId(admission.establishmentId()), admissions.findDocuments(admission.id()));
+			classes.findAllByEstablishmentId(admission.establishmentId()), admissions.findDocuments(admission.id()),
+			invitations.expectedFees(admission));
 	}
 
 	/** Le libellé vient toujours de la classe de l'école, jamais du client. */

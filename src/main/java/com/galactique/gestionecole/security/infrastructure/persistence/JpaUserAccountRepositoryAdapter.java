@@ -2,6 +2,7 @@ package com.galactique.gestionecole.security.infrastructure.persistence;
 
 import java.util.Locale;
 import java.util.Optional;
+import java.util.UUID;
 
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,6 +20,12 @@ public class JpaUserAccountRepositoryAdapter implements UserAccountRepository {
 		SecurityPersistenceMapper mapper) {
 		this.userAccountJpaRepository = userAccountJpaRepository;
 		this.mapper = mapper;
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public Optional<UserAccount> findById(UUID id) {
+		return userAccountJpaRepository.findById(id).map(mapper::toDomain);
 	}
 
 	@Override

@@ -3,6 +3,7 @@ package com.galactique.gestionecole.admissions.application;
 import java.time.Clock;
 import java.util.HashSet;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -37,11 +38,12 @@ public class SchoolAdmissionService {
 	private final LicenseApplicationService licenses;
 	private final StudentApplicationService students;
 	private final SchoolClassRepository classes;
+	private final AdmissionInvitationService invitations;
 	private final Clock clock;
 
 	public SchoolAdmissionService(AdmissionRepository admissions, AdmissionFiles files, AdmissionMailer mailer,
 		EmployeeApplicationService employees, EstablishmentApplicationService establishments, LicenseApplicationService licenses,
-		StudentApplicationService students, SchoolClassRepository classes, Clock clock) {
+		StudentApplicationService students, SchoolClassRepository classes, AdmissionInvitationService invitations, Clock clock) {
 		this.admissions = admissions;
 		this.files = files;
 		this.mailer = mailer;
@@ -50,6 +52,7 @@ public class SchoolAdmissionService {
 		this.licenses = licenses;
 		this.students = students;
 		this.classes = classes;
+		this.invitations = invitations;
 		this.clock = clock;
 	}
 
@@ -122,21 +125,48 @@ public class SchoolAdmissionService {
 		return result;
 	}
 
-	/** Crée la fiche élève et invite le parent, qui n'a aucun accès à l'école avant d'avoir accepté. */
+	/**
+	 * Crée la fiche élève. Avec {@code paymentRequired}, le parent est invité une fois le premier frais requis réglé, ou tout de suite
+	 * si l'école n'en demande aucun. Sinon il est invité tout de suite, et le frais reste dû jusqu'à son encaissement.
+	 */
 	@Transactional
-	public AdmissionDetail accept(UUID establishmentId, UUID id, EmployeeActor actor) {
+	public AdmissionDetail accept(UUID establishmentId, UUID id, boolean paymentRequired, EmployeeActor actor) {
 		Admission admission = require(establishmentId, id, AdmissionStatus.SUBMITTED, actor);
 		var child = admission.details();
 		admissions.attachStudent(id, students.create(establishmentId,
 			new CreateStudentCommand(child.childFirstName(), child.childLastName(), child.childDateOfBirth(), null), actor).id());
-		var result = decide(admission, AdmissionStatus.INVITED, null, actor);
-		mailer.sendInvitation(admission);
-		return result;
+		decide(admission, AdmissionStatus.AWAITING_PAYMENT, null, actor);
+		Admission accepted = admissions.findById(id).orElseThrow();
+		if (!paymentRequired) {
+			invitations.invite(accepted, actor.username());
+		} else if (!invitations.inviteIfPaid(accepted)) {
+			mailer.sendAcceptance(accepted, invitations.expectedFees(accepted));
+		}
+		return detail(admissions.findById(id).orElseThrow());
 	}
 
+	/** Renvoie l'invitation, ou l'envoie si le premier frais est réglé, exonéré ou n'est plus demandé.
+	 * Sans {@code paymentRequired}, l'envoie même si ce frais reste dû. */
 	@Transactional
-	public void resendInvitation(UUID establishmentId, UUID id, EmployeeActor actor) {
-		mailer.sendInvitation(require(establishmentId, id, AdmissionStatus.INVITED, actor));
+	public void sendInvitation(UUID establishmentId, UUID id, boolean paymentRequired, EmployeeActor actor) {
+		requireAccess(establishmentId, actor);
+		Admission admission = lock(establishmentId, id);
+		if (admission.status() == AdmissionStatus.INVITED) {
+			mailer.sendInvitation(admission);
+		} else if (admission.status() != AdmissionStatus.AWAITING_PAYMENT) {
+			throw statusChanged();
+		} else if (!paymentRequired) {
+			invitations.invite(admission, actor.username());
+		} else if (!invitations.inviteIfPaid(admission)) {
+			throw new AdmissionException(Reason.FIRST_FEE_UNPAID, "The first required fee has not been paid");
+		}
+	}
+
+	/** Permet d'inscrire l'élève avant le rattachement du parent, y compris si le module des admissions a été désactivé depuis. */
+	@Transactional(readOnly = true)
+	public Optional<Admission> findAwaitingPayment(UUID establishmentId, UUID studentId, EmployeeActor actor) {
+		requireSchool(establishmentId, actor);
+		return admissions.findAwaitingPayment(studentId).filter(item -> item.establishmentId().equals(establishmentId));
 	}
 
 	private AdmissionDetail decide(Admission admission, AdmissionStatus status, String message, EmployeeActor actor) {
@@ -146,17 +176,25 @@ public class SchoolAdmissionService {
 
 	private AdmissionDetail detail(Admission admission) {
 		return new AdmissionDetail(admission, admissions.findSettings(admission.establishmentId()),
-			classes.findAllByEstablishmentId(admission.establishmentId()), admissions.findDocuments(admission.id()));
+			classes.findAllByEstablishmentId(admission.establishmentId()), admissions.findDocuments(admission.id()),
+			invitations.schoolFees(admission));
 	}
 
 	private Admission require(UUID establishmentId, UUID id, AdmissionStatus status, EmployeeActor actor) {
 		requireAccess(establishmentId, actor);
-		Admission admission = admissions.findByIdForUpdate(id).filter(item -> visible(item, establishmentId))
-			.orElseThrow(AdmissionNotFoundException::new);
+		Admission admission = lock(establishmentId, id);
 		if (admission.status() != status) {
-			throw new AdmissionException(Reason.STATUS_CHANGED, "The current status of the request does not allow this operation");
+			throw statusChanged();
 		}
 		return admission;
+	}
+
+	private Admission lock(UUID establishmentId, UUID id) {
+		return admissions.findByIdForUpdate(id).filter(item -> visible(item, establishmentId)).orElseThrow(AdmissionNotFoundException::new);
+	}
+
+	private static AdmissionException statusChanged() {
+		return new AdmissionException(Reason.STATUS_CHANGED, "The current status of the request does not allow this operation");
 	}
 
 	private static boolean visible(Admission admission, UUID establishmentId) {
@@ -168,6 +206,10 @@ public class SchoolAdmissionService {
 		if (!licenses.canUseModule(establishmentId, SchoolModule.ADMISSIONS, clock.instant())) {
 			throw new AdmissionAccessDeniedException();
 		}
+		requireSchool(establishmentId, actor);
+	}
+
+	private void requireSchool(UUID establishmentId, EmployeeActor actor) {
 		try {
 			if (employees.findEstablishments(actor).stream().noneMatch(item -> item.enabled() && item.id().equals(establishmentId))) {
 				throw new AdmissionNotFoundException();

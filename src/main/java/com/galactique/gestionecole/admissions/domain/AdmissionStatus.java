@@ -7,7 +7,9 @@ public enum AdmissionStatus {
 	/** Dossier renvoyé au parent, qui peut de nouveau le modifier. */
 	CHANGES_REQUESTED,
 	REJECTED,
-	/** Accepté par l'école ; le parent n'a encore aucun accès. */
+	/** Accepté par l'école : l'invitation suivra le règlement du premier frais requis. */
+	AWAITING_PAYMENT,
+	/** Invitation envoyée ; le parent n'a encore aucun accès. */
 	INVITED,
 	/** Invitation acceptée : le parent est rattaché à l'élève. */
 	JOINED,

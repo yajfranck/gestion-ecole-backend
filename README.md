@@ -12,7 +12,7 @@ Ce document décrit la cible. Une fonctionnalité citée plus bas n'est donc pas
 |---|---|
 | Établissements, années, périodes, classes, salles, matières, emplois du temps, reprise d'année | Implémenté |
 | Comptes, rôles, postes, personnel, tuteurs, portail parent | Implémenté |
-| Compte parent en ligne, recherche d’école, dossier d’admission configurable et invitation | Implémenté |
+| Compte parent en ligne, recherche d’école, dossier d’admission configurable et invitation immédiate ou après paiement du premier frais requis | Implémenté |
 | Élèves, statuts de dossier et historique, inscriptions, import CSV, certificats | Implémenté |
 | Présences journalières (présent, absent, en retard) | Implémenté |
 | Frais, échéanciers, encaissements, reçus, rapports | Implémenté |

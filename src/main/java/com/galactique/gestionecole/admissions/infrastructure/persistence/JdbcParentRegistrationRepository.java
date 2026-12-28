@@ -33,9 +33,9 @@ public class JdbcParentRegistrationRepository implements ParentRegistrationRepos
 	@Override
 	public void save(ParentRegistration item) {
 		jdbc.update("""
-			INSERT INTO parent_registrations (id, first_name, last_name, email, token_hash, created_at, expires_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
-			""", item.id(), item.firstName(), item.lastName(), item.email(), item.tokenHash(),
+			INSERT INTO parent_registrations (id, first_name, last_name, email, phone, token_hash, created_at, expires_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			""", item.id(), item.firstName(), item.lastName(), item.email(), item.phone(), item.tokenHash(),
 			Timestamp.from(item.createdAt()), Timestamp.from(item.expiresAt()));
 	}
 
@@ -44,7 +44,7 @@ public class JdbcParentRegistrationRepository implements ParentRegistrationRepos
 		return jdbc.query("SELECT * FROM parent_registrations WHERE token_hash = ? FOR UPDATE", (rs, row) -> {
 			Timestamp confirmed = rs.getTimestamp("confirmed_at");
 			return new ParentRegistration(rs.getObject("id", UUID.class), rs.getString("first_name"), rs.getString("last_name"),
-				rs.getString("email"), rs.getString("token_hash"), rs.getTimestamp("created_at").toInstant(),
+				rs.getString("email"), rs.getString("phone"), rs.getString("token_hash"), rs.getTimestamp("created_at").toInstant(),
 				rs.getTimestamp("expires_at").toInstant(), confirmed == null ? null : confirmed.toInstant());
 		}, tokenHash).stream().findFirst();
 	}
