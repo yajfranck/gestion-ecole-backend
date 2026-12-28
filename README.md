@@ -628,6 +628,8 @@ V43 (`db/migration/V43__require_fee_types_for_certificate.sql`) ajoute `certific
 
 V49 (`db/migration/V49__add_missing_lookup_indexes.sql`) ajoute des index sur les paiements, échéances, rappels et inscriptions ; les écritures sur ces tables attendent la fin de leur création. V50 (`db/migration/V50__add_saas_payment_idempotency.sql`) ajoute la clé qui empêche d’enregistrer deux fois un paiement d’abonnement. V51 (`db/migration/V51__add_password_resets_and_retry_safety.sql`) crée les liens de mot de passe oublié et permet de renvoyer sans doublon un message ou un renouvellement de session.
 
+V52 (`db/migration/V52__add_cashier_role.sql`) ajoute le rôle modèle `CASHIER` (« Caissier »), à attribuer par le poste : encaissement des frais existants, reçus, soldes, échéanciers et historique, avec la lecture des classes, élèves et inscriptions. Il ne permet ni dérogation, ni remise soumise à dérogation, ni remboursement, ni achat divers (« Autres »), ni configuration des frais. `STAFF` est inchangé. Une école qui avait créé son propre rôle `CASHIER` le garde, et le rôle modèle n’est alors pas créé.
+
 À la création d’un établissement, les classes et les matières du contexte camerounais correspondant aux cycles déclarés sont amorcées dans la même transaction, de façon synchrone : un établissement n’est jamais visible sans son catalogue. Le contenu de référence est dans `schoolclasses/domain/CameroonEducationCatalog.java` et reste entièrement modifiable ensuite par l’administrateur de l’école.
 
 Le jeu de test VOGT a été retiré : aucun établissement, élève ou licence de test n'est inséré au démarrage.

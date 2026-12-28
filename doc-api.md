@@ -224,7 +224,7 @@ Les JWT déjà émis restent cryptographiquement valides jusqu’à leur expirat
 
 Requiert `can_role_read` et l’appartenance du demandeur à l’établissement. Retourne les rôles système consultables et les rôles personnalisés de cet établissement. Le champ `editable` vaut `false` pour un rôle système et `true` pour un rôle local.
 
-Rôles système livrés pour une école : `ESTABLISHMENT_ADMIN`, `STAFF` (profil, annonces reçues, année et périodes), `TEACHER` (V42 : classes, matières, élèves, inscriptions, emploi du temps, présences, cours, devoirs et séances à distance) et `PARENT` (portail de ses propres enfants). `TEACHER` s’attribue par les rôles d’un poste, pas comme rôle direct.
+Rôles système livrés pour une école : `ESTABLISHMENT_ADMIN`, `STAFF` (profil, annonces reçues, année et périodes), `TEACHER` (V42 : classes, matières, élèves, inscriptions, emploi du temps, présences, cours, devoirs et séances à distance), `CASHIER` (V52 : encaissement, reçus, soldes, échéanciers et historique, sans dérogation ni remboursement) et `PARENT` (portail de ses propres enfants). `TEACHER` et `CASHIER` s’attribuent par les rôles d’un poste, pas comme rôles directs.
 
 ### `POST /api/v1/establishments/{establishmentId}/roles`
 

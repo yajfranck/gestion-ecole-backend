@@ -2,10 +2,14 @@ package com.galactique.gestionecole.security.authorization;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -26,6 +30,12 @@ import com.galactique.gestionecole.security.application.CallerScopeService;
 import com.galactique.gestionecole.security.domain.SecurityAccountProvisioner;
 import com.galactique.gestionecole.security.domain.SecurityDirectoryRepository;
 import com.galactique.gestionecole.support.SchoolWorld;
+import com.galactique.gestionecole.tuition.application.CreateTuitionFeeCommand;
+import com.galactique.gestionecole.tuition.application.TuitionApplicationService;
+import com.galactique.gestionecole.tuition.domain.DefaultTuitionFeeType;
+import com.galactique.gestionecole.tuition.domain.TuitionFeeTypeDraft;
+import com.galactique.gestionecole.tuition.domain.TuitionRepository;
+import com.jayway.jsonpath.JsonPath;
 
 /** Droits livrés avec les rôles modèles : tout ajout ou retrait doit être voulu. */
 @SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:default_role_tests;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1")
@@ -83,6 +93,51 @@ class DefaultRoleTests {
 		world.send(put(school.url() + "/roles/TEACHER"), email, "{\"name\":\"X\",\"enabled\":true,\"permissionCodes\":[]}", granted)
 			.andExpect(status().isForbidden());
 		world.send(get(other.yearUrl() + "/classes/" + other.classId() + "/students"), email, null, granted).andExpect(status().is4xxClientError());
+	}
+
+	@Test
+	void cashiersCollectWithoutDerogationRefundOrConfiguration() {
+		Set<String> expected = new TreeSet<>(STAFF);
+		expected.addAll(Set.of("can_school_class_read", "can_student_read", "can_enrollment_read", "can_tuition_fee_type_read",
+			"can_tuition_read", "can_tuition_outstanding_read", "can_payment_schedule_read", "can_payment_record",
+			"can_payment_receipt_read"));
+		assertEquals(expected, permissions("CASHIER"));
+	}
+
+	@Test
+	void aPositionGivesTheCashierRoleInItsOwnSchoolOnly() throws Exception {
+		var school = world.school();
+		var other = world.school();
+		UUID student = world.student(school);
+		var tuition = world.bean(TuitionApplicationService.class);
+		tuition.replacePaymentMethods(school.id(), List.of(new TuitionApplicationService.PaymentMethodInput("CASH", "Espèces")), SchoolWorld.PLATFORM);
+		var type = DefaultTuitionFeeType.TUITION;
+		UUID feeType = world.bean(TuitionRepository.class).saveFeeType(new TuitionFeeTypeDraft(school.id(), type.code(), type.label(), true)).id();
+		UUID fee = tuition.createFee(school.id(), school.yearId(), new CreateTuitionFeeCommand("Scolarité", new BigDecimal("1000"), "XAF",
+			LocalDate.of(2039, 6, 30), feeType, null, null, null), SchoolWorld.PLATFORM).fee().id();
+		String email = "cashier-" + UUID.randomUUID() + "@example.org";
+		UUID account = world.bean(SecurityAccountProvisioner.class).createEmployeeAccount(email, "test-password-21", Set.of("STAFF", "CASHIER"));
+		var position = world.bean(PositionApplicationService.class).create(school.id(), "Caissier", Set.of("STAFF", "CASHIER"), SchoolWorld.PLATFORM);
+		var employees = world.bean(EmployeeRepository.class);
+		employees.attachUserAccount(employees.save("C-1", "Emma", "Caisse", email, position.id(), Set.of()).id(), account);
+		var caller = world.bean(CallerScopeService.class).requireAccount(email);
+		String[] granted = world.bean(AuthorizationResolver.class).resolve(caller, school.id()).toArray(String[]::new);
+
+		assertEquals(permissions("CASHIER"), new TreeSet<>(Set.of(granted)));
+		assertEquals(Set.of(), world.bean(AuthorizationResolver.class).resolve(caller, other.id()));
+		world.send(get(school.yearUrl() + "/fee-collections/form").param("feeTypeId", feeType.toString()).param("studentId", student.toString()),
+			email, null, granted).andExpect(status().isOk());
+		String body = "{\"studentId\":\"" + student + "\",\"feeTypeId\":\"" + feeType + "\",\"feeId\":\"" + fee
+			+ "\",\"amount\":400,\"paymentMethodCode\":\"CASH\"";
+		String collected = world.send(post(school.yearUrl() + "/fee-collections").header("Idempotency-Key", "cashier-1"), email, body + "}", granted)
+			.andExpect(status().isCreated()).andExpect(jsonPath("$.balance").value(600)).andReturn().getResponse().getContentAsString();
+		String payment = JsonPath.read(collected, "$.payment.id");
+		world.send(get(school.yearUrl() + "/payments/" + payment + "/receipt"), email, null, granted).andExpect(status().isOk());
+		world.send(post(school.yearUrl() + "/fee-collections").header("Idempotency-Key", "cashier-2"), email,
+			body + ",\"derogationReason\":\"Accord\"}", granted).andExpect(status().isForbidden());
+		world.send(get(school.url() + "/employees"), email, null, granted).andExpect(status().isForbidden());
+		world.send(post(other.yearUrl() + "/fee-collections").header("Idempotency-Key", "cashier-3"), email, body + "}", granted)
+			.andExpect(status().is4xxClientError());
 	}
 
 	private Set<String> permissions(String code) {
