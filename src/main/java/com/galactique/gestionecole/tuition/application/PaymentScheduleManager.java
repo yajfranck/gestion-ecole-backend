@@ -10,6 +10,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -67,17 +68,20 @@ public class PaymentScheduleManager {
         if(selection!=null && selection.paymentPlanId()!=null) {
             return choices.stream().filter(plan->plan.id().equals(selection.paymentPlanId())).findFirst().orElseThrow(TuitionNotFoundException::new);
         }
-        List<Plan> defaults=choices.stream().filter(Plan::defaultPlan).sorted(Comparator.comparingInt((Plan plan)->specificity(plan,student)).reversed()).toList();
-        if(!defaults.isEmpty()) {
-            if(defaults.size()>1 && specificity(defaults.get(0),student)==specificity(defaults.get(1),student)) {
-                throw new TuitionValidationException("Several default plans match this fee; select a paymentPlanId explicitly");
-            }
-            return defaults.getFirst();
-        }
+        var preferred=defaultPlan(choices,student);
+        if(preferred.isPresent()) { return preferred.get(); }
         if(choices.size()==1 && requireChoice) { return choices.getFirst(); }
         if(choices.size()>1 && requireChoice) { throw new TuitionValidationException("Select a paymentPlanId for each fee with multiple plans"); }
         return null;
     }
+    /** Défaut le plus précis ; vide si aucun ne l'emporte, par exemple deux défauts dont les classes se recoupent. */
+    private Optional<Plan> defaultPlan(List<Plan> choices,UUID student) {
+        List<Plan> defaults=choices.stream().filter(Plan::defaultPlan).sorted(Comparator.comparingInt((Plan plan)->specificity(plan,student)).reversed()).toList();
+        boolean tied=defaults.size()>1 && specificity(defaults.get(0),student)==specificity(defaults.get(1),student);
+        return tied?Optional.empty():defaults.stream().findFirst();
+    }
+    /** Vrai si plusieurs modèles conviennent sans qu'un défaut les départage : une personne doit choisir. */
+    public boolean selectionRequired(List<Plan> applicable,UUID student) { return applicable.size()>1 && defaultPlan(applicable,student).isEmpty(); }
     /** Un modèle nommant l'élève prime toujours sur un modèle de classe ou général. */
     private int specificity(Plan p,UUID student) { return (student!=null && p.studentIds().contains(student)?16:0)+(p.feeId()!=null?8:0)+(p.academicYearId()!=null?4:0)+(!p.schoolClassIds().isEmpty()?2:0)+(p.enrollmentType()!=null?1:0); }
     public Result calculate(TuitionFee fee, Plan plan, EnrollmentFinancialSelection selection, LocalDate enrolledOn,
@@ -155,9 +159,11 @@ public class PaymentScheduleManager {
     }
     /** Contrôle la règle de versement partiel ; retourne vrai quand une dérogation est effectivement utilisée. */
     public boolean checkPartialPayment(StudentFeeCharge charge,Schedule schedule,BigDecimal amount,String derogationReason) {
+        return checkPartialPayment(charge,schedule,amount,expectedPayment(charge),derogationReason);
+    }
+    boolean checkPartialPayment(StudentFeeCharge charge,Schedule schedule,BigDecimal amount,BigDecimal expected,String derogationReason) {
         var policy=schedule.terms()==null?PaymentPlanTerms.PartialPaymentPolicy.ALLOWED:schedule.terms().partialPaymentPolicy();
         if(policy==PaymentPlanTerms.PartialPaymentPolicy.ALLOWED) { return false; }
-        BigDecimal expected=expectedPayment(charge);
         if(amount.compareTo(expected)>=0) { return false; }
         if(policy==PaymentPlanTerms.PartialPaymentPolicy.REFUSED) { throw PaymentRuleException.partialPaymentRefused(expected,charge.currency()); }
         if(derogationReason==null || derogationReason.isBlank()) { throw PaymentRuleException.derogationRequired(expected,charge.currency()); }
@@ -318,7 +324,7 @@ public class PaymentScheduleManager {
         }
     }
     /** Rang des échéances d'un échéancier rouvert : celles de l'ancienne inscription gardent leur place dans l'historique. */
-    private static final int REOPENED_ORDER_STEP=1000;
+    static final int REOPENED_ORDER_STEP=1000;
     /**
      * Réinscription après annulation ou choix d'un autre modèle : la créance reprend les nouvelles conditions, déduction faite
      * des versements conservés.

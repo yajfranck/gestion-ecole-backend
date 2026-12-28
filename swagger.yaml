@@ -6737,6 +6737,26 @@ paths:
         '401': {description: JWT absent ou invalide.}
         '403': {description: Permission ou licence manquante.}
         '404': {description: 'Ressource absente, inactive ou étrangère au périmètre.'}
+  "/api/v1/establishments/{establishmentId}/payment-changes/pending-count":
+    get:
+      tags: [Modalités et échéanciers]
+      summary: Compter les demandes à valider
+      description: Demandes en attente de l'établissement, hors celles de l'appelant.
+      operationId: countPendingPaymentChanges
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_change_review')
+      responses:
+        '200':
+          description: Nombre de demandes à traiter.
+          content:
+            application/json:
+              schema: {type: object, properties: {count: {type: integer, format: int64}}, required: [count]}
+        '401': {description: JWT absent ou invalide.}
+        '403': {description: Permission ou licence manquante.}
+        '404': {description: Établissement hors du périmètre.}
   "/api/v1/establishments/{establishmentId}/payment-changes/payment-plans":
     post:
       tags: [Modalités et échéanciers]
@@ -14432,6 +14452,12 @@ components:
           type: [string, 'null']
           maxLength: 1000
           description: Motif de dérogation ; exige can_payment_schedule_override.
+        installmentOrders:
+          type: [array, 'null']
+          maxItems: 500
+          uniqueItems: true
+          items: {type: integer, minimum: 0}
+          description: Rangs des tranches à régler. Motif obligatoire si une tranche antérieure reste impayée.
     FeeCollectionFormResponse:
       type: object
       properties:
@@ -14511,7 +14537,7 @@ components:
         status: {type: integer}
         title: {type: string}
         detail: {type: string}
-        code: {type: string, enum: [PARTIAL_PAYMENT_REFUSED, PAYMENT_DEROGATION_REQUIRED, DISCOUNT_DEROGATION_REQUIRED, ENROLLMENT_REQUIRED]}
+        code: {type: string, enum: [PARTIAL_PAYMENT_REFUSED, PAYMENT_DEROGATION_REQUIRED, DISCOUNT_DEROGATION_REQUIRED, INSTALLMENT_ORDER_DEROGATION_REQUIRED, ENROLLMENT_REQUIRED]}
         expectedAmount: {type: number}
         discountAmount: {type: number}
         currency: {type: string}

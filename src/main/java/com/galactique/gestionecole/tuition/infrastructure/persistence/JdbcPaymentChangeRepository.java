@@ -59,6 +59,9 @@ public class JdbcPaymentChangeRepository implements PaymentChangeRepository,Dele
         var content=jdbc.query("SELECT *"+where+" ORDER BY CASE WHEN status='PENDING' THEN 0 ELSE 1 END,requested_at DESC,id LIMIT ? OFFSET ?",this::map,args.toArray());
         return new ResultPage<>(content,page,size,total);
     }
+    @Override public long countPending(UUID school,String reviewer) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM payment_change_requests WHERE establishment_id=? AND status='PENDING' AND LOWER(requested_by)<>LOWER(?)",Long.class,school,reviewer);
+    }
     @Override public void close(UUID id,Status status,String reviewedBy,Instant reviewedAt,String comment,UUID resultId) {
         jdbc.update("UPDATE payment_change_requests SET status=?,reviewed_by=?,reviewed_at=?,review_comment=?,result_id=? WHERE id=?",
             status.name(),reviewedBy,reviewedAt==null?null:Timestamp.from(reviewedAt),comment,resultId,id);

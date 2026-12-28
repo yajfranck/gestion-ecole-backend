@@ -140,7 +140,7 @@ public class PaymentScheduleApplicationService {
                 continue;
             }
             var allowedPlans=manager.applicablePlans(school,fee,command.schoolClassId(),command.studentId(),type);
-            boolean selectionRequired=(selection==null || selection.paymentPlanId()==null) && allowedPlans.size()>1 && allowedPlans.stream().noneMatch(Plan::defaultPlan);
+            boolean selectionRequired=(selection==null || selection.paymentPlanId()==null) && manager.selectionRequired(allowedPlans,command.studentId());
             Plan plan=selectionRequired?null:manager.choosePlan(school,fee,command.schoolClassId(),command.studentId(),type,selection,true);
             var calculation=selectionRequired?null:manager.calculate(fee,plan,selection,manager.today(school),school,null);
             result.add(new FeePreview(fee,allowedPlans,plan==null?null:plan.id(),calculation,

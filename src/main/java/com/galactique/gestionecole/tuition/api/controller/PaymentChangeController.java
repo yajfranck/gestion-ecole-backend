@@ -33,6 +33,12 @@ public class PaymentChangeController {
         var result=service.search(establishmentId,status,page,size,reviewer,actor(auth));
         return PageResponse.of(result.map(change->PaymentChangeResponse.from(change,auth.getName())));
     }
+    /** Compteur affiché dans l'en-tête du client, relu régulièrement. */
+    @GetMapping(CHANGES+"/pending-count")
+    @PreAuthorize("hasAuthority('can_payment_change_review')")
+    public PendingCountResponse pendingCount(@PathVariable UUID establishmentId,Authentication auth) {
+        return new PendingCountResponse(service.countPending(establishmentId,actor(auth)));
+    }
     @PostMapping(CHANGES+"/payment-plans")
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAuthority('can_payment_change_create')")

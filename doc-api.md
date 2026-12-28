@@ -2275,6 +2275,7 @@ Ce tableau décrit le contrôle fonctionnel de chaque méthode. Les sections pr�
 | POST | `/api/v1/establishments/{establishmentId}/payment-plans` | `hasAuthority('can_payment_plan_create')` |
 | DELETE | `/api/v1/establishments/{establishmentId}/payment-plans/{planId}` | `hasAuthority('can_payment_plan_delete')` |
 | GET | `/api/v1/establishments/{establishmentId}/payment-changes` | `hasAuthority('can_payment_change_read')` |
+| GET | `/api/v1/establishments/{establishmentId}/payment-changes/pending-count` | `hasAuthority('can_payment_change_review')` |
 | POST | `/api/v1/establishments/{establishmentId}/payment-changes/payment-plans` | `hasAuthority('can_payment_change_create')` |
 | POST | `/api/v1/establishments/{establishmentId}/payment-changes/school-years/{academicYearId}/fee-collections` | `hasAuthority('can_payment_change_create')` |
 | POST | `/api/v1/establishments/{establishmentId}/payment-changes/school-years/{academicYearId}/students/{studentId}/payment-schedules/{chargeId}/adjustments` | `hasAuthority('can_payment_change_create')` |
@@ -2599,7 +2600,7 @@ Permission `can_payment_schedule_read`. Prévisualisation sans écriture. Corps 
 {"studentId":"66666666-6666-4666-8666-666666666666","schoolClassId":"77777777-7777-4777-8777-777777777777","financialSelections":[]}
 ```
 
-Réponse `200` : `studentId`, `academicYearId`, `fees`. Chaque élément contient `fee` (grille), `allowedPlans` (versions actives compatibles), `selectedPlanId`, `calculation` (`gross`, `discount`, `net`, `requiredAtEnrollment`, `installments`), `approvalRequired`, `selectionRequired`, `locked`. Une créance déjà configurée expose `locked=true` : son échéancier et ses paiements antérieurs sont conservés ; l’inscription ne peut pas remplacer cette configuration. Sans choix et avec plusieurs modalités sans défaut, `selectionRequired=true` et `calculation=null` ; sélectionner un modèle puis refaire l’aperçu. Chaque échéance calculée expose ordre, libellé, montant, date, grâce, condition de confirmation et marqueur d’acompte. Le défaut le plus spécifique est préféré : élève nommé, grille, année, classe, type d’inscription. `NEW`/`RENEWAL` est déterminé depuis les inscriptions existantes, sans reprendre les impayés d’une année précédente.
+Réponse `200` : `studentId`, `academicYearId`, `fees`. Chaque élément contient `fee` (grille), `allowedPlans` (versions actives compatibles), `selectedPlanId`, `calculation` (`gross`, `discount`, `net`, `requiredAtEnrollment`, `installments`), `approvalRequired`, `selectionRequired`, `locked`. Une créance déjà configurée expose `locked=true` : son échéancier et ses paiements antérieurs sont conservés ; l’inscription ne peut pas remplacer cette configuration. Sans choix et avec plusieurs modalités dont aucun défaut ne l’emporte (aucun, ou plusieurs aussi précis, par exemple deux listes de classes qui se recoupent), `selectionRequired=true` et `calculation=null` ; sélectionner un modèle puis refaire l’aperçu. Chaque échéance calculée expose ordre, libellé, montant, date, grâce, condition de confirmation et marqueur d’acompte. Le défaut le plus spécifique est préféré : élève nommé, grille, année, classe, type d’inscription. `NEW`/`RENEWAL` est déterminé depuis les inscriptions existantes, sans reprendre les impayés d’une année précédente.
 
 ### Extension du `POST .../enrollments` existant
 
@@ -2636,6 +2637,8 @@ Permission `can_payment_change_create`, en-tête `Idempotency-Key` obligatoire, 
 
 `GET /api/v1/establishments/{establishmentId}/payment-changes` : permission `can_payment_change_read`. Filtre `status` facultatif, `page` (défaut `0`), `size` (défaut `20`, 1–100). Réponse paginée, demandes en attente d’abord. Avec `can_payment_change_review`, toutes les demandes de l’école ; sinon, seulement celles de l’appelant.
 
+`GET /api/v1/establishments/{establishmentId}/payment-changes/pending-count` : permission `can_payment_change_review`. Réponse `200` : `{"count":3}`, nombre de demandes en attente que l’appelant peut traiter (ses propres demandes sont exclues). Le web l’interroge pour alerter le valideur.
+
 `POST /api/v1/establishments/{establishmentId}/payment-changes/{changeId}/approval` : permission `can_payment_change_review`, corps `{"comment":null}` (1000 caractères maximum). L’opération est revérifiée et exécutée dans la même transaction ; si la situation a changé, l’erreur de l’opération est renvoyée et la demande reste en attente.
 
 `POST /api/v1/establishments/{establishmentId}/payment-changes/{changeId}/rejection` : même permission, `comment` obligatoire. Une demande déjà traitée renvoie `409`. L’auteur peut refuser, donc retirer, sa propre demande s’il dispose de cette permission.
@@ -2660,7 +2663,7 @@ Permissions `can_payment_record` et `can_tuition_read`. Sans écriture. Paramèt
 
 Réponse `200` : type de frais, `nextStep`, `studentCreationAllowed` (préinscription et inscription), `descriptionRequired`, `customFeeAllowed` (type `AUTRES` et élève inscrit), `studentId`, `enrollmentId`, `schoolClassId` et `options`. `nextStep` vaut `IDENTIFY_STUDENT` sans élève, `ENROLL_STUDENT` si une inscription active est nécessaire, `COLLECT` sinon. Seule la préinscription s’encaisse avant l’inscription ; une créance déjà ouverte reste réglable.
 
-Chaque option expose `feeId`, `chargeId` (`null` avant le premier versement), `name`, `description`, `currency`, `allowedPlans`, `selectedPlanId`, `selectionRequired`, `gross`, `discount`, `net`, `paid`, `balance`, `expectedAmount`, `partialPaymentPolicy`, `discountProposal`, `installments` restantes et `paymentEligibility`. Avec plusieurs modèles sans défaut, `selectionRequired=true` et les montants calculés sont `null`. `expectedAmount` est le reste de la plus proche échéance non soldée, ou le minimum d’inscription encore dû s’il est plus faible.
+Chaque option expose `feeId`, `chargeId` (`null` avant le premier versement), `name`, `description`, `currency`, `allowedPlans`, `selectedPlanId`, `selectionRequired`, `gross`, `discount`, `net`, `paid`, `balance`, `expectedAmount`, `partialPaymentPolicy`, `discountProposal`, `installments` restantes et `paymentEligibility`. Avec plusieurs modèles dont aucun défaut ne l’emporte, `selectionRequired=true` et les montants calculés sont `null`. `expectedAmount` est le reste de la plus proche échéance non soldée, ou le minimum d’inscription encore dû s’il est plus faible.
 
 Une créance ouverte reste adaptable tant qu’elle n’a reçu aucun versement ni aucune décision (remise, report, rééchelonnement) : `allowedPlans` liste alors son modèle actuel et les modèles applicables à l’élève, y compris ceux créés après elle, sauf les modèles récurrents. `paymentPlanId` simule l’un d’eux ; sans modèle actuel, le modèle par défaut est retenu. La consultation n’enregistre rien. Après un premier versement, la créance garde ses conditions et `allowedPlans` se limite à son modèle.
 
@@ -2680,11 +2683,14 @@ Réponse `201` : `feeId`, `chargeId`, `discount`, `net`, `totalPaid`, `balance`,
 | `400` | `PAYMENT_DESCRIPTION_REQUIRED` | Moyen `OTHER` sans description |
 | `409` | `PARTIAL_PAYMENT_REFUSED` | Montant inférieur à `expectedAmount`, sans dérogation possible |
 | `409` | `PAYMENT_DEROGATION_REQUIRED` | Montant inférieur à `expectedAmount`, motif requis |
+| `409` | `INSTALLMENT_ORDER_DEROGATION_REQUIRED` | Tranche désignée alors qu’une précédente n’est pas soldée, motif requis |
 | `409` | `DISCOUNT_DEROGATION_REQUIRED` | Remise soumise à dérogation ; `discountAmount` indiqué |
 | `409` | `ENROLLMENT_REQUIRED` | Inscription active nécessaire |
 | `409` | `PAYMENT_ORDER_BLOCKED` | Frais prioritaires à régler avant |
 
 `paymentPlanId` différent du modèle d’une créance ouverte : si elle est encore adaptable, son échéancier est remplacé avant le versement et l’événement `PLAN_CHANGED` est tracé ; sinon `409`. Omis, la créance garde ses conditions. Le versement règle les tranches dans l’ordre des échéances : pour encaisser une ou plusieurs tranches, envoyer leur cumul dans `amount`.
+
+`installmentOrders` (facultatif, 500 maximum) désigne les tranches à régler par leur `order` du formulaire, par exemple `[1]` pour la deuxième seulement. Si une tranche antérieure reste impayée, `derogationReason` est obligatoire quel que soit `partialPaymentPolicy` ; l’événement `INSTALLMENT_ORDER_DEROGATION` conserve le motif, l’auteur et l’échéancier avant/après. Le montant attendu devient le reste de la première tranche désignée. Un montant supérieur au total des tranches désignées, ou une tranche déjà soldée, donne `409`. La tranche antérieure reste due à sa date. La caisse sans `can_payment_schedule_override` envoie le même corps comme demande de double validation.
 
 `derogationReason` vaut aussi accord lorsque la créance à créer comporte un report soumis à approbation.
 

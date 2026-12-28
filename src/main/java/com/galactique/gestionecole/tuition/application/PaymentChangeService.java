@@ -150,18 +150,26 @@ public class PaymentChangeService {
         if(command.applyProposedDiscount() && proposal==null) { throw new TuitionConflictException(); }
         BigDecimal discount=command.applyProposedDiscount()?proposal.amount():BigDecimal.ZERO;
         if(command.amount().compareTo(option.balance().subtract(discount))>0) { throw new TuitionConflictException(); }
-        if(discount.signum()==0 && command.amount().compareTo(option.expectedAmount())<0
+        var selection=command.installmentOrders()==null?null:InstallmentSelection.of(InstallmentSelection.afterDiscount(option.installments().stream()
+            .map(i->new InstallmentSelection.Line(null,i.order(),i.label(),i.amount(),i.dueOn())).toList(),discount),command.installmentOrders(),command.amount());
+        boolean outOfOrder=selection!=null && selection.outOfOrder();
+        BigDecimal expected=outOfOrder?selection.expectedAmount():option.expectedAmount();
+        if(discount.signum()==0 && command.amount().compareTo(expected)<0
             && option.partialPaymentPolicy()==PaymentPlanTerms.PartialPaymentPolicy.REFUSED) {
-            throw PaymentRuleException.partialPaymentRefused(option.expectedAmount(),currency);
+            throw PaymentRuleException.partialPaymentRefused(expected,currency);
         }
         String method=tuition.findPaymentMethods(school).stream().filter(m->m.code().equalsIgnoreCase(command.paymentMethodCode())).map(TuitionPaymentMethod::name)
             .findFirst().orElseThrow(()->new TuitionValidationException("The payment method is not enabled for this establishment"));
         TuitionPaymentRecorder.validateDescription(command.paymentMethodCode(),command.description());
         var student=students.findByIdAndEstablishmentId(command.studentId(),school).orElseThrow(TuitionNotFoundException::new);
         List<Detail> details=new ArrayList<>(List.of(new Detail("Frais",null,option.fee().name()),
-            new Detail("Montant attendu",null,money(option.expectedAmount(),currency)),new Detail("Montant versé",null,money(command.amount(),currency)),
+            new Detail("Montant attendu",null,money(expected,currency)),new Detail("Montant versé",null,money(command.amount(),currency)),
             new Detail("Reste dû",money(option.balance(),currency),money(option.balance().subtract(discount).subtract(command.amount()),currency)),
             new Detail("Moyen de paiement",null,method)));
+        if(outOfOrder) {
+            details.add(new Detail("Tranches réglées",null,selection.shares().stream().map(s->s.line().label()+" : "+money(s.amount(),currency)).collect(Collectors.joining(" ; "))));
+            details.add(new Detail("Tranches précédentes non soldées",null,selection.skipped().stream().map(l->l.label()+" : "+money(l.balance(),currency)).collect(Collectors.joining(" ; "))));
+        }
         if(discount.signum()>0) { details.add(new Detail("Remise « "+proposal.label()+" »",null,money(discount,currency))); }
         return submit(school,key,new Draft(Kind.COLLECTION,"COLLECT:"+student.id()+":"+command.feeId(),
             "Encaisser avec dérogation — "+student.firstName()+" "+student.lastName(),details,request,command.derogationReason()),actor);
@@ -255,6 +263,10 @@ public class PaymentChangeService {
         schedules.requireSchool(school,actor);
         if(!ResultPage.accepts(page,size,null)) { throw new TuitionValidationException("Invalid page or size"); }
         return changes.search(school,all?null:actor.username(),status,page,size);
+    }
+    @Transactional(readOnly=true)
+    public long countPending(UUID school,EmployeeActor actor) {
+        schedules.requireSchool(school,actor);return changes.countPending(school,actor.username());
     }
     @Transactional(readOnly=true)
     public SettingsView settings(UUID school,EmployeeActor actor) {

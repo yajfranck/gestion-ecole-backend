@@ -13,6 +13,7 @@ public final class PaymentChangeDtos {
     public record PaymentPlanChangeRequest(@NotNull @Valid CreatePaymentPlanRequest plan,@NotBlank @Size(max=1000) String reason) { }
     public record ApprovalRequest(@Size(max=1000) String comment) { }
     public record RejectionRequest(@NotBlank @Size(max=1000) String comment) { }
+    public record PendingCountResponse(long count) { }
     public record SettingsRequest(@NotNull Boolean approvalRequired,UUID delegateEmployeeId) { }
     /** {@code ownRequest} : l'appelant est l'auteur de la demande et ne peut donc pas la valider. */
     public record PaymentChangeResponse(UUID id,PaymentChange.Kind kind,PaymentChange.Status status,String title,List<PaymentChange.Detail> details,

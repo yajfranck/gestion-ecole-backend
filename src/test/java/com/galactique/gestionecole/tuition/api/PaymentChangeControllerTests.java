@@ -136,6 +136,16 @@ class PaymentChangeControllerTests {
         assertEquals(cashier.email(),jdbc.queryForObject("SELECT recorded_by FROM tuition_payments WHERE student_id=?",String.class,student));
     }
 
+    @Test void payingALaterInstallmentFirstWaitsForApproval() throws Exception {
+        var body=collection("500");body.put("installmentOrders",List.of(1));
+        String change=id(ask(changesOfYear()+"/fee-collections",body).andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("PENDING"))
+            .andExpect(jsonPath("$.details[?(@.label=='Tranches réglées')].after",contains(startsWith("Tranche 2"))))
+            .andExpect(jsonPath("$.details[?(@.label=='Tranches précédentes non soldées')].after",contains(startsWith("Tranche 1")))));
+        assertEquals(0,payments());
+        review(change,"approval",ADMIN_NAME,null).andExpect(status().isOk());
+        assertEquals("Tranche 2",jdbc.queryForObject("SELECT i.label FROM tuition_payment_allocations a JOIN student_payment_installments i ON i.id=a.installment_id WHERE i.student_id=?",String.class,student));
+    }
+
     @Test void aDebtAdjustmentWaitsAndInapplicableOnesAreRefusedImmediately() throws Exception {
         pay("500");
         String url=changesOfYear()+"/students/"+student+"/payment-schedules/"+charge()+"/adjustments";
@@ -192,6 +202,20 @@ class PaymentChangeControllerTests {
         settings(true,null).andExpect(status().isOk());
         assertFalse(resolver.resolve(account,school.id()).contains("can_payment_change_review"));
         settings(true,world.employee(other).id()).andExpect(status().isNotFound());
+    }
+
+    private ResultActions pendingCount(String username,String... permissions) throws Exception { return world.send(get(changes()+"/pending-count"),username,null,permissions); }
+
+    @Test void theReviewerIsAlertedOfPendingRequestsExceptOwnOnes() throws Exception {
+        pendingCount(ADMIN_NAME,REVIEWER).andExpect(status().isOk()).andExpect(jsonPath("$.count").value(0));
+        String change=id(askPlan("À traiter"));
+        askCollection("200").andExpect(status().isCreated());
+        pendingCount(ADMIN_NAME,REVIEWER).andExpect(jsonPath("$.count").value(2));
+        pendingCount(cashier.email(),REVIEWER).andExpect(jsonPath("$.count").value(0));
+        pendingCount(cashier.email(),CASHIER).andExpect(status().isForbidden());
+        pendingCount(world.employee(world.school()).email(),REVIEWER).andExpect(status().is4xxClientError());
+        review(change,"rejection",ADMIN_NAME,"Non").andExpect(status().isOk());
+        pendingCount(ADMIN_NAME,REVIEWER).andExpect(jsonPath("$.count").value(1));
     }
 
     @Test void theCashierSeesOwnRequestsAndOtherSchoolsSeeNothing() throws Exception {

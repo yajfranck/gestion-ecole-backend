@@ -48,7 +48,8 @@ public class FeeCollectionService {
         boolean customFeeAllowed,UUID studentId,UUID enrollmentId,UUID schoolClassId,List<Option> options) { }
     public record OtherFee(String description,BigDecimal amount,String currency,LocalDate dueDate) { }
     public record Command(UUID studentId,UUID feeTypeId,UUID feeId,OtherFee otherFee,UUID schoolClassId,UUID paymentPlanId,
-        BigDecimal amount,String paymentMethodCode,String reference,String description,boolean applyProposedDiscount,String derogationReason) { }
+        BigDecimal amount,String paymentMethodCode,String reference,String description,boolean applyProposedDiscount,String derogationReason,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) List<Integer> installmentOrders) { }
     public record Result(UUID feeId,UUID chargeId,BigDecimal discount,BigDecimal net,BigDecimal totalPaid,BigDecimal balance,TuitionPayment payment) { }
 
     private static boolean is(TuitionFeeType type,DefaultTuitionFeeType expected) { return expected.code().equals(type.code()); }
@@ -132,7 +133,7 @@ public class FeeCollectionService {
         String type=enrollmentType(school,studentId,fee.academicYearId(),enrollment);
         var plans=manager.applicablePlans(school,fee,classId,studentId,type);
         UUID requested=plans.stream().map(Plan::id).filter(id->id.equals(planId)).findFirst().orElse(null);
-        boolean selectionRequired=requested==null && plans.size()>1 && plans.stream().noneMatch(Plan::defaultPlan);
+        boolean selectionRequired=requested==null && manager.selectionRequired(plans,studentId);
         BigDecimal zero=BigDecimal.ZERO.setScale(2);
         if(selectionRequired) {
             return new Option(fee,null,plans,null,true,null,null,null,zero,null,null,PaymentPlanTerms.PartialPaymentPolicy.ALLOWED,null,List.of(),null);
@@ -180,8 +181,8 @@ public class FeeCollectionService {
             if(command.applyProposedDiscount()) {
                 manager.applyProposedDiscount(charge,schedules.schedule(school,student.id(),charge.id()).orElseThrow(TuitionNotFoundException::new),command.derogationReason(),actor.username());
             }
-            var recorded=recorder.record(school,student.id(),charge.id(),command.amount(),command.paymentMethodCode(),command.reference(),
-                actor.username(),List.of(),command.description(),command.derogationReason());
+            var recorded=recorder.recordInstallments(school,student.id(),charge.id(),command.amount(),command.paymentMethodCode(),command.reference(),
+                actor.username(),command.installmentOrders(),command.description(),command.derogationReason());
             var schedule=schedules.schedule(school,student.id(),charge.id()).orElseThrow(TuitionNotFoundException::new);
             return new Result(fee.id(),charge.id(),schedule.discountAmount(),recorded.charge().amount(),recorded.totalPaid(),recorded.balance(),recorded.payment());
         });

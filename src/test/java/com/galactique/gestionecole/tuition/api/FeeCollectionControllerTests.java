@@ -174,6 +174,36 @@ class FeeCollectionControllerTests {
             .andExpect(jsonPath("$.options[0].selectedPlanId").value(chosen)).andExpect(jsonPath("$.options[0].installments",hasSize(2)));
     }
 
+    @Test void overlappingDefaultModelsAreOfferedInsteadOfBlockingEnrollment() throws Exception {
+        UUID type=type(DefaultTuitionFeeType.TUITION);
+        plan(type,"Deux classes",tranches(PartialPaymentPolicy.ALLOWED,null),List.of(classId,otherClass),List.of()).andExpect(status().isCreated());
+        String narrow=JsonPath.read(plan(type,"Une classe",tranches(PartialPaymentPolicy.ALLOWED,null),List.of(classId),List.of()).andExpect(status().isCreated())
+            .andReturn().getResponse().getContentAsString(),"$.id");
+        UUID fee=fee(type,"Scolarité","1000");
+        String preview=yearBase()+"/enrollment-finance/preview";
+        send(preview,Map.of("studentId",student,"schoolClassId",classId),MANAGER).andExpect(status().isOk())
+            .andExpect(jsonPath("$.fees[0].selectionRequired").value(true)).andExpect(jsonPath("$.fees[0].allowedPlans",hasSize(2))).andExpect(jsonPath("$.fees[0].calculation").value(nullValue()));
+        // Hors du recoupement, le défaut s'applique toujours seul.
+        send(preview,Map.of("studentId",student,"schoolClassId",otherClass),MANAGER).andExpect(jsonPath("$.fees[0].selectionRequired").value(false));
+        enroll(student).andExpect(status().isBadRequest());
+        send(yearBase()+"/enrollments",Map.of("studentId",student,"schoolClassId",classId,"acceptAdvance",true,
+            "financialSelections",List.of(Map.of("feeId",fee,"paymentPlanId",narrow))),MANAGER).andExpect(status().isCreated());
+        form(type,student).andExpect(jsonPath("$.options[0].selectedPlanId").value(narrow));
+    }
+
+    @Test void overlappingDefaultModelsAreChosenAtCollectionForAnEnrolledStudent() throws Exception {
+        UUID type=type(DefaultTuitionFeeType.TUITION);
+        enroll(student).andExpect(status().isCreated());
+        UUID second=students.save(school,"Koffi","Mensah").id();
+        plan(type,"Fratrie A",tranches(PartialPaymentPolicy.ALLOWED,null),List.of(),List.of(student)).andExpect(status().isCreated());
+        plan(type,"Fratrie B",tranches(PartialPaymentPolicy.ALLOWED,null),List.of(),List.of(student,second)).andExpect(status().isCreated());
+        UUID fee=fee(type,"Scolarité","1000");
+        String chosen=JsonPath.read(form(type,student).andExpect(status().isOk()).andExpect(jsonPath("$.options[0].selectionRequired").value(true))
+            .andExpect(jsonPath("$.options[0].allowedPlans",hasSize(2))).andReturn().getResponse().getContentAsString(),"$.options[0].allowedPlans[0].id");
+        var request=collection(type,fee,"500");request.put("paymentPlanId",chosen);
+        send(yearBase()+"/fee-collections",request,CASHIER).andExpect(status().isCreated()).andExpect(jsonPath("$.balance").value(500));
+    }
+
     @Test void aModelCannotTargetAStudentOfAnotherSchool() throws Exception {
         UUID type=type(DefaultTuitionFeeType.TUITION);
         var foreign=LicensedEstablishmentFixture.create(schools,licenses,"FOR-"+UUID.randomUUID().toString().substring(0,8),"Foreign School");
@@ -214,6 +244,49 @@ class FeeCollectionControllerTests {
         // La tranche entamée n'attend plus que son reste.
         form(type,student).andExpect(jsonPath("$.options[0].expectedAmount").value(300));
         send(yearBase()+"/fee-collections",collection(type,fee,"300"),CASHIER).andExpect(status().isCreated());
+    }
+
+    private BigDecimal paidOn(String label) {
+        return jdbc.queryForObject("SELECT COALESCE(SUM(a.amount),0) FROM tuition_payment_allocations a JOIN student_payment_installments i ON i.id=a.installment_id WHERE i.student_id=? AND i.label=?",BigDecimal.class,student,label);
+    }
+
+    @Test void payingALaterInstallmentFirstNeedsADerogationEvenWithAFlexibleModel() throws Exception {
+        UUID type=type(DefaultTuitionFeeType.TUITION);
+        plan(type,"Souple",tranches(PartialPaymentPolicy.ALLOWED,null),List.of(),List.of()).andExpect(status().isCreated());
+        enroll(student).andExpect(status().isCreated());
+        UUID fee=fee(type,"Scolarité","1000");
+        // La tranche 1 est entamée, sans être soldée.
+        send(yearBase()+"/fee-collections",collection(type,fee,"200"),CASHIER).andExpect(status().isCreated());
+        var request=collection(type,fee,"500");request.put("installmentOrders",List.of(1));
+        send(yearBase()+"/fee-collections",request,CASHIER).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSTALLMENT_ORDER_DEROGATION_REQUIRED"));
+        request.put("derogationReason","Accord de la direction");
+        send(yearBase()+"/fee-collections",request,CASHIER).andExpect(status().isForbidden());
+        var tooMuch=new LinkedHashMap<>(request);tooMuch.put("amount",600);
+        send(yearBase()+"/fee-collections",tooMuch,MANAGER).andExpect(status().isConflict());
+        send(yearBase()+"/fee-collections",request,MANAGER).andExpect(status().isCreated()).andExpect(jsonPath("$.balance").value(300));
+        assertEquals(0,new BigDecimal("200").compareTo(paidOn("Tranche 1")));
+        assertEquals(0,new BigDecimal("500").compareTo(paidOn("Tranche 2")));
+        assertEquals("Accord de la direction",jdbc.queryForObject("SELECT reason FROM tuition_financial_events WHERE student_id=? AND kind='INSTALLMENT_ORDER_DEROGATION'",String.class,student));
+        form(type,student).andExpect(jsonPath("$.options[0].installments",hasSize(1))).andExpect(jsonPath("$.options[0].installments[0].label").value("Tranche 1"))
+            .andExpect(jsonPath("$.options[0].expectedAmount").value(300));
+        // Une tranche déjà soldée ne peut plus être désignée ; la première, si.
+        send(yearBase()+"/fee-collections",request,MANAGER).andExpect(status().isConflict());
+        var rest=collection(type,fee,"300");rest.put("installmentOrders",List.of(0));
+        send(yearBase()+"/fee-collections",rest,CASHIER).andExpect(status().isCreated()).andExpect(jsonPath("$.balance").value(0));
+    }
+
+    @Test void aChosenInstallmentIsFoundWhenTheModelIsAppliedAtCollection() throws Exception {
+        UUID type=type(DefaultTuitionFeeType.TUITION);
+        enroll(student).andExpect(status().isCreated());
+        UUID fee=fee(type,"Scolarité","1000");
+        String plan=JsonPath.read(plan(type,"Strict",tranches(PartialPaymentPolicy.REFUSED,null),List.of(),List.of()).andReturn().getResponse().getContentAsString(),"$.id");
+        var request=collection(type,fee,"400");
+        request.put("paymentPlanId",plan);request.put("installmentOrders",List.of(1));request.put("derogationReason","Accord");
+        // La dérogation d'ordre ne lève pas l'interdiction des versements partiels.
+        send(yearBase()+"/fee-collections",request,MANAGER).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PARTIAL_PAYMENT_REFUSED"));
+        request.put("amount",500);
+        send(yearBase()+"/fee-collections",request,MANAGER).andExpect(status().isCreated());
+        assertEquals(0,new BigDecimal("500").compareTo(paidOn("Tranche 2")));
     }
 
     @Test void aProposedDiscountIsAppliedOnceAndOnlyWhenChosen() throws Exception {

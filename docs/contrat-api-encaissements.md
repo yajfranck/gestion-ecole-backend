@@ -171,10 +171,10 @@ Attendre environ 250 ms après la frappe et ignorer les réponses dépassées.
 |---|---|
 | `customFeeAllowed` | Type « Autres » et élève inscrit : proposer un nouveau paiement décrit (`otherFee`) |
 | `chargeId` | `null` : la créance sera créée au premier versement |
-| `selectionRequired` | `true` : plusieurs modèles sans défaut. Les montants sont `null` ; faire choisir un modèle et rappeler le formulaire |
+| `selectionRequired` | `true` : plusieurs modèles, sans défaut qui l’emporte (aucun, ou plusieurs aussi précis). Les montants sont `null` ; faire choisir un modèle et rappeler le formulaire |
 | `expectedAmount` | Montant attendu maintenant : reste de la prochaine tranche non soldée |
 | `allowedPlans` | Modèles sélectionnables, y compris pour une créance ouverte sans versement. Après un changement de choix, rappeler le formulaire avec `paymentPlanId` |
-| `installments` | Tranches restant à payer. Elles se règlent dans l'ordre des échéances : `amount` est le cumul des tranches choisies |
+| `installments` | Tranches restant à payer. Elles se règlent dans l'ordre des échéances : `amount` est le cumul des tranches choisies. Pour en régler une avant une précédente non soldée, envoyer leurs `order` dans `installmentOrders`, avec un motif |
 | `discountProposal` | Remise applicable une seule fois ; `null` si aucune ou si elle a expiré |
 | `paymentEligibility` | Si `blocked: true`, d'autres frais doivent être réglés avant |
 
@@ -243,6 +243,7 @@ Réponse :
 | `400 PAYMENT_DESCRIPTION_REQUIRED` | Demander la description du moyen `OTHER` |
 | `409 PARTIAL_PAYMENT_REFUSED` | Encaisser au moins `expectedAmount` |
 | `409 PAYMENT_DEROGATION_REQUIRED` | Demander un motif ou encaisser `expectedAmount` |
+| `409 INSTALLMENT_ORDER_DEROGATION_REQUIRED` | Demander un motif ou régler d'abord la tranche précédente |
 | `409 DISCOUNT_DEROGATION_REQUIRED` | Demander un motif ; `discountAmount` est fourni |
 | `409 ENROLLMENT_REQUIRED` | Ouvrir le parcours d'inscription |
 | `409 PAYMENT_ORDER_BLOCKED` | Afficher `blockingFees` |
@@ -256,7 +257,7 @@ En cas d'erreur, rien n'est enregistré : ni créance, ni frais « Autres », ni
 
 ## 6. Dérogations
 
-Une dérogation est accordée immédiatement par une personne qui détient `can_payment_schedule_override`. Elle exige un motif (1 000 caractères au plus), conservé avec l'auteur et la date. Il n'existe pas de circuit demande puis validation.
+Une dérogation est accordée immédiatement par une personne qui détient `can_payment_schedule_override`. Elle exige un motif (1 000 caractères au plus), conservé avec l'auteur et la date. Sans cette permission, la caisse envoie une demande (`payment-changes`, voir `doc-api.md`), appliquée après l'accord de l'administrateur ou de son délégué.
 
 ### 6.1 À l'encaissement
 
@@ -266,7 +267,7 @@ Champ `derogationReason`, accepté par :
 - `POST {Y}/students/{studentId}/tuition-fees/{chargeId}/payments` ;
 - `POST {Y}/students/{studentId}/payment-batches`.
 
-Il autorise un versement inférieur au montant attendu si le modèle vaut `DEROGATION_REQUIRED`, ou la remise si elle porte `derogationRequired: true`. Il ne lève **jamais** un refus `REFUSED`.
+Il autorise un versement inférieur au montant attendu si le modèle vaut `DEROGATION_REQUIRED`, ou la remise si elle porte `derogationRequired: true`. Sur `fee-collections`, il autorise aussi à régler les tranches de `installmentOrders` avant une tranche précédente non soldée. Il ne lève **jamais** un refus `REFUSED`.
 
 ### 6.2 À l'inscription
 

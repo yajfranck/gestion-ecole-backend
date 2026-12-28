@@ -20,6 +20,9 @@ public class PaymentRuleException extends RuntimeException {
     public static PaymentRuleException discountDerogationRequired(BigDecimal discount,String currency) {
         return new PaymentRuleException("DISCOUNT_DEROGATION_REQUIRED","La remise proposée par le modèle exige une dérogation motivée.",null,discount,currency);
     }
+    public static PaymentRuleException installmentOrderDerogationRequired() {
+        return new PaymentRuleException("INSTALLMENT_ORDER_DEROGATION_REQUIRED","Régler une tranche alors qu'une tranche précédente n'est pas soldée exige une dérogation motivée.",null,null,null);
+    }
     public static PaymentRuleException enrollmentRequired() {
         return new PaymentRuleException("ENROLLMENT_REQUIRED","L'élève doit être inscrit pour cette année avant d'encaisser ce type de frais.",null,null,null);
     }
