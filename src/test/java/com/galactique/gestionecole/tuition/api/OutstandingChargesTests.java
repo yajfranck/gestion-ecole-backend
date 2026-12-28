@@ -72,7 +72,8 @@ import com.jayway.jsonpath.JsonPath;
 class OutstandingChargesTests {
 	private static final EmployeeActor ACTOR = new EmployeeActor("admin-tech");
 	private static final LocalDate TODAY = LocalDate.of(2026, 12, 3);
-	private static final AtomicInteger STATEMENTS = new AtomicInteger();
+	/** Par thread : les invitations envoyées en arrière-plan après un versement ne faussent pas la mesure. */
+	private static final ThreadLocal<AtomicInteger> STATEMENTS = ThreadLocal.withInitial(AtomicInteger::new);
 
 	@TestConfiguration
 	static class Configuration {
@@ -93,7 +94,7 @@ class OutstandingChargesTests {
 		@Override public Connection getConnection() throws SQLException {
 			Connection connection = super.getConnection();
 			return (Connection) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {Connection.class}, (proxy, method, args) -> {
-				if (method.getName().startsWith("prepare") || method.getName().equals("createStatement")) { STATEMENTS.incrementAndGet(); }
+				if (method.getName().startsWith("prepare") || method.getName().equals("createStatement")) { STATEMENTS.get().incrementAndGet(); }
 				try { return method.invoke(connection, args); }
 				catch (InvocationTargetException exception) { throw exception.getCause(); }
 			});
@@ -218,10 +219,10 @@ class OutstandingChargesTests {
 			int many = statements(f, 100);
 			assertThat(few).isPositive();
 			assertThat(many).as("requêtes en mode %s", mode).isEqualTo(few).isLessThanOrEqualTo(35);
-			STATEMENTS.set(0);
+			STATEMENTS.get().set(0);
 			var ids = fees.findChargesForYear(f.school(), f.year()).stream().map(StudentFeeCharge::studentId).distinct().toList();
 			order.classroomAssignmentEligibilities(f.school(), f.year(), ids);
-			assertThat(STATEMENTS.get()).isLessThanOrEqualTo(8);
+			assertThat(STATEMENTS.get().get()).isLessThanOrEqualTo(8);
 		}
 	}
 
@@ -308,9 +309,9 @@ class OutstandingChargesTests {
 	private static BigDecimal sum(List<BigDecimal> values) { return values.stream().reduce(BigDecimal.ZERO, BigDecimal::add); }
 
 	private int statements(Fixture f, int size) {
-		STATEMENTS.set(0);
+		STATEMENTS.get().set(0);
 		assertThat(outstanding(f, null, null, 0, size).content()).hasSizeGreaterThan(2);
-		return STATEMENTS.get();
+		return STATEMENTS.get().get();
 	}
 
 	private TuitionApplicationService.OutstandingCharges outstanding(Fixture f, UUID feeType, DueStatus due, int page, int size) {
