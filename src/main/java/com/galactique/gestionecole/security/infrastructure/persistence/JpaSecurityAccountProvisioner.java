@@ -11,6 +11,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.galactique.gestionecole.security.domain.Role;
 import com.galactique.gestionecole.security.domain.SecurityAccountProvisioner;
 import com.galactique.gestionecole.security.domain.PasswordChangeResult;
 import com.galactique.gestionecole.security.domain.PasswordResetRepository;
@@ -106,6 +107,49 @@ public class JpaSecurityAccountProvisioner implements SecurityAccountProvisioner
 
 	@Override
 	@Transactional
+	public UUID createTechnicalAdminAccount(String username, String rawPassword) {
+		if (userAccountJpaRepository.findByUsernameIgnoreCase(username).isPresent()) {
+			throw new DataIntegrityViolationException("A security account already exists for this username");
+		}
+		// Écrit aussitôt : la fiche, gérée en SQL, référence ce compte dans la même transaction.
+		return userAccountJpaRepository.saveAndFlush(new UserAccountEntity(username.strip().toLowerCase(Locale.ROOT),
+			passwordEncoder.encode(rawPassword), Set.of(technicalAdminRole()))).getId();
+	}
+
+	@Override
+	@Transactional
+	public void revokeTechnicalAdminAccess(UUID userAccountId) {
+		UserAccountEntity account = findTechnicalAdminAccount(userAccountId);
+		Set<RoleEntity> remainingRoles = new LinkedHashSet<>(account.getRoles());
+		remainingRoles.removeIf(role -> Role.TECHNICAL_ADMIN.equals(role.getCode()));
+		if (remainingRoles.isEmpty()) {
+			account.disable();
+		} else {
+			account.updateEmployeeAccount(account.getUsername(), remainingRoles);
+		}
+		refreshTokenJpaRepository.revokeActiveByUserAccountId(userAccountId, Instant.now());
+	}
+
+	@Override
+	@Transactional
+	public void restoreTechnicalAdminAccess(UUID userAccountId) {
+		UserAccountEntity account = findTechnicalAdminAccount(userAccountId);
+		account.addRole(technicalAdminRole());
+		account.enable();
+	}
+
+	private UserAccountEntity findTechnicalAdminAccount(UUID userAccountId) {
+		return userAccountJpaRepository.findByIdForUpdate(userAccountId)
+			.orElseThrow(() -> new IllegalStateException("Technical administrator security account was not found"));
+	}
+
+	private RoleEntity technicalAdminRole() {
+		return roleJpaRepository.findByCode(Role.TECHNICAL_ADMIN).filter(RoleEntity::isEnabled)
+			.orElseThrow(() -> new IllegalStateException("Required security role is missing: " + Role.TECHNICAL_ADMIN));
+	}
+
+	@Override
+	@Transactional
 	public UUID createEmployeeAccount(String username, String rawPassword, Set<String> effectiveRoleCodes) {
 		if (userAccountJpaRepository.findByUsernameIgnoreCase(username).isPresent()) {
 			throw new DataIntegrityViolationException("A security account already exists for this username");
@@ -188,21 +232,26 @@ public class JpaSecurityAccountProvisioner implements SecurityAccountProvisioner
 			.orElseThrow(() -> new IllegalStateException(EMPLOYEE_SECURITY_ACCOUNT_NOT_FOUND));
 	}
 
-	/** Ne crée aucun droit : seuls des rôles déjà portés par le compte peuvent être conservés. */
+	/**
+	 * Ne crée aucun droit : seuls des rôles déjà portés par le compte peuvent être conservés. Un compte fermé ne retrouve
+	 * pas son rôle plateforme en étant rouvert par une école.
+	 */
 	private Set<RoleEntity> mergeRoles(UserAccountEntity account, Set<RoleEntity> employmentRoles,
 		Set<String> otherMembershipRoleCodes) {
 		Set<RoleEntity> merged = new LinkedHashSet<>(employmentRoles);
 		Set<String> platformRoleCodes = roleJpaRepository.findPlatformRoleCodes();
 		account.getRoles().stream()
-			.filter(role -> "PARENT".equals(role.getCode()) || platformRoleCodes.contains(role.getCode())
+			.filter(role -> "PARENT".equals(role.getCode())
+				|| account.isEnabled() && platformRoleCodes.contains(role.getCode())
 				|| otherMembershipRoleCodes.contains(role.getCode()))
 			.forEach(merged::add);
 		return merged;
 	}
 
 	private Set<RoleEntity> resolveEmployeeRoles(Set<String> roleCodes) {
-		if (roleCodes.isEmpty() || roleCodes.contains("ADMIN") || roleCodes.contains("PARENT")) {
-			throw new IllegalArgumentException("Employee accounts cannot receive reserved ADMIN or PARENT roles");
+		if (roleCodes.isEmpty() || roleCodes.contains("ADMIN") || roleCodes.contains(Role.TECHNICAL_ADMIN)
+			|| roleCodes.contains("PARENT")) {
+			throw new IllegalArgumentException("Employee accounts cannot receive reserved platform or PARENT roles");
 		}
 		Set<RoleEntity> roles = new LinkedHashSet<>();
 		for (String roleCode : roleCodes) {

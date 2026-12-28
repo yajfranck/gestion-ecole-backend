@@ -16,6 +16,13 @@ public interface SecurityAccountProvisioner {
 
 	void addGuardianRole(UUID userAccountId);
 
+	UUID createTechnicalAdminAccount(String username, String rawPassword);
+
+	/** Retire le rôle et ferme les sessions. Le compte n'est fermé que s'il n'a pas d'autre rôle. */
+	void revokeTechnicalAdminAccess(UUID userAccountId);
+
+	void restoreTechnicalAdminAccess(UUID userAccountId);
+
 	UUID createEmployeeAccount(String username, String rawPassword, Set<String> effectiveRoleCodes);
 
 	/**

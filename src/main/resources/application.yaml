@@ -70,6 +70,9 @@ app:
   employees:
     invitation-accept-url: ${EMPLOYEE_INVITATION_ACCEPT_URL:${STAFF_INVITATION_ACCEPT_URL:${app.invitations.scheme}://${app.invitations.host}:${app.invitations.port}/accept-invitation}}
     invitation-from: ${EMPLOYEE_INVITATION_FROM:${STAFF_INVITATION_FROM:${SMTP_USERNAME:no-reply@localhost}}}
+  technical-admins:
+    invitation-accept-url: ${TECHNICAL_ADMIN_INVITATION_ACCEPT_URL:${app.invitations.scheme}://${app.invitations.host}:${app.invitations.port}/accept-admin-invitation}
+    invitation-from: ${TECHNICAL_ADMIN_INVITATION_FROM:${SMTP_USERNAME:no-reply@localhost}}
   guardians:
     invitation-accept-url: ${GUARDIAN_INVITATION_ACCEPT_URL:${app.invitations.scheme}://${app.invitations.host}:${app.invitations.port}/accept-guardian-invitation}
     invitation-from: ${GUARDIAN_INVITATION_FROM:${SMTP_USERNAME:no-reply@localhost}}

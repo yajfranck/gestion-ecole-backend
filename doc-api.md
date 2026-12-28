@@ -218,6 +218,8 @@ Remplace le nom, la description et la liste complète des permissions du rôle. 
 
 Réponse `200 OK` avec le rôle mis à jour. Code inexistant : `404 Not Found`; permissions inconnues : `400 Bad Request`. Une liste vide est acceptée pour révoquer tous les droits d’un rôle, y compris un administrateur. Aucun droit n’est rétabli automatiquement.
 
+`can_technical_admin_create` et `can_technical_admin_update` sont réservées à `ADMIN` : les ajouter à un rôle ou les en retirer répond `400`, à la création comme à la modification (une liste vide pour `ADMIN` est donc refusée). `PLATFORM_TECHNICAL_ADMIN` n’est pas modifiable (`400`) : ses permissions suivent celles de `ADMIN`.
+
 Les JWT déjà émis restent cryptographiquement valides jusqu’à leur expiration ; leurs permissions effectives sont relues en base à chaque requête, donc toute révocation est immédiatement appliquée.
 
 ### `GET /api/v1/establishments/{establishmentId}/roles`
@@ -2194,6 +2196,37 @@ La plateforme active ou désactive des modules pour une ou plusieurs écoles. Ce
 
 **Sans `TUITION`**, une inscription ne crée aucune créance, le certificat de scolarité n’exige aucun règlement, les rappels de paiement sont suspendus et l’annulation d’une inscription est refusée. Après réactivation, `POST …/tuition-fees/{feeId}/apply` crée les créances des élèves inscrits entre-temps.
 
+## Administrateurs techniques (V54)
+
+Un administrateur technique a les droits du super administrateur sur toute la plateforme, sauf inviter, désactiver ou réactiver un administrateur technique. Les routes protégées exigent la permission **et** l’habilitation plateforme.
+
+| Méthode et route | Permission | Réponse |
+| --- | --- | --- |
+| `GET /admin/technical-admins` | `can_technical_admin_read` | `200` : liste complète, par nom. |
+| `POST /admin/technical-admins` | `can_technical_admin_create` (`ADMIN` seul) | `201` : fiche créée et invitation envoyée par e-mail. |
+| `POST /admin/technical-admins/{technicalAdminId}/invitation` | `can_technical_admin_create` (`ADMIN` seul) | `200` : nouveau lien, qui remplace le précédent. |
+| `POST /admin/technical-admins/{technicalAdminId}/deactivation` | `can_technical_admin_update` (`ADMIN` seul) | `204` : accès coupé, sessions fermées, lien d’invitation inutilisable. |
+| `POST /admin/technical-admins/{technicalAdminId}/reactivation` | `can_technical_admin_update` (`ADMIN` seul) | `204` : accès rétabli. |
+| `POST /admin/technical-admins/invitations/accept` | Public | `204` : compte créé avec le mot de passe choisi. |
+
+```json
+{"firstName":"Awa Marie","lastName":"Ndiaye","email":"awa@example.org"}
+```
+
+Les trois champs sont obligatoires, 100 caractères au plus ; l’adresse devient l’identifiant de connexion. Réponse et élément de liste :
+
+```json
+{"id":"<uuid>","firstName":"Awa Marie","lastName":"Ndiaye","email":"awa@example.org","status":"INVITED","activated":false,"invitationExpiresAt":"2026-12-30T10:00:00Z","createdAt":"2026-12-28T10:00:00Z"}
+```
+
+`status` : `INVITED`, `ACTIVE` ou `DISABLED`. `activated` indique qu’un compte existe. `invitationExpiresAt` est nul après activation, ou si l’e-mail n’est jamais parti.
+
+L’activation envoie `{"token":"…","password":"…"}` (12 caractères au moins, 72 octets au plus). Le lien est valable 48 heures et utilisable une fois : `400` pour un mot de passe hors règles, `401` pour un lien invalide, expiré, remplacé ou déjà utilisé.
+
+Erreurs : `400`, `403`, `404`, `409` avec `code` (`EMAIL_ALREADY_USED` : l’adresse a déjà un compte ou une fiche ; `ALREADY_ACTIVATED` ; `INVALID_STATE`), `503` avec `code: INVITATION_NOT_SENT` : la fiche est enregistrée et un lien déjà reçu reste valable, il suffit de renvoyer l’invitation.
+
+La désactivation retire le rôle. Si le compte en a d’autres (tuteur, personnel), il reste ouvert pour ceux-ci.
+
 ## Abonnements SaaS (V39)
 
 Ces montants sont ceux dus à l’éditeur ; ils sont séparés des frais scolaires. Les routes `/admin` exigent aussi l’habilitation plateforme.
@@ -2499,6 +2532,12 @@ Ce tableau décrit le contrôle fonctionnel de chaque méthode. Les sections pr�
 | GET | `/api/v1/establishments/{establishmentId}/students/{studentId}/pending-admission` | `hasAuthority('can_guardian_read')` |
 | GET | `/api/v1/admin/establishment-modules` | `hasAuthority('can_establishment_module_read')` |
 | PUT | `/api/v1/admin/establishment-modules` | `hasAuthority('can_establishment_module_update')` |
+| GET | `/api/v1/admin/technical-admins` | `hasAuthority('can_technical_admin_read')` |
+| POST | `/api/v1/admin/technical-admins` | `hasAuthority('can_technical_admin_create')` |
+| POST | `/api/v1/admin/technical-admins/{technicalAdminId}/invitation` | `hasAuthority('can_technical_admin_create')` |
+| POST | `/api/v1/admin/technical-admins/{technicalAdminId}/deactivation` | `hasAuthority('can_technical_admin_update')` |
+| POST | `/api/v1/admin/technical-admins/{technicalAdminId}/reactivation` | `hasAuthority('can_technical_admin_update')` |
+| POST | `/api/v1/admin/technical-admins/invitations/accept` | Public |
 | GET | `/api/v1/admin/subscriptions` | `hasAuthority('can_subscription_read_all')` |
 | POST | `/api/v1/admin/establishments/{establishmentId}/subscriptions` | `hasAuthority('can_subscription_create')` |
 | POST | `/api/v1/admin/subscriptions/{subscriptionId}/suspend` | `hasAuthority('can_subscription_update')` |

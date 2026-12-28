@@ -268,7 +268,7 @@ class SubscriptionLifecycleTests extends SubscriptionTestSupport {
 		pay(lastInvoice(id), "0.001").andExpect(status().isBadRequest());
 		pay(lastInvoice(id), "{\"amount\":1,\"method\":\"CASH\",\"paidOn\":\"" + clock.today().plusDays(1) + "\"}", "future", ADMIN).andExpect(status().isBadRequest());
 		assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM security_role_permissions rp JOIN security_roles r ON r.id = rp.role_id JOIN security_permissions p ON p.id = rp.permission_id "
-			+ "WHERE r.code <> 'ADMIN' AND p.code IN ('can_subscription_read_all','can_subscription_create','can_subscription_update','can_saas_invoice_create','can_saas_payment_record')", Integer.class));
+			+ "WHERE r.code NOT IN ('ADMIN', 'PLATFORM_TECHNICAL_ADMIN') AND p.code IN ('can_subscription_read_all','can_subscription_create','can_subscription_update','can_saas_invoice_create','can_saas_payment_record')", Integer.class));
 	}
 
 	/** Passe la tâche deux fois : la seconde ne doit rien ajouter à l'historique. */

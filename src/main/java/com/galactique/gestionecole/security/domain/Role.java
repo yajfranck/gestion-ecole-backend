@@ -8,6 +8,10 @@ import java.util.regex.Pattern;
 
 public record Role(String code, String name, String description, boolean enabled, Set<Permission> permissions,
 	UUID establishmentId) {
+	/** Super administrateur de la plateforme. Le nom n'accorde rien : les droits viennent des permissions attribuées. */
+	public static final String SUPER_ADMIN = "ADMIN";
+	/** Rôle dont les permissions suivent celles de {@link #SUPER_ADMIN}, sauf celles qui lui sont réservées. */
+	public static final String TECHNICAL_ADMIN = "PLATFORM_TECHNICAL_ADMIN";
 	private static final Pattern CODE_PATTERN = Pattern.compile("[A-Z][A-Z0-9_]*");
 
 	public Role(String code, String name, String description, boolean enabled, Set<Permission> permissions) {

@@ -9826,6 +9826,136 @@ paths:
       x-permission-expression: hasAuthority('can_establishment_module_update')
       security:
       - bearerAuth: []
+  "/api/v1/admin/technical-admins":
+    get:
+      tags: ['Administrateurs techniques']
+      summary: 'Lister les administrateurs techniques'
+      description: 'Habilitation plateforme.'
+      operationId: listTechnicalAdmins
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {type: array, items: {"$ref": "#/components/schemas/TechnicalAdmin"}}
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission ou habilitation plateforme manquante.'
+      x-permission-expression: hasAuthority('can_technical_admin_read')
+      security:
+      - bearerAuth: []
+    post:
+      tags: ['Administrateurs techniques']
+      summary: 'Inviter un administrateur technique par e-mail'
+      operationId: inviteTechnicalAdmin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/CreateTechnicalAdminRequest"}
+      responses:
+        '201':
+          description: 'Fiche créée et invitation envoyée.'
+          content: {application/json: {schema: {"$ref": "#/components/schemas/TechnicalAdmin"}}}
+        '400':
+          description: 'Champ absent ou invalide.'
+        '409':
+          description: 'Adresse déjà utilisée (`EMAIL_ALREADY_USED`).'
+        '503':
+          description: 'Fiche enregistrée, e-mail non envoyé (`INVITATION_NOT_SENT`).'
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission ou habilitation plateforme manquante.'
+      x-permission-expression: hasAuthority('can_technical_admin_create')
+      security:
+      - bearerAuth: []
+  "/api/v1/admin/technical-admins/{technicalAdminId}/invitation":
+    post:
+      tags: ['Administrateurs techniques']
+      summary: 'Renvoyer l’invitation ; le nouveau lien remplace le précédent'
+      operationId: resendTechnicalAdminInvitation
+      parameters:
+      - {name: technicalAdminId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: 'Invitation envoyée.'
+          content: {application/json: {schema: {"$ref": "#/components/schemas/TechnicalAdmin"}}}
+        '404':
+          description: 'Administrateur technique inconnu.'
+        '409':
+          description: 'Compte déjà activé, fiche désactivée ou adresse déjà utilisée.'
+        '503':
+          description: 'Fiche enregistrée, e-mail non envoyé (`INVITATION_NOT_SENT`).'
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission ou habilitation plateforme manquante.'
+      x-permission-expression: hasAuthority('can_technical_admin_create')
+      security:
+      - bearerAuth: []
+  "/api/v1/admin/technical-admins/{technicalAdminId}/deactivation":
+    post:
+      tags: ['Administrateurs techniques']
+      summary: 'Couper l’accès et fermer les sessions'
+      operationId: disableTechnicalAdmin
+      parameters:
+      - {name: technicalAdminId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '204':
+          description: 'Accès retiré.'
+        '404':
+          description: 'Administrateur technique inconnu.'
+        '409':
+          description: 'Déjà désactivé.'
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission ou habilitation plateforme manquante.'
+      x-permission-expression: hasAuthority('can_technical_admin_update')
+      security:
+      - bearerAuth: []
+  "/api/v1/admin/technical-admins/{technicalAdminId}/reactivation":
+    post:
+      tags: ['Administrateurs techniques']
+      summary: 'Rétablir l’accès'
+      operationId: reactivateTechnicalAdmin
+      parameters:
+      - {name: technicalAdminId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '204':
+          description: 'Accès rétabli.'
+        '404':
+          description: 'Administrateur technique inconnu.'
+        '409':
+          description: 'Déjà actif.'
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: 'Permission ou habilitation plateforme manquante.'
+      x-permission-expression: hasAuthority('can_technical_admin_update')
+      security:
+      - bearerAuth: []
+  "/api/v1/admin/technical-admins/invitations/accept":
+    post:
+      tags: ['Administrateurs techniques']
+      summary: 'Activer le compte avec le lien reçu'
+      operationId: acceptTechnicalAdminInvitation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/ConfirmPasswordResetRequest"}
+      responses:
+        '204':
+          description: 'Compte créé.'
+        '400':
+          description: 'Mot de passe hors règles.'
+        '401':
+          description: 'Lien invalide, expiré ou déjà utilisé.'
+      x-permission-expression: PUBLIC
+      security: []
   "/api/v1/admin/subscriptions":
     get:
       tags: ['Abonnements SaaS']
@@ -10576,6 +10706,25 @@ components:
     AdmissionStatus:
       type: string
       enum: [DRAFT, SUBMITTED, CHANGES_REQUESTED, REJECTED, AWAITING_PAYMENT, INVITED, JOINED, WITHDRAWN]
+    CreateTechnicalAdminRequest:
+      type: object
+      required: [firstName, lastName, email]
+      properties:
+        firstName: {type: string, maxLength: 100}
+        lastName: {type: string, maxLength: 100}
+        email: {type: string, format: email, maxLength: 100}
+    TechnicalAdmin:
+      type: object
+      required: [id, firstName, lastName, email, status, activated, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        firstName: {type: string}
+        lastName: {type: string}
+        email: {type: string, format: email}
+        status: {type: string, enum: [INVITED, ACTIVE, DISABLED]}
+        activated: {type: boolean, description: Un compte existe pour cette personne.}
+        invitationExpiresAt: {type: string, format: date-time, nullable: true}
+        createdAt: {type: string, format: date-time}
     PasswordResetRequest:
       type: object
       required: [email]

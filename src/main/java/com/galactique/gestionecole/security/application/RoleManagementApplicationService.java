@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.galactique.gestionecole.security.domain.Permission;
+import com.galactique.gestionecole.security.domain.PermissionCatalog;
 import com.galactique.gestionecole.security.domain.Role;
 import com.galactique.gestionecole.security.domain.SecurityDirectoryRepository;
 
@@ -32,6 +33,7 @@ public class RoleManagementApplicationService {
 		if (securityDirectoryRepository.findRoleByCode(code).isPresent()) {
 			throw new RoleAlreadyExistsException();
 		}
+		requireReservedPermissionsUnchanged(Set.of(), command.permissionCodes());
 		Role role = buildRole(code, command.name(), command.description(), command.permissionCodes(), true);
 		try {
 			return securityDirectoryRepository.createRole(role);
@@ -48,9 +50,34 @@ public class RoleManagementApplicationService {
 		if (current.establishmentId() != null) {
 			throw new RoleNotFoundException();
 		}
+		if (Role.TECHNICAL_ADMIN.equals(normalizedCode)) {
+			throw new InvalidRoleException("This role follows the ADMIN role and cannot be edited");
+		}
+		requireReservedPermissionsUnchanged(current.permissions().stream().map(Permission::code).collect(Collectors.toSet()),
+			command.permissionCodes());
 		Role updated = buildRole(normalizedCode, command.name(), command.description(),
 			command.permissionCodes(), current.enabled());
-		return securityDirectoryRepository.updateRole(updated);
+		Role saved = securityDirectoryRepository.updateRole(updated);
+		if (Role.SUPER_ADMIN.equals(normalizedCode)) {
+			alignTechnicalAdminRole(saved);
+		}
+		return saved;
+	}
+
+	/** L'administrateur technique garde les droits du super administrateur, moins ceux qui lui sont réservés. */
+	private void alignTechnicalAdminRole(Role superAdmin) {
+		Role role = securityDirectoryRepository.findRoleByCode(Role.TECHNICAL_ADMIN).orElseThrow(RoleNotFoundException::new);
+		Set<Permission> permissions = superAdmin.permissions().stream()
+			.filter(permission -> !PermissionCatalog.SUPER_ADMIN_ONLY.contains(permission.code())).collect(Collectors.toSet());
+		securityDirectoryRepository.updateRole(new Role(role.code(), role.name(), role.description(), role.enabled(), permissions));
+	}
+
+	/** Sans ce contrôle, un administrateur technique pourrait s'attribuer la création d'administrateurs en modifiant un rôle. */
+	private void requireReservedPermissionsUnchanged(Set<String> current, List<String> requested) {
+		if (requested != null && PermissionCatalog.SUPER_ADMIN_ONLY.stream()
+			.anyMatch(code -> current.contains(code) != requested.contains(code))) {
+			throw new InvalidRoleException("Permissions reserved for the super administrator cannot be added or removed");
+		}
 	}
 
 	private Role buildRole(String code, String name, String description,

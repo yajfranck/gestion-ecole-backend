@@ -11,7 +11,11 @@ public final class PermissionCatalog {
 		"can_license_suspend", "can_license_reactivate", "can_license_end", "can_license_event_read",
 		"can_platform_audit_event_read", "can_establishment_module_read", "can_establishment_module_update",
 		"can_subscription_read_all", "can_subscription_create", "can_subscription_update",
-		"can_saas_invoice_create", "can_saas_payment_record");
+		"can_saas_invoice_create", "can_saas_payment_record",
+		"can_technical_admin_read", "can_technical_admin_create", "can_technical_admin_update");
+
+	/** Réservées au super administrateur : aucune gestion de rôle ne peut les ajouter ou les retirer. */
+	public static final Set<String> SUPER_ADMIN_ONLY = Set.of("can_technical_admin_create", "can_technical_admin_update");
 
 	private PermissionCatalog() { }
 

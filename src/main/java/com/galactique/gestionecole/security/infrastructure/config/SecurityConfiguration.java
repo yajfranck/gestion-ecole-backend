@@ -40,6 +40,7 @@ public class SecurityConfiguration {
 				.requestMatchers(HttpMethod.POST, "/api/v1/logout").permitAll()
 				.requestMatchers(HttpMethod.POST, "/api/v1/employees/invitations/accept").permitAll()
 				.requestMatchers(HttpMethod.POST, "/api/v1/guardians/invitations/accept").permitAll()
+				.requestMatchers(HttpMethod.POST, "/api/v1/admin/technical-admins/invitations/accept").permitAll()
 				.requestMatchers(HttpMethod.POST, "/api/v1/parent-registrations", "/api/v1/parent-registrations/confirm").permitAll()
 				.requestMatchers(HttpMethod.POST, "/api/v1/password-resets", "/api/v1/password-resets/confirm").permitAll()
 				.requestMatchers("/actuator/health").permitAll()
