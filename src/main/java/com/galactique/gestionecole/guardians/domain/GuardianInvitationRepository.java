@@ -11,4 +11,9 @@ public interface GuardianInvitationRepository {
 	/** Révoque tous les liens non utilisés du tuteur. */
 	void revokePending(UUID guardianId);
 	void markAccepted(GuardianInvitation invitation);
+
+	/** Après l'envoi de {@code sent}, rend inutilisables les liens plus anciens. */
+	void revokePendingBefore(GuardianInvitation sent);
+
+	void delete(UUID invitationId);
 }

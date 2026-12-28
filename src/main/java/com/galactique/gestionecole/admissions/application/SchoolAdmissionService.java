@@ -6,6 +6,7 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
@@ -24,6 +25,7 @@ import com.galactique.gestionecole.licenses.application.LicenseApplicationServic
 import com.galactique.gestionecole.modules.domain.SchoolModule;
 import com.galactique.gestionecole.schoolclasses.domain.SchoolClassRepository;
 import com.galactique.gestionecole.shared.ResultPage;
+import com.galactique.gestionecole.shared.mail.AfterCommitMail;
 import com.galactique.gestionecole.students.application.CreateStudentCommand;
 import com.galactique.gestionecole.students.application.StudentApplicationService;
 
@@ -39,11 +41,13 @@ public class SchoolAdmissionService {
 	private final StudentApplicationService students;
 	private final SchoolClassRepository classes;
 	private final AdmissionInvitationService invitations;
+	private final AfterCommitMail mail;
 	private final Clock clock;
 
 	public SchoolAdmissionService(AdmissionRepository admissions, AdmissionFiles files, AdmissionMailer mailer,
 		EmployeeApplicationService employees, EstablishmentApplicationService establishments, LicenseApplicationService licenses,
-		StudentApplicationService students, SchoolClassRepository classes, AdmissionInvitationService invitations, Clock clock) {
+		StudentApplicationService students, SchoolClassRepository classes, AdmissionInvitationService invitations, AfterCommitMail mail, Clock clock) {
+		this.mail = mail;
 		this.admissions = admissions;
 		this.files = files;
 		this.mailer = mailer;
@@ -109,25 +113,32 @@ public class SchoolAdmissionService {
 		return files.open(find(establishmentId, id, actor).admission().id(), documentId);
 	}
 
-	@Transactional
+	/** Si l'e-mail échoue, la demande redevient à instruire. */
 	public AdmissionDetail requestChanges(UUID establishmentId, UUID id, String message, EmployeeActor actor) {
-		Admission admission = require(establishmentId, id, AdmissionStatus.SUBMITTED, actor);
-		var result = decide(admission, AdmissionStatus.CHANGES_REQUESTED, message.strip(), actor);
-		mailer.sendChangesRequested(admission, message.strip());
-		return result;
+		return decideAndNotify(establishmentId, id, AdmissionStatus.CHANGES_REQUESTED, message.strip(), actor,
+			admission -> mailer.sendChangesRequested(admission, message.strip()));
 	}
 
-	@Transactional
+	/** Si l'e-mail échoue, la demande redevient à instruire. */
 	public AdmissionDetail reject(UUID establishmentId, UUID id, String reason, EmployeeActor actor) {
-		Admission admission = require(establishmentId, id, AdmissionStatus.SUBMITTED, actor);
-		var result = decide(admission, AdmissionStatus.REJECTED, reason.strip(), actor);
-		mailer.sendRejection(admission, reason.strip());
-		return result;
+		return decideAndNotify(establishmentId, id, AdmissionStatus.REJECTED, reason.strip(), actor,
+			admission -> mailer.sendRejection(admission, reason.strip()));
+	}
+
+	private AdmissionDetail decideAndNotify(UUID establishmentId, UUID id, AdmissionStatus status, String message,
+		EmployeeActor actor, Consumer<Admission> notification) {
+		return mail.execute(() -> {
+			Admission admission = require(establishmentId, id, AdmissionStatus.SUBMITTED, actor);
+			var result = decide(admission, status, message, actor);
+			mail.send(() -> notification.accept(admission), () -> { }, () -> invitations.restore(admission, status));
+			return result;
+		});
 	}
 
 	/**
 	 * Crée la fiche élève. Avec {@code paymentRequired}, le parent est invité une fois le premier frais requis réglé, ou tout de suite
 	 * si l'école n'en demande aucun. Sinon il est invité tout de suite, et le frais reste dû jusqu'à son encaissement.
+	 * L'e-mail part dans la transaction : son échec annule aussi la fiche élève, qui ne peut pas être retirée après coup.
 	 */
 	@Transactional
 	public AdmissionDetail accept(UUID establishmentId, UUID id, boolean paymentRequired, EmployeeActor actor) {
@@ -147,12 +158,18 @@ public class SchoolAdmissionService {
 
 	/** Renvoie l'invitation, ou l'envoie si le premier frais est réglé, exonéré ou n'est plus demandé.
 	 * Sans {@code paymentRequired}, l'envoie même si ce frais reste dû. */
-	@Transactional
 	public void sendInvitation(UUID establishmentId, UUID id, boolean paymentRequired, EmployeeActor actor) {
+		mail.execute(() -> {
+			invite(establishmentId, id, paymentRequired, actor);
+			return null;
+		});
+	}
+
+	private void invite(UUID establishmentId, UUID id, boolean paymentRequired, EmployeeActor actor) {
 		requireAccess(establishmentId, actor);
 		Admission admission = lock(establishmentId, id);
 		if (admission.status() == AdmissionStatus.INVITED) {
-			mailer.sendInvitation(admission);
+			mail.send(() -> mailer.sendInvitation(admission), () -> { }, () -> { });
 		} else if (admission.status() != AdmissionStatus.AWAITING_PAYMENT) {
 			throw statusChanged();
 		} else if (!paymentRequired) {

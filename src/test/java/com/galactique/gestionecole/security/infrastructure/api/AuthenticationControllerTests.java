@@ -16,6 +16,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -27,7 +28,7 @@ import com.galactique.gestionecole.security.infrastructure.api.dto.LoginRequest;
 import com.galactique.gestionecole.security.infrastructure.jwt.IssuedTokenPair;
 import com.galactique.gestionecole.security.infrastructure.jwt.JwtToken;
 import com.galactique.gestionecole.security.infrastructure.jwt.RefreshTokenService;
-import com.galactique.gestionecole.security.infrastructure.security.LoginAttemptLimiter;
+import com.galactique.gestionecole.security.infrastructure.security.LoginGuard;
 import com.galactique.gestionecole.security.application.AuthorizationResolver;
 
 @ExtendWith(MockitoExtension.class)
@@ -42,7 +43,7 @@ class AuthenticationControllerTests {
 	private AuthorizationResolver authorizations;
 
 	@Mock
-	private LoginAttemptLimiter loginAttempts;
+	private LoginGuard loginAttempts;
 
 	@InjectMocks
 	private AuthenticationController authenticationController;
@@ -52,18 +53,18 @@ class AuthenticationControllerTests {
 		when(authenticationManager.authenticate(any(Authentication.class)))
 			.thenThrow(new BadCredentialsException("Invalid credentials"));
 
-		var response = authenticationController.login(new LoginRequest("teacher@example.org", "wrong-password"));
+		var response = authenticationController.login(new LoginRequest("teacher@example.org", "wrong-password"), new MockHttpServletRequest());
 
 		assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
 		verifyNoInteractions(refreshTokenService);
-		verify(loginAttempts).recordFailure("teacher@example.org");
+		verify(loginAttempts).recordFailure("teacher@example.org", Optional.empty());
 	}
 
 	@Test
 	void refusesToCheckThePasswordWhileTheLoginIsBlocked() {
-		when(loginAttempts.blockedFor("teacher@example.org")).thenReturn(Optional.of(Duration.ofSeconds(90)));
+		when(loginAttempts.blockedFor("teacher@example.org", Optional.empty())).thenReturn(Optional.of(Duration.ofSeconds(90)));
 
-		var response = authenticationController.login(new LoginRequest("teacher@example.org", "password"));
+		var response = authenticationController.login(new LoginRequest("teacher@example.org", "password"), new MockHttpServletRequest());
 
 		assertEquals(HttpStatus.TOO_MANY_REQUESTS, response.getStatusCode());
 		assertEquals("91", response.getHeaders().getFirst("Retry-After"));
@@ -80,7 +81,7 @@ class AuthenticationControllerTests {
 		when(refreshTokenService.issueFor(authentication))
 			.thenReturn(new IssuedTokenPair(new JwtToken("signed-token", 900), "refresh-token", 2_592_000, "admin-tech"));
 
-		var response = authenticationController.login(new LoginRequest("teacher@example.org", "password"));
+		var response = authenticationController.login(new LoginRequest("teacher@example.org", "password"), new MockHttpServletRequest());
 
 		assertEquals(HttpStatus.OK, response.getStatusCode());
 		assertEquals("signed-token", response.getBody().accessToken());
@@ -88,6 +89,6 @@ class AuthenticationControllerTests {
 		assertEquals(900, response.getBody().expiresIn());
 		assertEquals("refresh-token", response.getBody().refreshToken());
 		assertEquals(2_592_000, response.getBody().refreshExpiresIn());
-		verify(loginAttempts).reset("teacher@example.org");
+		verify(loginAttempts).reset("teacher@example.org", Optional.empty());
 	}
 }

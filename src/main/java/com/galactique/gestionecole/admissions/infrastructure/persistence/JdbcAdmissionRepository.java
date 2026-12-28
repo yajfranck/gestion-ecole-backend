@@ -125,6 +125,14 @@ public class JdbcAdmissionRepository implements AdmissionRepository {
 	}
 
 	@Override
+	public long sumDocumentSizes(UUID guardianId) {
+		return jdbc.queryForObject("""
+			SELECT COALESCE(SUM(d.file_size), 0) FROM admission_documents d JOIN admission_requests r ON r.id = d.request_id
+			WHERE r.guardian_id = :guardian
+			""", new MapSqlParameterSource("guardian", guardianId), Long.class);
+	}
+
+	@Override
 	public int countInProgress(UUID guardianId) {
 		return (int) count(" FROM admission_requests WHERE guardian_id = :guardian AND" + IN_PROGRESS,
 			new MapSqlParameterSource("guardian", guardianId));

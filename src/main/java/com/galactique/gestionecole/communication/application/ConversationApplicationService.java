@@ -4,9 +4,11 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -80,12 +82,18 @@ public class ConversationApplicationService {
 		} else {
 			participants = requireParticipants(establishmentId, command, member);
 		}
+		ConversationViewer viewer = viewer(member);
+		var sent = replayedStart(conversations, viewer, command.clientMessageId(), subject, body,
+			withGuardian ? command.studentId() : null, withGuardian ? command.guardianId() : null);
+		if (sent.isPresent()) {
+			return sent.get();
+		}
 		UUID id = UUID.randomUUID();
 		Instant now = clock.instant();
 		conversations.insert(id, establishmentId, command.kind(), subject, withGuardian ? command.studentId() : null,
 			withGuardian ? command.guardianId() : null, participants, now);
-		conversations.insertMessage(id, UUID.randomUUID(), member.userAccountId(), name(member), true, body, now);
-		return find(viewer(member), id);
+		insertMessage(conversations, viewer, id, UUID.randomUUID(), command.clientMessageId(), name(member), body, now);
+		return find(viewer, id);
 	}
 
 	@Transactional(readOnly = true)
@@ -98,17 +106,21 @@ public class ConversationApplicationService {
 	}
 
 	@Transactional
-	public ConversationMessage reply(UUID establishmentId, UUID conversationId, String body, String username) {
+	public ConversationMessage reply(UUID establishmentId, UUID conversationId, String body, UUID clientMessageId, String username) {
 		Employee member = requireMember(establishmentId, username);
 		ConversationViewer viewer = viewer(member);
 		String text = CommunicationInput.required(body, "body", MAX_BODY);
+		var sent = replayedReply(conversations, viewer, conversationId, clientMessageId, text);
+		if (sent.isPresent()) {
+			return sent.get();
+		}
 		Conversation conversation = lockOpen(viewer, conversationId);
 		if (conversation.kind() == ConversationKind.SCHOOL_GUARDIAN && !conversations.isReachableGuardian(establishmentId,
 			conversation.guardianId(), conversation.studentId())) {
 			throw new CommunicationConflictException("CONVERSATION_GUARDIAN_UNREACHABLE",
 				"The guardian no longer has access to this student");
 		}
-		return append(viewer, conversationId, name(member), text);
+		return append(conversations, viewer, conversationId, clientMessageId, name(member), text, clock.instant());
 	}
 
 	@Transactional
@@ -131,10 +143,6 @@ public class ConversationApplicationService {
 		return lockOpen(conversations, viewer, conversationId);
 	}
 
-	private ConversationMessage append(ConversationViewer viewer, UUID conversationId, String senderName, String body) {
-		return append(conversations, viewer, conversationId, senderName, body, clock.instant());
-	}
-
 	/** L'accès est contrôlé avant de verrouiller, puis l'état est relu sous le verrou. */
 	static Conversation lockOpen(ConversationRepository conversations, ConversationViewer viewer, UUID conversationId) {
 		find(conversations, viewer, conversationId);
@@ -146,11 +154,62 @@ public class ConversationApplicationService {
 		return conversation;
 	}
 
-	/** Répondre vaut lecture des messages précédents. */
+	/** Réponse déjà enregistrée par un envoi précédent du même message, même si la conversation a été fermée depuis. */
+	static Optional<ConversationMessage> replayedReply(ConversationRepository conversations, ConversationViewer viewer,
+		UUID conversationId, UUID clientMessageId, String body) {
+		if (clientMessageId == null) {
+			return Optional.empty();
+		}
+		find(conversations, viewer, conversationId);
+		return conversations.findSent(viewer.accountId(), clientMessageId).map(sent -> {
+			if (!sent.conversationId().equals(conversationId) || !sent.body().equals(body)) {
+				throw reusedClientMessageId();
+			}
+			return conversations.findMessage(viewer, conversationId, sent.id()).orElseThrow(CommunicationNotFoundException::new);
+		});
+	}
+
+	/** Conversation déjà ouverte par un envoi précédent du même premier message. */
+	static Optional<Conversation> replayedStart(ConversationRepository conversations, ConversationViewer viewer,
+		UUID clientMessageId, String subject, String body, UUID studentId, UUID guardianId) {
+		if (clientMessageId == null) {
+			return Optional.empty();
+		}
+		return conversations.findSent(viewer.accountId(), clientMessageId).map(sent -> {
+			Conversation conversation = conversations.find(viewer, sent.conversationId())
+				.orElseThrow(ConversationApplicationService::reusedClientMessageId);
+			if (!sent.body().equals(body) || !conversation.subject().equals(subject)
+				|| !Objects.equals(conversation.studentId(), studentId) || !Objects.equals(conversation.guardianId(), guardianId)) {
+				throw reusedClientMessageId();
+			}
+			return conversation;
+		});
+	}
+
+	private static CommunicationConflictException reusedClientMessageId() {
+		return new CommunicationConflictException("CLIENT_MESSAGE_ID_REUSED", "This message identifier was already used");
+	}
+
+	static void insertMessage(ConversationRepository conversations, ConversationViewer viewer, UUID conversationId, UUID messageId,
+		UUID clientMessageId, String senderName, String body, Instant now) {
+		try {
+			conversations.insertMessage(conversationId, messageId, clientMessageId, viewer.accountId(), senderName,
+				viewer.fromSchool(), body, now);
+		} catch (DuplicateKeyException exception) {
+			// Deux envois simultanés du même message : le premier est enregistré.
+			throw reusedClientMessageId();
+		}
+	}
+
+	/** Répondre vaut lecture des messages précédents. La conversation est verrouillée. */
 	static ConversationMessage append(ConversationRepository conversations, ConversationViewer viewer, UUID conversationId,
-		String senderName, String body, Instant now) {
+		UUID clientMessageId, String senderName, String body, Instant now) {
+		var sent = replayedReply(conversations, viewer, conversationId, clientMessageId, body);
+		if (sent.isPresent()) {
+			return sent.get();
+		}
 		UUID messageId = UUID.randomUUID();
-		conversations.insertMessage(conversationId, messageId, viewer.accountId(), senderName, viewer.fromSchool(), body, now);
+		insertMessage(conversations, viewer, conversationId, messageId, clientMessageId, senderName, body, now);
 		conversations.markRead(conversationId, viewer.accountId());
 		return conversations.findMessage(viewer, conversationId, messageId).orElseThrow(CommunicationNotFoundException::new);
 	}

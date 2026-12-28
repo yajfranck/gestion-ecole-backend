@@ -48,10 +48,13 @@ public class GuardianExceptionHandler {
 		return ResponseEntity.status(HttpStatus.CONFLICT).body(detail);
 	}
 
-	/** L’opération est annulée : un lien d’invitation déjà reçu reste valable. */
+	/** La fiche est enregistrée et un lien déjà reçu reste valable : seule l'invitation est à renvoyer. */
 	@ExceptionHandler(MailException.class)
 	ResponseEntity<ProblemDetail> handleMailFailure() {
-		return problem(HttpStatus.SERVICE_UNAVAILABLE, "Invitation email could not be sent");
+		var detail = ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE,
+			"The record was saved but the invitation email could not be sent");
+		detail.setProperty("code", "INVITATION_NOT_SENT");
+		return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(detail);
 	}
 
 	@ExceptionHandler(InvalidGuardianInvitationException.class)

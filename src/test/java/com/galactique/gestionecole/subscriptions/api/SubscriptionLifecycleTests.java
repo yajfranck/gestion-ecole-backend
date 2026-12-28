@@ -195,6 +195,62 @@ class SubscriptionLifecycleTests extends SubscriptionTestSupport {
 	}
 
 	@Test
+	void aPaymentIsRecordedOncePerIdempotencyKey() throws Exception {
+		String id = subscribe(world.school(), null, "");
+		String invoice = lastInvoice(id);
+		for (String key : new String[] {null, " ", "k".repeat(101)}) {
+			pay(invoice, "100", key).andExpect(status().isBadRequest());
+		}
+		String key = "k".repeat(64) + UUID.randomUUID();
+		String first = pay(invoice, "100", key).andExpect(status().isCreated()).andExpect(jsonPath("$.balance").value(0))
+			.andReturn().getResponse().getContentAsString();
+		int events = events(id);
+		// Le solde est nul : le rejeu passe avant le contrôle de surpaiement.
+		assertEquals(first, pay(invoice, "100.00", key).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+		assertEquals(events, events(id));
+		String today = clock.today().toString();
+		for (String changed : new String[] {
+			"{\"amount\":99,\"method\":\"BANK_TRANSFER\",\"reference\":\"R1\",\"paidOn\":\"" + today + "\"}",
+			"{\"amount\":100,\"method\":\"CASH\",\"reference\":\"R1\",\"paidOn\":\"" + today + "\"}",
+			"{\"amount\":100,\"method\":\"BANK_TRANSFER\",\"paidOn\":\"" + today + "\"}",
+			"{\"amount\":100,\"method\":\"BANK_TRANSFER\",\"reference\":\"R1\",\"paidOn\":\"" + clock.today().minusDays(1) + "\"}"}) {
+			pay(invoice, changed, key, ADMIN).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSED"));
+		}
+		String other = lastInvoice(subscribe(world.school(), null, ""));
+		pay(other, "100", key).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSED"));
+		assertEquals(1, payments(invoice) + payments(other));
+
+		// Après annulation, la même clé ne recrée pas le paiement ; une nouvelle clé le permet.
+		admin("/payments/" + JsonPath.read(first, "$.payments[0].id") + "/reversal", reason()).andExpect(status().isOk());
+		pay(invoice, "100", key).andExpect(status().isCreated()).andExpect(jsonPath("$.balance").value(100)).andExpect(jsonPath("$.payments", hasSize(1)));
+		pay(invoice, "100").andExpect(status().isCreated()).andExpect(jsonPath("$.payments", hasSize(2)));
+	}
+
+	@Test
+	void concurrentRequestsWithTheSameKeyRecordASinglePayment() throws Exception {
+		try (var pool = Executors.newFixedThreadPool(2)) {
+			String invoice = lastInvoice(subscribe(world.school(), null, ""));
+			var replayed = pool.invokeAll(java.util.Collections.nCopies(2, (Callable<Integer>) () -> pay(invoice, "40", "same-invoice").andReturn().getResponse().getStatus()));
+			assertEquals(java.util.List.of(201, 201), java.util.List.of(replayed.get(0).get(), replayed.get(1).get()));
+			assertEquals(1, payments(invoice));
+
+			for (int round = 0; round < 5; round++) {
+				String key = "two-invoices-" + round;
+				String left = lastInvoice(subscribe(world.school(), null, ""));
+				String right = lastInvoice(subscribe(world.school(), null, ""));
+				var statuses = pool.invokeAll(java.util.stream.Stream.of(left, right)
+					.<Callable<Integer>>map(item -> () -> pay(item, "40", key).andReturn().getResponse().getStatus()).toList());
+				assertEquals(java.util.Set.of(201, 409), java.util.Set.of(statuses.get(0).get(), statuses.get(1).get()));
+				assertEquals(1, payments(left) + payments(right));
+			}
+		}
+	}
+
+	private int payments(String invoice) {
+		return jdbc.queryForObject("SELECT COUNT(*) FROM saas_payments WHERE invoice_id = ?", Integer.class, UUID.fromString(invoice));
+	}
+
+	@Test
 	void platformOperationsRequireTheirPermissionAndThePlatformScope() throws Exception {
 		School school = world.school();
 		Person employee = world.employee(school);
@@ -205,12 +261,12 @@ class SubscriptionLifecycleTests extends SubscriptionTestSupport {
 			world.send(get(path), ADMIN, null, PLATFORM).andExpect(status().isOk());
 		}
 		world.send(get("/api/v1/admin/subscriptions?status=PENDING_PAYMENT&size=100"), ADMIN, null, PLATFORM).andExpect(jsonPath("$.content[*].id", hasItem(id)));
-		world.send(post("/api/v1/admin/invoices/" + lastInvoice(id) + "/payments"), employee.email(), "{\"amount\":100,\"method\":\"CASH\",\"paidOn\":\"" + clock.today() + "\"}", PLATFORM)
+		pay(lastInvoice(id), "{\"amount\":100,\"method\":\"CASH\",\"paidOn\":\"" + clock.today() + "\"}", "foreign-operator", employee.email())
 			.andExpect(status().isForbidden());
 		world.send(get(school.url() + "/subscription"), employee.email(), null, "can_subscription_read").andExpect(status().isOk());
 		world.send(get(world.school().url() + "/subscription"), employee.email(), null, "can_subscription_read").andExpect(status().isForbidden());
 		pay(lastInvoice(id), "0.001").andExpect(status().isBadRequest());
-		admin("/invoices/" + lastInvoice(id) + "/payments", "{\"amount\":1,\"method\":\"CASH\",\"paidOn\":\"" + clock.today().plusDays(1) + "\"}").andExpect(status().isBadRequest());
+		pay(lastInvoice(id), "{\"amount\":1,\"method\":\"CASH\",\"paidOn\":\"" + clock.today().plusDays(1) + "\"}", "future", ADMIN).andExpect(status().isBadRequest());
 		assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM security_role_permissions rp JOIN security_roles r ON r.id = rp.role_id JOIN security_permissions p ON p.id = rp.permission_id "
 			+ "WHERE r.code <> 'ADMIN' AND p.code IN ('can_subscription_read_all','can_subscription_create','can_subscription_update','can_saas_invoice_create','can_saas_payment_record')", Integer.class));
 	}

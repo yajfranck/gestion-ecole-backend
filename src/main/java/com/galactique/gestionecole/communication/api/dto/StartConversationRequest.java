@@ -7,9 +7,9 @@ import com.galactique.gestionecole.communication.application.StartConversationCo
 import com.galactique.gestionecole.communication.domain.ConversationKind;
 
 public record StartConversationRequest(ConversationKind kind, String subject, String body, UUID studentId, UUID guardianId,
-	List<UUID> employeeIds) {
+	List<UUID> employeeIds, UUID clientMessageId) {
 	public StartConversationCommand toCommand() {
-		return new StartConversationCommand(kind, subject, body, studentId, guardianId, employeeIds);
+		return new StartConversationCommand(kind, subject, body, studentId, guardianId, employeeIds, clientMessageId);
 	}
 
 	/** Le contenu ne doit apparaître dans aucun log. */

@@ -15,6 +15,7 @@ import com.galactique.gestionecole.employees.application.InvalidEmployeeInvitati
 import com.galactique.gestionecole.employees.application.InvalidEmployeeRolesException;
 import com.galactique.gestionecole.establishments.application.EstablishmentConflictException;
 import com.galactique.gestionecole.establishments.application.EstablishmentNotFoundException;
+import com.galactique.gestionecole.security.application.PermissionNotHeldException;
 
 @RestControllerAdvice(basePackages = {
 	"com.galactique.gestionecole.employees.api",
@@ -62,9 +63,20 @@ public class EmployeeExceptionHandler {
 		return problem(HttpStatus.CONFLICT, "A record with the same unique value already exists");
 	}
 
+	/** La fiche est enregistrée et un lien déjà reçu reste valable : seule l'invitation est à renvoyer. */
 	@ExceptionHandler(MailException.class)
 	ResponseEntity<ProblemDetail> handleMailFailure() {
-		return problem(HttpStatus.SERVICE_UNAVAILABLE, "Invitation email could not be sent");
+		var detail = ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE,
+			"The record was saved but the invitation email could not be sent");
+		detail.setProperty("code", "INVITATION_NOT_SENT");
+		return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(detail);
+	}
+
+	@ExceptionHandler(PermissionNotHeldException.class)
+	ResponseEntity<ProblemDetail> handlePermissionNotHeld(PermissionNotHeldException exception) {
+		var detail = ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, exception.getMessage());
+		detail.setProperty("code", PermissionNotHeldException.CODE);
+		return ResponseEntity.status(HttpStatus.FORBIDDEN).body(detail);
 	}
 
 	private ResponseEntity<ProblemDetail> problem(HttpStatus status, String detail) {

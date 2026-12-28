@@ -85,24 +85,21 @@ public class EnrollmentApplicationService {
 		} catch (SchoolCatalogAccessDeniedException exception) {
 			throw new EnrollmentAccessDeniedException();
 		}
-		List<Student> students = new java.util.ArrayList<>();
-		for (Enrollment enrollment : enrollmentRepository.findAllByEstablishmentIdAndAcademicYearId(
-			establishmentId, academicYearId)) {
-			if (!enrollment.active() || !enrollment.schoolClassId().equals(schoolClassId)) {
-				continue;
-			}
-			if (classroomId != null && !classroomId.equals(enrollment.classroomId())) {
-				continue;
-			}
-			try {
-				students.add(studentApplicationService.findById(establishmentId, enrollment.studentId(), actor));
-			} catch (StudentNotFoundException ignored) {
-				continue;
-			} catch (StudentAccessDeniedException exception) {
-				throw new EnrollmentAccessDeniedException();
-			}
+		List<UUID> studentIds = enrollmentRepository.findActiveByClass(establishmentId, academicYearId, schoolClassId, classroomId)
+			.stream().map(Enrollment::studentId).toList();
+		if (studentIds.isEmpty()) {
+			return List.of();
 		}
-		return List.copyOf(students);
+		try {
+			var students = studentApplicationService.findActiveByIds(establishmentId, studentIds, actor).stream()
+				.collect(java.util.stream.Collectors.toMap(Student::id, java.util.function.Function.identity()));
+			// Ordre des inscriptions ; un élève archivé reste absent de la liste.
+			return studentIds.stream().map(students::get).filter(java.util.Objects::nonNull).toList();
+		} catch (StudentNotFoundException exception) {
+			return List.of();
+		} catch (StudentAccessDeniedException exception) {
+			throw new EnrollmentAccessDeniedException();
+		}
 	}
 
 	/** Élèves actifs d’une classe, recherchés et paginés par la base. */

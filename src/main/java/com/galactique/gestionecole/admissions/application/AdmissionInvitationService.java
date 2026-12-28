@@ -4,12 +4,12 @@ import java.util.List;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.galactique.gestionecole.admissions.domain.Admission;
 import com.galactique.gestionecole.admissions.domain.AdmissionRepository;
 import com.galactique.gestionecole.admissions.domain.AdmissionStatus;
+import com.galactique.gestionecole.shared.mail.AfterCommitMail;
 import com.galactique.gestionecole.tuition.application.FirstRequiredFeeService;
 import com.galactique.gestionecole.tuition.application.FirstRequiredFeeService.RequiredFee;
 
@@ -19,8 +19,11 @@ public class AdmissionInvitationService {
 	private final AdmissionRepository admissions;
 	private final AdmissionMailer mailer;
 	private final FirstRequiredFeeService fees;
+	private final AfterCommitMail mail;
 
-	public AdmissionInvitationService(AdmissionRepository admissions, AdmissionMailer mailer, FirstRequiredFeeService fees) {
+	public AdmissionInvitationService(AdmissionRepository admissions, AdmissionMailer mailer, FirstRequiredFeeService fees,
+		AfterCommitMail mail) {
+		this.mail = mail;
 		this.admissions = admissions;
 		this.mailer = mailer;
 		this.fees = fees;
@@ -55,14 +58,23 @@ public class AdmissionInvitationService {
 	@Transactional
 	public void invite(Admission admission, String decidedBy) {
 		admissions.updateStatus(admission.id(), AdmissionStatus.INVITED, null, admission.submittedAt(), admission.decidedAt(), decidedBy);
-		mailer.sendInvitation(admission);
+		mail.send(() -> mailer.sendInvitation(admission), () -> { }, () -> restore(admission, AdmissionStatus.INVITED));
 	}
 
-	/** Transaction distincte du versement, déjà validé : un échec d'envoi laisse la demande en attente, à relancer par l'école. */
-	@Transactional(propagation = Propagation.REQUIRES_NEW)
+	/** Le versement est déjà validé : un échec d'envoi laisse la demande en attente, à relancer par l'école. */
 	public void inviteAfterPayment(UUID studentId) {
-		admissions.findAwaitingPayment(studentId).flatMap(item -> admissions.findByIdForUpdate(item.id()))
-			.filter(item -> item.status() == AdmissionStatus.AWAITING_PAYMENT).ifPresent(this::inviteIfPaid);
+		mail.execute(() -> {
+			admissions.findAwaitingPayment(studentId).flatMap(item -> admissions.findByIdForUpdate(item.id()))
+				.filter(item -> item.status() == AdmissionStatus.AWAITING_PAYMENT).ifPresent(this::inviteIfPaid);
+			return null;
+		});
+	}
+
+	/** E-mail non parti : la demande retrouve son état, sauf si elle a encore changé entre-temps. */
+	void restore(Admission previous, AdmissionStatus failed) {
+		admissions.findByIdForUpdate(previous.id()).filter(item -> item.status() == failed)
+			.ifPresent(item -> admissions.updateStatus(previous.id(), previous.status(), previous.schoolMessage(),
+				previous.submittedAt(), previous.decidedAt(), null));
 	}
 
 	private List<RequiredFee> find(Admission admission) {

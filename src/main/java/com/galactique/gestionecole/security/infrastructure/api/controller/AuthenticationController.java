@@ -24,8 +24,10 @@ import com.galactique.gestionecole.security.infrastructure.jwt.IssuedTokenPair;
 import com.galactique.gestionecole.security.infrastructure.jwt.JwtToken;
 import com.galactique.gestionecole.security.infrastructure.jwt.RefreshTokenService;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
-import com.galactique.gestionecole.security.infrastructure.security.LoginAttemptLimiter;
+import com.galactique.gestionecole.security.infrastructure.security.ClientAddress;
+import com.galactique.gestionecole.security.infrastructure.security.LoginGuard;
 
 @RestController
 @RequestMapping("/api/v1")
@@ -35,10 +37,10 @@ public class AuthenticationController {
 	private final AuthenticationManager authenticationManager;
 	private final RefreshTokenService refreshTokenService;
 	private final AuthorizationResolver authorizations;
-	private final LoginAttemptLimiter loginAttempts;
+	private final LoginGuard loginAttempts;
 
 	public AuthenticationController(AuthenticationManager authenticationManager, RefreshTokenService refreshTokenService,
-		AuthorizationResolver authorizations, LoginAttemptLimiter loginAttempts) {
+		AuthorizationResolver authorizations, LoginGuard loginAttempts) {
 		this.authenticationManager = authenticationManager;
 		this.refreshTokenService = refreshTokenService;
 		this.authorizations = authorizations;
@@ -47,10 +49,11 @@ public class AuthenticationController {
 
 	/** Authentifie un utilisateur et émet une paire de jetons. */
 	@PostMapping("/login")
-	public ResponseEntity<TokenResponse> login(@Valid @RequestBody LoginRequest request) {
+	public ResponseEntity<TokenResponse> login(@Valid @RequestBody LoginRequest request, HttpServletRequest http) {
 		String safeLogin = request.login().replaceAll("\\p{Cntrl}", "?");
 		logger.debug("Login attempt for identifier '{}'", safeLogin);
-		var blockedFor = loginAttempts.blockedFor(request.login());
+		var address = ClientAddress.of(http);
+		var blockedFor = loginAttempts.blockedFor(request.login(), address);
 		if (blockedFor.isPresent()) {
 			AuditRequestContext.describe("LOGIN_BLOCKED", null);
 			logger.warn("Login temporarily blocked after repeated failures");
@@ -62,13 +65,13 @@ public class AuthenticationController {
 			Authentication authentication = authenticationManager.authenticate(
 				UsernamePasswordAuthenticationToken.unauthenticated(request.login(), request.password()));
 			IssuedTokenPair tokenPair = refreshTokenService.issueFor(authentication);
-			loginAttempts.reset(request.login());
+			loginAttempts.reset(request.login(), address);
 			AuditRequestContext.describe("LOGIN_SUCCEEDED", tokenPair.username());
 			logger.debug("Login succeeded for identifier '{}'", safeLogin);
 			return ResponseEntity.ok(toResponse(tokenPair));
 		} catch (AuthenticationException exception) {
 			AuditRequestContext.describe("LOGIN_FAILED", null);
-			loginAttempts.recordFailure(request.login());
+			loginAttempts.recordFailure(request.login(), address);
 			logger.warn("Login rejected ({})", exception.getClass().getSimpleName());
 			logger.debug("Login rejected for identifier '{}'", safeLogin);
 			return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();

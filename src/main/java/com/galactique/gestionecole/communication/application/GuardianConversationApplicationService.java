@@ -50,7 +50,8 @@ public class GuardianConversationApplicationService {
 	}
 
 	@Transactional
-	public Conversation start(UUID establishmentId, UUID studentId, String subject, String body, String username) {
+	public Conversation start(UUID establishmentId, UUID studentId, String subject, String body, UUID clientMessageId,
+		String username) {
 		if (establishmentId == null || studentId == null) {
 			throw new CommunicationValidationException("establishmentId and studentId are required");
 		}
@@ -71,10 +72,16 @@ public class GuardianConversationApplicationService {
 		}
 		subscriptionAccess.requireWritable(establishmentId);
 		Guardian guardian = guardian(viewer);
+		var sent = ConversationApplicationService.replayedStart(conversations, viewer, clientMessageId, title, text, studentId,
+			guardian.id());
+		if (sent.isPresent()) {
+			return sent.get();
+		}
 		UUID id = UUID.randomUUID();
 		Instant now = clock.instant();
 		conversations.insert(id, establishmentId, ConversationKind.SCHOOL_GUARDIAN, title, studentId, guardian.id(), List.of(), now);
-		conversations.insertMessage(id, UUID.randomUUID(), viewer.accountId(), name(guardian), false, text, now);
+		ConversationApplicationService.insertMessage(conversations, viewer, id, UUID.randomUUID(), clientMessageId, name(guardian),
+			text, now);
 		return ConversationApplicationService.find(conversations, viewer, id);
 	}
 
@@ -87,13 +94,17 @@ public class GuardianConversationApplicationService {
 	}
 
 	@Transactional
-	public ConversationMessage reply(UUID conversationId, String body, String username) {
+	public ConversationMessage reply(UUID conversationId, String body, UUID clientMessageId, String username) {
 		String text = CommunicationInput.required(body, "body", ConversationApplicationService.MAX_BODY);
 		ConversationViewer viewer = scopes.guardianViewer(username);
 		requireWritable(viewer, conversationId);
+		var sent = ConversationApplicationService.replayedReply(conversations, viewer, conversationId, clientMessageId, text);
+		if (sent.isPresent()) {
+			return sent.get();
+		}
 		ConversationApplicationService.lockOpen(conversations, viewer, conversationId);
-		return ConversationApplicationService.append(conversations, viewer, conversationId, name(guardian(viewer)), text,
-			clock.instant());
+		return ConversationApplicationService.append(conversations, viewer, conversationId, clientMessageId, name(guardian(viewer)),
+			text, clock.instant());
 	}
 
 	@Transactional

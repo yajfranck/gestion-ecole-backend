@@ -24,6 +24,9 @@ public interface EnrollmentRepository {
 	List<Enrollment> findAllByEstablishmentIdAndAcademicYearIdAndSchoolClassId(
 		UUID establishmentId, UUID academicYearId, UUID schoolClassId);
 
+	/** Inscriptions actives d’une classe, dans l’ordre de création ; {@code classroomId} nul ne filtre pas la salle. */
+	List<Enrollment> findActiveByClass(UUID establishmentId, UUID academicYearId, UUID schoolClassId, UUID classroomId);
+
 	/** L’inscription active de l’élève pour l’année, à défaut la dernière annulée. */
 	java.util.Optional<Enrollment> findByEstablishmentIdAndAcademicYearIdAndStudentId(
 		UUID establishmentId, UUID academicYearId, UUID studentId);

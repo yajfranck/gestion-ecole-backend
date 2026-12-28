@@ -1,6 +1,8 @@
 package com.galactique.gestionecole.communication.api.dto;
 
-public record SendMessageRequest(String body) {
+import java.util.UUID;
+
+public record SendMessageRequest(String body, UUID clientMessageId) {
 	/** Le contenu ne doit apparaître dans aucun log. */
 	@Override
 	public String toString() {

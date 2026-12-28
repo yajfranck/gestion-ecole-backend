@@ -218,14 +218,24 @@ public class JdbcSubscriptionRepository implements SubscriptionRepository {
 	}
 
 	@Override
-	public void insertPayment(SaasPayment payment) {
+	public Optional<SaasPayment> findPaymentByIdempotencyKey(String idempotencyKey) {
+		return first(jdbc.query("""
+			SELECT p.*, r.reversed_at, r.reason AS reversal_reason FROM saas_payments p
+			LEFT JOIN saas_payment_reversals r ON r.payment_id = p.id WHERE p.idempotency_key = :key
+			""", Map.of("key", idempotencyKey), (rs, row) -> payment(rs)));
+	}
+
+	@Override
+	public void insertPayment(SaasPayment payment, String idempotencyKey) {
 		jdbc.update("""
-			INSERT INTO saas_payments (id, invoice_id, amount, payment_method, reference, paid_on, recorded_by, recorded_at)
-			VALUES (:id, :invoice, :amount, :method, :reference, :paid, :actor, :at)
+			INSERT INTO saas_payments (id, invoice_id, amount, payment_method, reference, paid_on, recorded_by, recorded_at,
+				idempotency_key)
+			VALUES (:id, :invoice, :amount, :method, :reference, :paid, :actor, :at, :key)
 			""", new MapSqlParameterSource("id", payment.id()).addValue("invoice", payment.invoiceId())
 			.addValue("amount", payment.amount()).addValue("method", payment.method().name())
 			.addValue("reference", payment.reference()).addValue("paid", payment.paidOn())
-			.addValue("actor", payment.recordedBy()).addValue("at", utc(payment.recordedAt())));
+			.addValue("actor", payment.recordedBy()).addValue("at", utc(payment.recordedAt()))
+			.addValue("key", idempotencyKey));
 	}
 
 	@Override

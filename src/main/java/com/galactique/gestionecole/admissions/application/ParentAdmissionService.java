@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,9 +38,12 @@ public class ParentAdmissionService {
 	private final SchoolClassRepository classes;
 	private final AdmissionInvitationService invitations;
 	private final Clock clock;
+	private final long maxStorageBytes;
 
 	public ParentAdmissionService(AdmissionRepository admissions, AdmissionFiles files, UserAccountRepository accounts,
-		GuardianRepository guardians, SchoolClassRepository classes, AdmissionInvitationService invitations, Clock clock) {
+		GuardianRepository guardians, SchoolClassRepository classes, AdmissionInvitationService invitations, Clock clock,
+		@Value("${app.admissions.max-storage-per-account-bytes}") long maxStorageBytes) {
+		this.maxStorageBytes = maxStorageBytes;
 		this.admissions = admissions;
 		this.files = files;
 		this.accounts = accounts;
@@ -101,6 +105,11 @@ public class ParentAdmissionService {
 			.orElseThrow(() -> new AdmissionException(Reason.DOCUMENT_TYPE_UNKNOWN, "This document is not part of the admission file"));
 		if (admissions.findDocuments(id).stream().filter(item -> item.documentTypeId().equals(documentTypeId)).count() >= MAX_FILES_PER_TYPE) {
 			throw new AdmissionException(Reason.TOO_MANY_DOCUMENTS, "Too many files for this document");
+		}
+		// Le verrou évite que des envois simultanés dépassent ensemble le plafond.
+		admissions.lockGuardian(admission.guardianId());
+		if (admissions.sumDocumentSizes(admission.guardianId()) + bytes.length > maxStorageBytes) {
+			throw new AdmissionException(Reason.STORAGE_LIMIT, "The storage limit for this account has been reached");
 		}
 		var stored = files.store(bytes, fileName, mediaType);
 		var document = new AdmissionDocument(UUID.randomUUID(), id, type.id(), type.label(), stored.fileName(), stored.mediaType(),

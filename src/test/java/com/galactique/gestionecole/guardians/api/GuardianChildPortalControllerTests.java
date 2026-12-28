@@ -62,6 +62,9 @@ class GuardianChildPortalControllerTests {
 	private final EmployeeApplicationService employeeApplicationService;
 	private final LicenseApplicationService licenseApplicationService;
 
+	@Autowired
+	private org.springframework.context.ApplicationContext context;
+
 	@MockitoBean
 	private JavaMailSender mailSender;
 
@@ -168,6 +171,47 @@ class GuardianChildPortalControllerTests {
 			+ "/school-years/" + academicYearId + "/attendance?from=2026-02-01&to=2026-02-28")
 			.header("Authorization", bearer(parentToken)))
 			.andExpect(status().isNotFound());
+	}
+
+	@Test
+	void aCancelledEnrollmentClosesTheClassContentButKeepsFinancialAndAttendanceHistory() throws Exception {
+		var world = new com.galactique.gestionecole.support.SchoolWorld(context);
+		var school = world.school();
+		UUID child = world.student(school);
+		var parent = world.guardian(child);
+		String staff = school.yearUrl() + "/classes/" + school.classId() + "/learning-content";
+		String contentId = JsonPath.read(world.send(post(staff), "admin-tech", "{\"type\":\"LESSON\",\"title\":\"Fractions\",\"subjectId\":\""
+			+ school.subjectId() + "\"}", "can_learning_content_create").andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+		String attachmentId = JsonPath.read(mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+			.multipart(staff + "/" + contentId + "/attachments")
+			.file(new org.springframework.mock.web.MockMultipartFile("file", "cours.txt", "text/plain", "Cours".getBytes()))
+			.with(admin("can_learning_content_update"))).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+		world.send(post(staff + "/" + contentId + "/publish"), "admin-tech", null, "can_learning_content_publish").andExpect(status().isOk());
+
+		String portal = school.url() + "/guardians/me/children/" + child + "/school-years/" + school.yearId();
+		String learning = portal + "/learning-content";
+		List<String> learningUrls = List.of(learning, learning + "/" + contentId, learning + "/" + contentId + "/attachments",
+			learning + "/" + contentId + "/attachments/" + attachmentId);
+		for (String url : learningUrls) {
+			world.send(get(url), parent.email(), null, "can_guardian_read_children").andExpect(status().isOk());
+		}
+		var enrollments = world.bean(com.galactique.gestionecole.enrollments.domain.EnrollmentRepository.class);
+		enrollments.cancel(enrollments.findByEstablishmentIdAndAcademicYearIdAndStudentId(school.id(), school.yearId(), child).orElseThrow(),
+			java.time.Instant.now(), "admin-tech", "Départ");
+
+		String unenrolled = world.send(get(learning.replace(school.yearId().toString(), UUID.randomUUID().toString())), parent.email(), null,
+			"can_guardian_read_children").andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString();
+		for (String url : learningUrls) {
+			String refused = world.send(get(url), parent.email(), null, "can_guardian_read_children").andExpect(status().isNotFound())
+				.andReturn().getResponse().getContentAsString();
+			org.junit.jupiter.api.Assertions.assertEquals(JsonPath.<String>read(unenrolled, "$.detail"), JsonPath.<String>read(refused, "$.detail"));
+		}
+		for (String url : List.of("/summary", "/tuition-fees", "/attendance?from=2026-02-01&to=2026-02-28")) {
+			world.send(get(portal + url), parent.email(), null, "can_guardian_read_children").andExpect(status().isOk());
+		}
+		world.enroll(school, child, school.classId());
+		world.send(get(learning), parent.email(), null, "can_guardian_read_children").andExpect(status().isOk())
+			.andExpect(jsonPath("$.contents", hasSize(1)));
 	}
 
 	@Test

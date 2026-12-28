@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;
@@ -39,8 +40,15 @@ public class JdbcPaymentScheduleRepository implements PaymentScheduleRepository 
     public JdbcPaymentScheduleRepository(JdbcTemplate jdbc, ObjectMapper json) {
         this.jdbc = jdbc; this.named = new NamedParameterJdbcTemplate(jdbc); this.json = json;
     }
-    private void update(String sql, Object... args) {
-        jdbc.update(sql, Arrays.stream(args).map(value -> value instanceof Instant at ? Timestamp.from(at) : value).toArray());
+    private static final int WRITE_BATCH_SIZE = 500;
+    private void update(String sql, Object... args) { jdbc.update(sql, sqlValues(args)); }
+    private <T> void updateAll(String sql, List<T> items, Function<T, Object[]> args) {
+        for (int start = 0; start < items.size(); start += WRITE_BATCH_SIZE) {
+            jdbc.batchUpdate(sql, items.subList(start, Math.min(start + WRITE_BATCH_SIZE, items.size())).stream().map(item -> sqlValues(args.apply(item))).toList());
+        }
+    }
+    private static Object[] sqlValues(Object[] args) {
+        return Arrays.stream(args).map(value -> value instanceof Instant at ? Timestamp.from(at) : value).toArray();
     }
     private static UUID uuid(ResultSet rs, String column) throws SQLException { return rs.getObject(column, UUID.class); }
     private static Instant instant(ResultSet rs, String column) throws SQLException {
@@ -95,16 +103,32 @@ public class JdbcPaymentScheduleRepository implements PaymentScheduleRepository 
                 rs.getBigDecimal("discount_amount"), rs.getBigDecimal("minimum_at_enrollment"),
                 read(rs.getString("terms_snapshot"), PaymentPlanTerms.class), rs.getString("lifecycle"), instant(rs,"created_at"), rs.getString("created_by")), school, student, charge));
     }
-    @Override public void saveSchedule(Schedule schedule) {
-        update("INSERT INTO student_payment_schedules(charge_id,establishment_id,student_id,academic_year_id,enrollment_id,plan_id,legacy,gross_amount,discount_amount,minimum_at_enrollment,terms_snapshot,lifecycle,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            schedule.chargeId(), schedule.establishmentId(), schedule.studentId(), schedule.academicYearId(), schedule.enrollmentId(),
+    private static final String INSERT_SCHEDULE = "INSERT INTO student_payment_schedules(charge_id,establishment_id,student_id,academic_year_id,enrollment_id,plan_id,legacy,gross_amount,discount_amount,minimum_at_enrollment,terms_snapshot,lifecycle,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+    @Override public void saveSchedule(Schedule schedule) { update(INSERT_SCHEDULE, scheduleValues(schedule)); }
+    @Override public void saveSchedules(List<Schedule> schedules) { updateAll(INSERT_SCHEDULE, schedules, this::scheduleValues); }
+    private Object[] scheduleValues(Schedule schedule) {
+        return new Object[] {schedule.chargeId(), schedule.establishmentId(), schedule.studentId(), schedule.academicYearId(), schedule.enrollmentId(),
             schedule.planId(), schedule.legacy(), schedule.grossAmount(), schedule.discountAmount(), schedule.minimumAtEnrollment(),
-            write(schedule.terms()), schedule.lifecycle(), schedule.createdAt(), schedule.createdBy());
+            write(schedule.terms()), schedule.lifecycle(), schedule.createdAt(), schedule.createdBy()};
     }
     @Override public void updateSchedule(UUID charge, BigDecimal discount, BigDecimal minimum, String lifecycle) {
         update("UPDATE student_payment_schedules SET discount_amount=?,minimum_at_enrollment=?,lifecycle=? WHERE charge_id=?", discount, minimum, lifecycle, charge);
     }
-    private static final String INSTALLMENTS = "SELECT i.*,c.currency,c.name AS fee_name,CONCAT(c.student_first_name,' ',c.student_last_name) AS student_name,COALESCE(a.paid,0) AS paid FROM student_payment_installments i JOIN student_fee_charges c ON c.id=i.charge_id LEFT JOIN (SELECT installment_id,SUM(net_amount) AS paid FROM tuition_net_allocations GROUP BY installment_id) a ON a.installment_id=i.id ";
+    private static final String CHARGE_SCOPE = "a.establishment_id=:school AND a.charge_id IN (:charges)";
+    /**
+     * Versements nets par échéance, même calcul que la vue tuition_net_allocations. Le périmètre est répété dans chaque
+     * agrégat : PostgreSQL ne fait pas descendre une jointure dans un GROUP BY et relirait toutes les écoles.
+     */
+    private static String paidByInstallment(String scope) {
+        return "(SELECT a.installment_id,SUM(a.amount-COALESCE(r.reversed,0)) AS paid FROM tuition_payment_allocations a"
+            + " LEFT JOIN (SELECT v.allocation_id,SUM(v.amount) AS reversed FROM tuition_allocation_reversals v"
+            + " JOIN tuition_payment_allocations a ON a.id=v.allocation_id WHERE " + scope + " GROUP BY v.allocation_id) r ON r.allocation_id=a.id"
+            + " WHERE " + scope + " GROUP BY a.installment_id)";
+    }
+    private static String installmentsSql(String scope) {
+        return "SELECT i.*,c.currency,c.name AS fee_name,CONCAT(c.student_first_name,' ',c.student_last_name) AS student_name,COALESCE(a.paid,0) AS paid"
+            + " FROM student_payment_installments i JOIN student_fee_charges c ON c.id=i.charge_id LEFT JOIN " + paidByInstallment(scope) + " a ON a.installment_id=i.id ";
+    }
     private final RowMapper<Installment> installmentMapper = (rs, row) -> new Installment(uuid(rs,"id"), uuid(rs,"charge_id"),
         uuid(rs,"establishment_id"), uuid(rs,"student_id"), rs.getInt("installment_order"), rs.getString("label"),
         rs.getBigDecimal("original_amount"), rs.getBigDecimal("amount"), rs.getBigDecimal("paid"),
@@ -112,7 +136,9 @@ public class JdbcPaymentScheduleRepository implements PaymentScheduleRepository 
         rs.getBoolean("is_deposit"), read(rs.getString("date_rule_json"), PaymentPlanTerms.DateRule.class), rs.getString("lifecycle"),
         rs.getBoolean("deferred"), instant(rs,"settled_at"), instant(rs,"created_at"), rs.getString("currency"), rs.getString("fee_name"), rs.getString("student_name"));
     @Override public List<Installment> installments(UUID school, UUID student, UUID charge) {
-        return jdbc.query(INSTALLMENTS + "WHERE i.establishment_id=? AND i.student_id=? AND i.charge_id=? ORDER BY i.installment_order,i.created_at,i.id", installmentMapper, school, student, charge);
+        return named.query(installmentsSql(CHARGE_SCOPE + " AND a.student_id=:student")
+            + "WHERE i.establishment_id=:school AND i.student_id=:student AND i.charge_id IN (:charges) ORDER BY i.installment_order,i.created_at,i.id",
+            new MapSqlParameterSource("school", school).addValue("student", student).addValue("charges", List.of(charge)), installmentMapper);
     }
     private void eachCharge(String sql, UUID school, Collection<UUID> charges, Map<String, Object> extra, RowCallbackHandler handler) {
         for (var ids : IdBatches.of(charges)) {
@@ -121,7 +147,12 @@ public class JdbcPaymentScheduleRepository implements PaymentScheduleRepository 
     }
     @Override public Map<UUID, BigDecimal> paidByCharge(UUID school, Collection<UUID> charges) {
         Map<UUID, BigDecimal> result = new HashMap<>();
-        eachCharge("SELECT charge_id,SUM(net_amount) AS paid FROM tuition_net_payments WHERE establishment_id=:school AND charge_id IN (:charges) GROUP BY charge_id",
+        eachCharge("""
+            SELECT p.charge_id,SUM(p.amount-COALESCE(r.reversed,0)) AS paid FROM tuition_payments p
+            LEFT JOIN (SELECT payment_id,SUM(amount) AS reversed FROM tuition_payment_reversals
+                WHERE establishment_id=:school AND charge_id IN (:charges) GROUP BY payment_id) r ON r.payment_id=p.id
+            WHERE p.establishment_id=:school AND p.charge_id IN (:charges) GROUP BY p.charge_id
+            """,
             school, charges, Map.of(), rs -> { result.put(uuid(rs,"charge_id"), rs.getBigDecimal("paid")); });
         return result;
     }
@@ -133,14 +164,16 @@ public class JdbcPaymentScheduleRepository implements PaymentScheduleRepository 
     }
     @Override public Map<UUID, List<Installment>> installmentsByCharge(UUID school, Collection<UUID> charges) {
         Map<UUID, List<Installment>> result = new HashMap<>();
-        eachCharge(INSTALLMENTS + "WHERE i.establishment_id=:school AND i.charge_id IN (:charges) ORDER BY i.installment_order,i.created_at,i.id",
+        eachCharge(installmentsSql(CHARGE_SCOPE) + "WHERE i.establishment_id=:school AND i.charge_id IN (:charges) ORDER BY i.installment_order,i.created_at,i.id",
             school, charges, Map.of(), rs -> { result.computeIfAbsent(uuid(rs,"charge_id"), key -> new ArrayList<>()).add(installmentMapper.mapRow(rs, 0)); });
         return result;
     }
     /** Même règle que {@link Installment#overdue(LocalDate)}. */
     @Override public Map<UUID, DueState> dueStates(UUID school, Collection<UUID> charges, LocalDate today) {
         Map<UUID, DueState> result = new HashMap<>();
-        eachCharge("SELECT charge_id,SUM(CASE WHEN grace_ends_on<:today THEN remaining ELSE 0 END) AS overdue,MIN(due_on) AS next_due FROM tuition_installment_balances WHERE establishment_id=:school AND charge_id IN (:charges) AND lifecycle='ACTIVE' AND remaining>0 GROUP BY charge_id",
+        eachCharge("SELECT i.charge_id,SUM(CASE WHEN i.grace_ends_on<:today THEN i.amount-COALESCE(a.paid,0) ELSE 0 END) AS overdue,MIN(i.due_on) AS next_due"
+            + " FROM student_payment_installments i LEFT JOIN " + paidByInstallment(CHARGE_SCOPE) + " a ON a.installment_id=i.id"
+            + " WHERE i.establishment_id=:school AND i.charge_id IN (:charges) AND i.lifecycle='ACTIVE' AND i.amount>COALESCE(a.paid,0) GROUP BY i.charge_id",
             school, charges, Map.of("today", today), rs -> { result.put(uuid(rs,"charge_id"), new DueState(rs.getBigDecimal("overdue"), rs.getObject("next_due", LocalDate.class))); });
         return result;
     }
@@ -203,12 +236,16 @@ public class JdbcPaymentScheduleRepository implements PaymentScheduleRepository 
             parameters.addValue("asOf",filter.asOf());
         }
         parameters.addValue("limit", filter.size()).addValue("offset", (long)filter.page()*filter.size());
-        return named.query(INSTALLMENTS + "JOIN tuition_fee_definitions f ON f.id=c.fee_id"
+        String scope = "a.establishment_id=:school AND a.charge_id IN (SELECT s.id FROM student_fee_charges s WHERE s.establishment_id=:school AND s.academic_year_id=:year)"
+            + (filter.studentId()==null ? "" : " AND a.student_id=:student");
+        return named.query(installmentsSql(scope) + "JOIN tuition_fee_definitions f ON f.id=c.fee_id"
             + where + " ORDER BY i.due_on NULLS LAST,i.id LIMIT :limit OFFSET :offset", parameters, installmentMapper);
     }
-    @Override public void saveInstallment(Installment i) {
-        update("INSERT INTO student_payment_installments(id,charge_id,establishment_id,student_id,installment_order,label,original_amount,amount,due_on,grace_ends_on,required_at_enrollment,is_deposit,date_rule_json,lifecycle,deferred,settled_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            i.id(),i.chargeId(),i.establishmentId(),i.studentId(),i.order(),i.label(),i.originalAmount(),i.amount(),i.dueOn(),i.graceEndsOn(),i.requiredAtEnrollment(),i.deposit(),write(i.dateRule()),i.lifecycle(),i.deferred(),i.settledAt(),i.createdAt());
+    private static final String INSERT_INSTALLMENT = "INSERT INTO student_payment_installments(id,charge_id,establishment_id,student_id,installment_order,label,original_amount,amount,due_on,grace_ends_on,required_at_enrollment,is_deposit,date_rule_json,lifecycle,deferred,settled_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+    @Override public void saveInstallment(Installment installment) { update(INSERT_INSTALLMENT, installmentValues(installment)); }
+    @Override public void saveInstallments(List<Installment> installments) { updateAll(INSERT_INSTALLMENT, installments, this::installmentValues); }
+    private Object[] installmentValues(Installment i) {
+        return new Object[] {i.id(),i.chargeId(),i.establishmentId(),i.studentId(),i.order(),i.label(),i.originalAmount(),i.amount(),i.dueOn(),i.graceEndsOn(),i.requiredAtEnrollment(),i.deposit(),write(i.dateRule()),i.lifecycle(),i.deferred(),i.settledAt(),i.createdAt()};
     }
     @Override public void updateInstallment(UUID id, BigDecimal amount, LocalDate due, LocalDate grace, String lifecycle, boolean deferred, Instant settledAt) {
         update("UPDATE student_payment_installments SET amount=?,due_on=?,grace_ends_on=?,lifecycle=?,deferred=?,settled_at=? WHERE id=?",amount,due,grace,lifecycle,deferred,settledAt,id);
@@ -217,7 +254,10 @@ public class JdbcPaymentScheduleRepository implements PaymentScheduleRepository 
         update("INSERT INTO tuition_payment_allocations(id,payment_id,installment_id,charge_id,establishment_id,student_id,amount,created_at) VALUES(?,?,?,?,?,?,?,?)",a.id(),a.paymentId(),a.installmentId(),a.chargeId(),a.establishmentId(),a.studentId(),a.amount(),a.createdAt());
     }
     @Override public List<Allocation> allocations(UUID school, UUID payment) {
-        return jdbc.query("SELECT *, amount-net_amount AS reversed FROM tuition_net_allocations WHERE establishment_id=? AND payment_id=? ORDER BY created_at DESC,id DESC",(rs,row)->new Allocation(uuid(rs,"id"),uuid(rs,"payment_id"),uuid(rs,"installment_id"),uuid(rs,"charge_id"),uuid(rs,"establishment_id"),uuid(rs,"student_id"),rs.getBigDecimal("amount"),rs.getBigDecimal("reversed"),instant(rs,"created_at")),school,payment);
+        return jdbc.query("""
+            SELECT a.*,COALESCE((SELECT SUM(v.amount) FROM tuition_allocation_reversals v WHERE v.allocation_id=a.id),0) AS reversed
+            FROM tuition_payment_allocations a WHERE a.establishment_id=? AND a.payment_id=? ORDER BY a.created_at DESC,a.id DESC
+            """,(rs,row)->new Allocation(uuid(rs,"id"),uuid(rs,"payment_id"),uuid(rs,"installment_id"),uuid(rs,"charge_id"),uuid(rs,"establishment_id"),uuid(rs,"student_id"),rs.getBigDecimal("amount"),rs.getBigDecimal("reversed"),instant(rs,"created_at")),school,payment);
     }
     @Override public void saveReversal(Reversal r) {
         update("INSERT INTO tuition_payment_reversals(id,payment_id,charge_id,establishment_id,student_id,amount,kind,reason,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",r.id(),r.paymentId(),r.chargeId(),r.establishmentId(),r.studentId(),r.amount(),r.kind(),r.reason(),r.createdBy(),r.createdAt());
@@ -228,8 +268,11 @@ public class JdbcPaymentScheduleRepository implements PaymentScheduleRepository 
     @Override public List<Reversal> reversals(UUID school, UUID student) {
         return jdbc.query("SELECT * FROM tuition_payment_reversals WHERE establishment_id=? AND student_id=? ORDER BY created_at,id",(rs,row)->new Reversal(uuid(rs,"id"),uuid(rs,"payment_id"),uuid(rs,"charge_id"),uuid(rs,"establishment_id"),uuid(rs,"student_id"),rs.getBigDecimal("amount"),rs.getString("kind"),rs.getString("reason"),rs.getString("created_by"),instant(rs,"created_at")),school,student);
     }
-    @Override public void event(UUID school, UUID student, Event e) {
-        update("INSERT INTO tuition_financial_events(id,charge_id,establishment_id,student_id,kind,reason,before_json,after_json,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",e.id(),e.chargeId(),school,student,e.kind(),e.reason(),e.beforeJson(),e.afterJson(),e.createdBy(),e.createdAt());
+    private static final String INSERT_EVENT = "INSERT INTO tuition_financial_events(id,charge_id,establishment_id,student_id,kind,reason,before_json,after_json,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)";
+    @Override public void event(UUID school, UUID student, Event event) { update(INSERT_EVENT, eventValues(school, student, event)); }
+    @Override public void events(UUID school, List<StudentEvent> events) { updateAll(INSERT_EVENT, events, item -> eventValues(school, item.studentId(), item.event())); }
+    private static Object[] eventValues(UUID school, UUID student, Event e) {
+        return new Object[] {e.id(),e.chargeId(),school,student,e.kind(),e.reason(),e.beforeJson(),e.afterJson(),e.createdBy(),e.createdAt()};
     }
     @Override public List<Event> events(UUID school, UUID student, UUID charge) {
         return jdbc.query("SELECT * FROM tuition_financial_events WHERE establishment_id=? AND student_id=? AND charge_id=? ORDER BY created_at,id",(rs,row)->new Event(uuid(rs,"id"),uuid(rs,"charge_id"),rs.getString("kind"),rs.getString("reason"),rs.getString("before_json"),rs.getString("after_json"),rs.getString("created_by"),instant(rs,"created_at")),school,student,charge);
@@ -249,6 +292,15 @@ public class JdbcPaymentScheduleRepository implements PaymentScheduleRepository 
     @Override public boolean renewal(UUID school, UUID student, UUID currentEnrollment, UUID year) {
         return jdbc.queryForObject("SELECT COUNT(*) FROM enrollments WHERE establishment_id=? AND student_id=? AND id<>? AND NOT (status='CANCELLED' AND academic_year_id=?)",Long.class,school,student,currentEnrollment,year)>0;
     }
+    /** Une seule inscription active par année : toute inscription d'une autre année fait de l'élève un ancien, comme dans {@link #renewal}. */
+    @Override public Set<UUID> renewedStudents(UUID school, UUID year, Collection<UUID> students) {
+        Set<UUID> result = new HashSet<>();
+        for (var ids : IdBatches.of(students)) {
+            result.addAll(named.queryForList("SELECT DISTINCT student_id FROM enrollments WHERE establishment_id=:school AND academic_year_id<>:year AND student_id IN (:students)",
+                new MapSqlParameterSource("school", school).addValue("year", year).addValue("students", ids), UUID.class));
+        }
+        return result;
+    }
     @Override public ReminderSettings reminderSettings(UUID school) {
         return first(jdbc.query("SELECT * FROM tuition_reminder_settings WHERE establishment_id=?",settingsMapper,school))
             .orElse(new ReminderSettings(school,false,7,7,"UTC"));
@@ -267,15 +319,24 @@ public class JdbcPaymentScheduleRepository implements PaymentScheduleRepository 
     @Override public List<Notification> notifications(UUID school,int page,int size) {
         return jdbc.query("SELECT * FROM tuition_payment_notifications WHERE establishment_id=? ORDER BY created_at DESC,id LIMIT ? OFFSET ?",notificationMapper,school,size,(long)page*size);
     }
-    @Override public List<Notification> guardianNotifications(String username,int page,int size) {
-        return jdbc.query("""
+    @Override public List<UUID> guardianSchools(String username) {
+        return jdbc.queryForList("""
+            SELECT DISTINCT s.establishment_id FROM guardian_student_links l JOIN guardians g ON g.id=l.guardian_id
+                JOIN security_user_accounts u ON u.id=g.user_account_id JOIN students s ON s.id=l.student_id
+                JOIN establishments e ON e.id=s.establishment_id
+            WHERE u.username=? AND g.enabled=TRUE AND s.enabled=TRUE AND e.enabled=TRUE
+            """,UUID.class,username);
+    }
+    @Override public List<Notification> guardianNotifications(String username,Collection<UUID> schools,int page,int size) {
+        if (schools.isEmpty()) { return List.of(); }
+        return named.query("""
             SELECT n.* FROM tuition_payment_notifications n
-            WHERE EXISTS(SELECT 1 FROM guardian_student_links l JOIN guardians g ON g.id=l.guardian_id
+            WHERE n.establishment_id IN (:schools) AND EXISTS(SELECT 1 FROM guardian_student_links l JOIN guardians g ON g.id=l.guardian_id
                 JOIN security_user_accounts u ON u.id=g.user_account_id JOIN students s ON s.id=l.student_id
                 JOIN establishments e ON e.id=s.establishment_id
                 WHERE l.student_id=n.student_id AND s.establishment_id=n.establishment_id
-                AND u.username=? AND g.enabled=TRUE AND s.enabled=TRUE AND e.enabled=TRUE)
-            ORDER BY n.created_at DESC,n.id LIMIT ? OFFSET ?
-            """,notificationMapper,username,size,(long)page*size);
+                AND u.username=:username AND g.enabled=TRUE AND s.enabled=TRUE AND e.enabled=TRUE)
+            ORDER BY n.created_at DESC,n.id LIMIT :size OFFSET :offset
+            """,new MapSqlParameterSource("schools",schools).addValue("username",username).addValue("size",size).addValue("offset",(long)page*size),notificationMapper);
     }
 }

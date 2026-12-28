@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import com.galactique.gestionecole.security.application.InvalidRoleException;
+import com.galactique.gestionecole.security.application.PermissionNotHeldException;
 import com.galactique.gestionecole.security.application.RoleAlreadyExistsException;
 import com.galactique.gestionecole.security.application.RoleNotFoundException;
 
@@ -34,6 +35,13 @@ public class RoleManagementExceptionHandler {
 		String detail = exception instanceof InvalidRoleException
 			? exception.getMessage() : "Role violates a persistence constraint";
 		return problem(HttpStatus.BAD_REQUEST, detail);
+	}
+
+	@ExceptionHandler(PermissionNotHeldException.class)
+	ResponseEntity<ProblemDetail> handlePermissionNotHeld(PermissionNotHeldException exception) {
+		var detail = ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, exception.getMessage());
+		detail.setProperty("code", PermissionNotHeldException.CODE);
+		return ResponseEntity.status(HttpStatus.FORBIDDEN).body(detail);
 	}
 
 	private ResponseEntity<ProblemDetail> problem(HttpStatus status, String detail) {

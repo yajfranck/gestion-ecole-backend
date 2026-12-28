@@ -48,7 +48,10 @@ public interface SubscriptionRepository {
 
 	Optional<UUID> findSubscriptionIdByPayment(UUID paymentId);
 
-	void insertPayment(SaasPayment payment);
+	/** La clé est unique pour toute la plateforme ; {@code DuplicateKeyException} si elle vient d'être utilisée ailleurs. */
+	void insertPayment(SaasPayment payment, String idempotencyKey);
+
+	Optional<SaasPayment> findPaymentByIdempotencyKey(String idempotencyKey);
 
 	void insertReversal(UUID paymentId, String reason, String actor, Instant at);
 

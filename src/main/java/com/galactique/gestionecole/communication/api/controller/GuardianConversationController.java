@@ -43,7 +43,7 @@ public class GuardianConversationController {
 	@ResponseStatus(HttpStatus.CREATED)
 	public ConversationResponse start(@RequestBody StartGuardianConversationRequest request, Authentication authentication) {
 		return ConversationResponse.from(conversations.start(request.establishmentId(), request.studentId(),
-			request.subject(), request.body(), authentication.getName()));
+			request.subject(), request.body(), request.clientMessageId(), authentication.getName()));
 	}
 
 	@GetMapping("/{conversationId}/messages")
@@ -60,7 +60,7 @@ public class GuardianConversationController {
 	public ConversationMessageResponse reply(@PathVariable UUID conversationId, @RequestBody SendMessageRequest request,
 		Authentication authentication) {
 		return ConversationMessageResponse.from(
-			conversations.reply(conversationId, request.body(), authentication.getName()));
+			conversations.reply(conversationId, request.body(), request.clientMessageId(), authentication.getName()));
 	}
 
 	@PostMapping("/{conversationId}/read")

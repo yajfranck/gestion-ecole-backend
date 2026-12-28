@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -115,9 +116,9 @@ public class SubscriptionAdminController {
 	@PostMapping("/invoices/{invoiceId}/payments")
 	@PreAuthorize("hasAuthority('can_saas_payment_record')")
 	@ResponseStatus(HttpStatus.CREATED)
-	public SaasInvoiceResponse recordPayment(@PathVariable UUID invoiceId,
+	public SaasInvoiceResponse recordPayment(@PathVariable UUID invoiceId, @RequestHeader("Idempotency-Key") String idempotencyKey,
 		@Valid @RequestBody RecordSaasPaymentRequest request, Authentication authentication) {
-		return SaasInvoiceResponse.from(subscriptions.recordPayment(invoiceId, request.toCommand(), authentication.getName()));
+		return SaasInvoiceResponse.from(subscriptions.recordPayment(invoiceId, request.toCommand(), idempotencyKey, authentication.getName()));
 	}
 
 	@PostMapping("/payments/{paymentId}/reversal")

@@ -2,11 +2,16 @@ package com.galactique.gestionecole.tuition.application;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,7 +20,9 @@ import tools.jackson.databind.ObjectMapper;
 import com.galactique.gestionecole.enrollments.application.EnrollmentFinancialSelection;
 import com.galactique.gestionecole.enrollments.domain.Enrollment;
 import com.galactique.gestionecole.enrollments.domain.EnrollmentRepository;
+import com.galactique.gestionecole.schoolclasses.domain.AcademicYear;
 import com.galactique.gestionecole.schoolclasses.domain.AcademicYearRepository;
+import com.galactique.gestionecole.students.domain.Student;
 import com.galactique.gestionecole.tuition.domain.*;
 import com.galactique.gestionecole.tuition.domain.PaymentScheduleRepository.*;
 import com.galactique.gestionecole.tuition.domain.PaymentScheduleCalculator.Context;
@@ -40,7 +47,10 @@ public class PaymentScheduleManager {
             null,null,false,true,List.of(),null,null,null,null,null,0);
     }
     public List<Plan> applicablePlans(UUID school, TuitionFee fee, UUID schoolClass, UUID student, String enrollmentType) {
-        return schedules.plans(school).stream().filter(Plan::enabled)
+        return applicablePlans(schedules.plans(school),fee,schoolClass,student,enrollmentType);
+    }
+    private static List<Plan> applicablePlans(List<Plan> plans, TuitionFee fee, UUID schoolClass, UUID student, String enrollmentType) {
+        return plans.stream().filter(Plan::enabled)
             .filter(plan -> plan.feeTypeId().equals(fee.feeTypeId()))
             .filter(plan -> plan.feeId()==null || plan.feeId().equals(fee.id()))
             .filter(plan -> plan.academicYearId()==null || plan.academicYearId().equals(fee.academicYearId()))
@@ -49,7 +59,11 @@ public class PaymentScheduleManager {
     }
     public Plan choosePlan(UUID school, TuitionFee fee, UUID schoolClass, UUID student, String type,
         EnrollmentFinancialSelection selection, boolean requireChoice) {
-        List<Plan> choices=applicablePlans(school,fee,schoolClass,student,type);
+        return choosePlan(schedules.plans(school),fee,schoolClass,student,type,selection,requireChoice);
+    }
+    private Plan choosePlan(List<Plan> plans, TuitionFee fee, UUID schoolClass, UUID student, String type,
+        EnrollmentFinancialSelection selection, boolean requireChoice) {
+        List<Plan> choices=applicablePlans(plans,fee,schoolClass,student,type);
         if(selection!=null && selection.paymentPlanId()!=null) {
             return choices.stream().filter(plan->plan.id().equals(selection.paymentPlanId())).findFirst().orElseThrow(TuitionNotFoundException::new);
         }
@@ -68,7 +82,13 @@ public class PaymentScheduleManager {
     private int specificity(Plan p,UUID student) { return (student!=null && p.studentIds().contains(student)?16:0)+(p.feeId()!=null?8:0)+(p.academicYearId()!=null?4:0)+(!p.schoolClassIds().isEmpty()?2:0)+(p.enrollmentType()!=null?1:0); }
     public Result calculate(TuitionFee fee, Plan plan, EnrollmentFinancialSelection selection, LocalDate enrolledOn,
         UUID school, LocalDate depositPaidOn) {
-        var year=years.findByIdAndEstablishmentId(fee.academicYearId(),school).orElseThrow(TuitionNotFoundException::new);
+        return calculate(fee,plan,selection,enrolledOn,school,depositPaidOn,year(fee));
+    }
+    private AcademicYear year(TuitionFee fee) {
+        return years.findByIdAndEstablishmentId(fee.academicYearId(),fee.establishmentId()).orElseThrow(TuitionNotFoundException::new);
+    }
+    private Result calculate(TuitionFee fee, Plan plan, EnrollmentFinancialSelection selection, LocalDate enrolledOn,
+        UUID school, LocalDate depositPaidOn, AcademicYear year) {
         var context=new Context(enrolledOn,year.startsOn(),enrolledOn,fee.dueDate(),depositPaidOn);
         try {
             return PaymentScheduleCalculator.calculate(fee.amount(),discount(fee,plan,selection,school),plan==null?legacyTerms():plan.terms(),context);
@@ -156,9 +176,13 @@ public class PaymentScheduleManager {
      */
     public EnrollmentFinancialSelection deferralApproval(TuitionFee fee,UUID schoolClass,UUID student,String enrollmentType,
         UUID planId,boolean requireChoice,String reason) {
+        return deferralApproval(()->schedules.plans(fee.establishmentId()),fee,schoolClass,student,enrollmentType,planId,requireChoice,reason);
+    }
+    private EnrollmentFinancialSelection deferralApproval(Supplier<List<Plan>> plans,TuitionFee fee,UUID schoolClass,UUID student,
+        String enrollmentType,UUID planId,boolean requireChoice,String reason) {
         var selection=planId==null?null:new EnrollmentFinancialSelection(fee.id(),planId,null,false,false,null);
         if(reason==null || reason.isBlank()) { return selection; }
-        var plan=choosePlan(fee.establishmentId(),fee,schoolClass,student,enrollmentType,selection,requireChoice);
+        var plan=choosePlan(plans.get(),fee,schoolClass,student,enrollmentType,selection,requireChoice);
         return plan!=null && plan.terms().deferralApprovalRequired()
             ?new EnrollmentFinancialSelection(fee.id(),planId,null,true,false,reason.strip()):selection;
     }
@@ -180,21 +204,69 @@ public class PaymentScheduleManager {
             && schedules.closedByEnrollmentCancellation(charge.establishmentId(),List.of(charge.id())).contains(charge.id());
         if(existing.isPresent() && !reopening) { validateExistingSelection(existing.get(),selection); return existing.get(); }
         TuitionFee fee=tuition.findFee(charge.feeId(),charge.establishmentId(),charge.academicYearId()).orElseThrow(TuitionNotFoundException::new);
-        Plan plan=choosePlan(charge.establishmentId(),fee,schoolClass,charge.studentId(),type,selection,requireChoice);
-        if(selection!=null && selection.requiresOverride()) { requireReason(selection.reason()); }
-        var result=calculate(fee,plan,selection,enrolledOn,charge.establishmentId(),null);
-        requireDeferralApproval(plan,result,selection);
-        BigDecimal minimum=selection!=null && selection.overrideMinimum()?BigDecimal.ZERO.setScale(2):result.requiredAtEnrollment();
-        var schedule=new Schedule(charge.id(),charge.establishmentId(),charge.studentId(),charge.academicYearId(),enrollmentId,
-            plan==null?null:plan.id(),plan==null && (selection==null || !selection.requiresOverride()),result.gross(),result.discount(),minimum,
-            plan==null?legacyTerms():plan.terms(),"ACTIVE",clock.instant(),actor);
+        var generated=generate(charge.id(),fee,charge.studentId(),enrollmentId,schoolClass,type,enrolledOn,selection,requireChoice,
+            schedules.plans(charge.establishmentId()),year(fee),actor);
+        var schedule=generated.schedule();var result=generated.result();
         if(reopening) { return replace(existing.get(),schedule,result,"REOPENED",reason(selection,"Reopened by a new enrollment"),actor); }
         schedules.saveSchedule(schedule);
         tuition.updateChargeAmount(charge.id(),result.net());
         for(var item:result.installments()) { insert(schedule,item); }
-        audit(schedule,"INITIALIZED",selection!=null && selection.reason()!=null?selection.reason():"Payment schedule generated",
+        audit(schedule,"INITIALIZED",reason(selection,INITIALIZED),
             List.of(),new InitializationState(schedule,selection,schedules.installments(charge.establishmentId(),charge.studentId(),charge.id())),actor);
         return schedule;
+    }
+    private static final String INITIALIZED="Payment schedule generated";
+    private record Generated(Schedule schedule,Result result) { }
+    /** Échéancier d'une créance selon le modèle applicable, sans rien enregistrer. */
+    private Generated generate(UUID charge,TuitionFee fee,UUID student,UUID enrollmentId,UUID schoolClass,String type,LocalDate enrolledOn,
+        EnrollmentFinancialSelection selection,boolean requireChoice,List<Plan> plans,AcademicYear year,String actor) {
+        Plan plan=choosePlan(plans,fee,schoolClass,student,type,selection,requireChoice);
+        if(selection!=null && selection.requiresOverride()) { requireReason(selection.reason()); }
+        var result=calculate(fee,plan,selection,enrolledOn,fee.establishmentId(),null,year);
+        requireDeferralApproval(plan,result,selection);
+        BigDecimal minimum=selection!=null && selection.overrideMinimum()?BigDecimal.ZERO.setScale(2):result.requiredAtEnrollment();
+        return new Generated(new Schedule(charge,fee.establishmentId(),student,fee.academicYearId(),enrollmentId,
+            plan==null?null:plan.id(),plan==null && (selection==null || !selection.requiresOverride()),result.gross(),result.discount(),minimum,
+            plan==null?legacyTerms():plan.terms(),"ACTIVE",clock.instant(),actor),result);
+    }
+    /**
+     * Crée ensemble la créance et l'échéancier d'élèves inscrits qui n'ont pas encore ce frais. Mêmes règles et même historique
+     * que {@link #initialize}, avec un nombre de requêtes qui ne dépend que des lots.
+     */
+    @Transactional
+    public void initializeAll(TuitionFee fee,List<Enrollment> enrolled,Map<UUID,Student> students,String deferralApprovalReason,String actor) {
+        if(enrolled.isEmpty()) { return; }
+        UUID school=fee.establishmentId();
+        var plans=schedules.plans(school);var year=year(fee);
+        var zone=ZoneId.of(schedules.reminderSettings(school).zoneId());
+        var renewed=schedules.renewedStudents(school,fee.academicYearId(),enrolled.stream().map(Enrollment::studentId).toList());
+        List<StudentFeeCharge> charges=new ArrayList<>();
+        List<Schedule> created=new ArrayList<>();
+        List<Installment> installments=new ArrayList<>();
+        Map<UUID,EnrollmentFinancialSelection> selections=new HashMap<>();
+        for(var enrollment:enrolled) {
+            var student=students.get(enrollment.studentId());
+            String type=renewed.contains(student.id())?"RENEWAL":"NEW";
+            var selection=deferralApproval(()->plans,fee,enrollment.schoolClassId(),student.id(),type,null,false,deferralApprovalReason);
+            var generated=generate(UUID.randomUUID(),fee,student.id(),enrollment.id(),enrollment.schoolClassId(),type,
+                enrollment.createdAt().atZone(zone).toLocalDate(),selection,false,plans,year,actor);
+            var schedule=generated.schedule();
+            charges.add(new StudentFeeCharge(schedule.chargeId(),fee.id(),school,fee.academicYearId(),student.id(),student.studentNumber(),
+                student.firstName(),student.lastName(),fee.name(),generated.result().net(),fee.currency(),fee.dueDate(),Instant.now()));
+            created.add(schedule);
+            for(var item:generated.result().installments()) { installments.add(installment(schedule,item)); }
+            if(selection!=null) { selections.put(schedule.chargeId(),selection); }
+        }
+        tuition.saveCharges(charges);
+        schedules.saveSchedules(created);
+        schedules.saveInstallments(installments);
+        // Relues en base : l'historique garde exactement les valeurs enregistrées.
+        var stored=schedules.installmentsByCharge(school,created.stream().map(Schedule::chargeId).toList());
+        schedules.events(school,created.stream().map(schedule->{
+            var selection=selections.get(schedule.chargeId());
+            return new StudentEvent(schedule.studentId(),event(schedule,"INITIALIZED",reason(selection,INITIALIZED),new FinancialState(schedule,List.of()),
+                new InitializationState(schedule,selection,stored.getOrDefault(schedule.chargeId(),List.of())),actor));
+        }).toList());
     }
     private static String reason(EnrollmentFinancialSelection selection,String fallback) {
         return selection!=null && selection.reason()!=null?selection.reason():fallback;
@@ -321,9 +393,12 @@ public class PaymentScheduleManager {
         return schedule;
     }
     public void insert(Schedule schedule, PaymentScheduleCalculator.Installment item) {
-        schedules.saveInstallment(new Installment(UUID.randomUUID(),schedule.chargeId(),schedule.establishmentId(),schedule.studentId(),
+        schedules.saveInstallment(installment(schedule,item));
+    }
+    private Installment installment(Schedule schedule, PaymentScheduleCalculator.Installment item) {
+        return new Installment(UUID.randomUUID(),schedule.chargeId(),schedule.establishmentId(),schedule.studentId(),
             item.order(),item.label(),item.amount(),item.amount(),BigDecimal.ZERO.setScale(2),item.dueOn(),item.graceEndsOn(),
-            item.requiredAtEnrollment(),item.deposit(),item.dateRule(),"ACTIVE",false,null,clock.instant()));
+            item.requiredAtEnrollment(),item.deposit(),item.dateRule(),"ACTIVE",false,null,clock.instant());
     }
     public record AllocationInput(UUID installmentId, BigDecimal amount) { }
     @Transactional
@@ -406,8 +481,11 @@ public class PaymentScheduleManager {
         if(after instanceof List<?>) {
             after=new FinancialState(schedules.schedule(schedule.establishmentId(),schedule.studentId(),schedule.chargeId()).orElseThrow(),after);
         }
-        schedules.event(schedule.establishmentId(),schedule.studentId(),new Event(UUID.randomUUID(),schedule.chargeId(),kind,
-            requireReason(reason),json.writeValueAsString(before),json.writeValueAsString(after),actor,clock.instant()));
+        schedules.event(schedule.establishmentId(),schedule.studentId(),event(schedule,kind,reason,before,after,actor));
+    }
+    private Event event(Schedule schedule,String kind,String reason,Object before,Object after,String actor) {
+        return new Event(UUID.randomUUID(),schedule.chargeId(),kind,
+            requireReason(reason),json.writeValueAsString(before),json.writeValueAsString(after),actor,clock.instant());
     }
     public static String requireReason(String reason) {
         if(reason==null || reason.isBlank() || reason.strip().length()>1000) { throw new TuitionValidationException("A reason of at most 1000 characters is required"); }

@@ -7,6 +7,9 @@ spring:
     multipart:
       max-file-size: 10MB
       max-request-size: 11MB
+  jpa:
+    # Une connexion n'est tenue que pendant la transaction, pas jusqu'à la fin de la requête ni pendant un envoi d'e-mail.
+    open-in-view: false
   mail:
     host: ${SMTP_HOST:smtp.gmail.com}
     port: ${SMTP_PORT:587}
@@ -23,6 +26,10 @@ spring:
           timeout: 10000
           writetimeout: 10000
 
+server:
+  # Derrière un reverse proxy, l'adresse IP réelle vient de X-Forwarded-For, lu seulement si le proxy est sur un réseau privé.
+  forward-headers-strategy: ${FORWARD_HEADERS_STRATEGY:native}
+
 security:
   jwt:
     secret: ${JWT_SECRET}
@@ -35,6 +42,15 @@ app:
     login:
       max-failures: ${LOGIN_MAX_FAILURES:10}
       failure-window: ${LOGIN_FAILURE_WINDOW:PT15M}
+      # Le premier seuil vise un identifiant depuis une adresse IP ; ces plafonds couvrent les essais répartis.
+      max-failures-per-login: ${LOGIN_MAX_FAILURES_PER_LOGIN:100}
+      max-failures-per-address: ${LOGIN_MAX_FAILURES_PER_ADDRESS:100}
+    public-requests:
+      # Créations de compte parent et, séparément, demandes de réinitialisation depuis une même adresse IP.
+      max-per-address-per-hour: ${PUBLIC_REQUESTS_MAX_PER_ADDRESS_PER_HOUR:30}
+    password-reset:
+      client-url: ${PASSWORD_RESET_CLIENT_URL:${app.invitations.scheme}://${app.invitations.host}:${app.invitations.port}}
+      from: ${PASSWORD_RESET_FROM:${SMTP_USERNAME:no-reply@localhost}}
   audit:
     # Durée ISO-8601 en jours, mois ou années : P1Y = 1 an, P18M = 18 mois, P90D = 90 jours.
     # Les événements plus anciens sont supprimés définitivement.
@@ -61,6 +77,8 @@ app:
     # Sous-dossier du stockage existant : il profite du même volume persistant.
     storage-root: ${ADMISSIONS_STORAGE_ROOT:${app.learning.storage-root}/admissions}
     max-file-size-bytes: ${ADMISSIONS_MAX_FILE_SIZE_BYTES:10485760}
+    # Pièces de toutes les demandes d'un même parent : 200 Mo.
+    max-storage-per-account-bytes: ${ADMISSIONS_MAX_STORAGE_PER_ACCOUNT_BYTES:209715200}
     # Freine l'envoi d'e-mails en masse par la création de compte publique, toutes adresses confondues.
     max-registrations-per-hour: ${ADMISSIONS_MAX_REGISTRATIONS_PER_HOUR:200}
     client-url: ${ADMISSIONS_CLIENT_URL:${app.invitations.scheme}://${app.invitations.host}:${app.invitations.port}}

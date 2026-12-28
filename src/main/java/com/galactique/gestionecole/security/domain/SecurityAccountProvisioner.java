@@ -6,6 +6,12 @@ import java.util.Set;
 public interface SecurityAccountProvisioner {
 	PasswordChangeResult changePassword(String username, String currentPassword, String newPassword);
 
+	/**
+	 * Remplace le mot de passe sans connaître l'ancien et ferme les sessions. Retourne faux, sans rien changer, si le
+	 * compte est fermé, verrouillé ou n'utilise plus {@code expectedUsername}.
+	 */
+	boolean resetPassword(UUID userAccountId, String expectedUsername, String newPassword);
+
 	UUID createGuardianAccount(String username, String rawPassword);
 
 	void addGuardianRole(UUID userAccountId);

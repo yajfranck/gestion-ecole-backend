@@ -95,6 +95,17 @@ public class JpaEnrollmentRepositoryAdapter implements EnrollmentRepository {
 
 	@Override
 	@Transactional(readOnly = true)
+	public List<Enrollment> findActiveByClass(UUID establishmentId, UUID academicYearId, UUID schoolClassId, UUID classroomId) {
+		var entities = classroomId == null
+			? jpaRepository.findAllByEstablishmentIdAndAcademicYearIdAndSchoolClassIdAndStatusOrderByCreatedAtAsc(
+				establishmentId, academicYearId, schoolClassId, "ACTIVE")
+			: jpaRepository.findAllByEstablishmentIdAndAcademicYearIdAndSchoolClassIdAndClassroomIdAndStatusOrderByCreatedAtAsc(
+				establishmentId, academicYearId, schoolClassId, classroomId, "ACTIVE");
+		return entities.stream().map(EnrollmentEntity::toDomain).toList();
+	}
+
+	@Override
+	@Transactional(readOnly = true)
 	public java.util.Optional<Enrollment> findByEstablishmentIdAndAcademicYearIdAndStudentId(
 		UUID establishmentId, UUID academicYearId, UUID studentId) {
 		var all = findAllByStudent(establishmentId, academicYearId, studentId);

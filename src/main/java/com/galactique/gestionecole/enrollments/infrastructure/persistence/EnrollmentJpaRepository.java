@@ -26,6 +26,12 @@ public interface EnrollmentJpaRepository extends JpaRepository<EnrollmentEntity,
 	List<EnrollmentEntity> findAllByEstablishmentIdAndAcademicYearIdAndSchoolClassIdOrderByCreatedAtAsc(
 		UUID establishmentId, UUID academicYearId, UUID schoolClassId);
 
+	List<EnrollmentEntity> findAllByEstablishmentIdAndAcademicYearIdAndSchoolClassIdAndStatusOrderByCreatedAtAsc(
+		UUID establishmentId, UUID academicYearId, UUID schoolClassId, String status);
+
+	List<EnrollmentEntity> findAllByEstablishmentIdAndAcademicYearIdAndSchoolClassIdAndClassroomIdAndStatusOrderByCreatedAtAsc(
+		UUID establishmentId, UUID academicYearId, UUID schoolClassId, UUID classroomId, String status);
+
 	List<EnrollmentEntity> findAllByEstablishmentIdAndAcademicYearIdAndStudentIdOrderByCreatedAtDesc(
 		UUID establishmentId, UUID academicYearId, UUID studentId);
 

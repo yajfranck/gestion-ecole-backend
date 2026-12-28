@@ -11,4 +11,9 @@ public interface EmployeeInvitationRepository {
 
 	/** Rend inutilisables les liens déjà envoyés et non acceptés. */
 	void revokePending(java.util.UUID employeeId);
+
+	/** Après l'envoi de {@code sent}, rend inutilisables les liens plus anciens. */
+	void revokePendingBefore(EmployeeInvitation sent);
+
+	void delete(java.util.UUID invitationId);
 }

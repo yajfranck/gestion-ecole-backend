@@ -10,7 +10,18 @@ public interface ConversationRepository {
 	void insert(UUID conversationId, UUID establishmentId, ConversationKind kind, String subject, UUID studentId,
 		UUID guardianId, Collection<UUID> employeeIds, Instant at);
 
-	void insertMessage(UUID conversationId, UUID messageId, UUID senderAccountId, String senderName, boolean fromSchool,
+	/** Message déjà enregistré par ce compte avec cet identifiant client. */
+	record SentMessage(UUID id, UUID conversationId, String body) {
+		/** Le contenu ne doit apparaître dans aucun log. */
+		@Override
+		public String toString() {
+			return "SentMessage[id=" + id + "]";
+		}
+	}
+
+	Optional<SentMessage> findSent(UUID senderAccountId, UUID clientMessageId);
+
+	void insertMessage(UUID conversationId, UUID messageId, UUID clientMessageId, UUID senderAccountId, String senderName, boolean fromSchool,
 		String body, Instant at);
 
 	/** Sérialise réponses, lectures et fermeture d'une même conversation. */

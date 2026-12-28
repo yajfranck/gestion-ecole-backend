@@ -56,6 +56,11 @@ public class JdbcParentRegistrationRepository implements ParentRegistrationRepos
 	}
 
 	@Override
+	public void delete(UUID id) {
+		jdbc.update("DELETE FROM parent_registrations WHERE id = ?", id);
+	}
+
+	@Override
 	public void deleteExpiredBefore(Instant limit) {
 		jdbc.update("DELETE FROM parent_registrations WHERE expires_at < ?", Timestamp.from(limit));
 	}

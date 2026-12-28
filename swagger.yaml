@@ -804,7 +804,7 @@ paths:
         '401':
           description: Identifiants invalides. La réponse ne contient pas de corps.
         '429':
-          description: Trop d'échecs récents pour cet identifiant.
+          description: Trop d'échecs récents pour cet identifiant ou cette adresse IP.
           headers:
             Retry-After:
               description: Attente avant un nouvel essai, en secondes.
@@ -4738,7 +4738,7 @@ paths:
         '403': {description: Permission ou périmètre refusé.}
         '404': {description: "Établissement, élève ou lien inaccessible."}
         '409': {description: "Renvoi impossible ; code GUARDIAN_ACCESS_ACTIVE, GUARDIAN_EMAIL_MISSING ou GUARDIAN_EMAIL_IN_USE."}
-        '503': {description: Envoi de l'e-mail impossible ; le lien précédent reste valable.}
+        '503': {description: "E-mail non envoyé (code INVITATION_NOT_SENT) ; le lien précédent reste valable."}
   "/api/v1/guardians/invitations/accept":
     post:
       tags:
@@ -5065,7 +5065,7 @@ paths:
         '409':
           description: L'email ou le matricule existe déjà dans cet établissement.
         '503':
-          description: Le service de courriel est indisponible.
+          description: "E-mail non envoyé (code INVITATION_NOT_SENT) ; la fiche est enregistrée, l'invitation est à renvoyer."
       x-permission-expression: hasAuthority('can_employee_create') and (#request.directRoleCodes()
         == null or !#request.directRoleCodes().contains('ESTABLISHMENT_ADMIN') or
         hasAuthority('can_employee_assign_administrator'))
@@ -5239,7 +5239,7 @@ paths:
         '409':
           description: L'employé a déjà un compte.
         '503':
-          description: Le service de courriel est indisponible.
+          description: "E-mail non envoyé (code INVITATION_NOT_SENT) ; la fiche est enregistrée, l'invitation est à renvoyer."
       x-permission-expression: hasAuthority('can_employee_create')
       security:
       - bearerAuth: []
@@ -5280,7 +5280,7 @@ paths:
         '409':
           description: Employé déjà actif ou compte indisponible.
         '503':
-          description: Le service de courriel est indisponible.
+          description: "E-mail non envoyé (code INVITATION_NOT_SENT) ; la fiche est enregistrée, l'invitation est à renvoyer."
       x-permission-expression: hasAuthority('can_employee_delete')
       security:
       - bearerAuth: []
@@ -5653,7 +5653,7 @@ paths:
         '401':
           description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
       x-permission-expression: hasAuthority('can_guardian_read_children')
-      description: 'Autorisation fonctionnelle : hasAuthority(''can_guardian_read_children''). '
+      description: 'Autorisation fonctionnelle : hasAuthority(''can_guardian_read_children''). L''inscription de l''enfant doit être active ; 404 après son annulation.'
   "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/learning-content":
     get:
       tags:
@@ -6425,7 +6425,7 @@ paths:
         '401':
           description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
       x-permission-expression: hasAuthority('can_guardian_read_children')
-      description: 'Autorisation fonctionnelle : hasAuthority(''can_guardian_read_children''). '
+      description: 'Autorisation fonctionnelle : hasAuthority(''can_guardian_read_children''). L''inscription de l''enfant doit être active ; 404 après son annulation.'
   ? "/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/learning-content/{contentId}/attachments"
   : get:
       tags:
@@ -6472,7 +6472,7 @@ paths:
         '401':
           description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
       x-permission-expression: hasAuthority('can_guardian_read_children')
-      description: 'Autorisation fonctionnelle : hasAuthority(''can_guardian_read_children''). '
+      description: 'Autorisation fonctionnelle : hasAuthority(''can_guardian_read_children''). L''inscription de l''enfant doit être active ; 404 après son annulation.'
   ? "/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/learning-content/{contentId}/attachments/{attachmentId}"
   : get:
       tags:
@@ -6525,7 +6525,7 @@ paths:
         '401':
           description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
       x-permission-expression: hasAuthority('can_guardian_read_children')
-      description: 'Autorisation fonctionnelle : hasAuthority(''can_guardian_read_children''). '
+      description: 'Autorisation fonctionnelle : hasAuthority(''can_guardian_read_children''). L''inscription de l''enfant doit être active ; 404 après son annulation.'
   "/actuator/health":
     get:
       tags:
@@ -7527,9 +7527,8 @@ paths:
       tags:
       - Modalités et échéanciers
       summary: Consulter les alertes des enfants actuellement liés
-      description: Consulter les alertes des enfants actuellement liés. Licence TUITION,
-        périmètre établissement et permissions vérifiés côté serveur. Voir doc-api.md
-        pour les règles et exemples.
+      description: Alertes des enfants actuellement liés, limitées avant pagination aux écoles
+        où PARENT_PORTAL et TUITION sont accessibles. Voir doc-api.md pour les règles et exemples.
       operationId: getConsulterLesAlertesDesEnfantsActuellementLis
       parameters:
       - name: page
@@ -8840,6 +8839,50 @@ paths:
       x-permission-expression: hasAuthority('can_subscription_read')
       security:
       - bearerAuth: []
+  "/api/v1/password-resets":
+    post:
+      tags: ['Authentification']
+      summary: 'Demander un lien de réinitialisation du mot de passe'
+      description: 'Réponse identique que l’adresse ait un compte ou non. Le lien, à usage unique, est valable une heure.'
+      operationId: requestPasswordReset
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/PasswordResetRequest"}
+      responses:
+        '202':
+          description: 'Demande reçue.'
+        '400':
+          description: 'Adresse invalide.'
+        '429':
+          description: 'Trop de demandes depuis cette adresse IP.'
+          headers:
+            Retry-After: {description: 'Attente avant un nouvel essai, en secondes.', schema: {type: integer}}
+        '503':
+          description: 'Trop d’envois en attente.'
+      x-permission-expression: PUBLIC
+      security: []
+  "/api/v1/password-resets/confirm":
+    post:
+      tags: ['Authentification']
+      summary: 'Choisir un nouveau mot de passe avec le lien reçu'
+      description: 'Ferme toutes les sessions du compte.'
+      operationId: confirmPasswordReset
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/ConfirmPasswordResetRequest"}
+      responses:
+        '204':
+          description: Succès.
+        '400':
+          description: 'Mot de passe hors règles.'
+        '401':
+          description: 'Lien invalide, expiré ou déjà utilisé.'
+      x-permission-expression: PUBLIC
+      security: []
   "/api/v1/parent-registrations":
     post:
       tags: ['Admissions']
@@ -8856,7 +8899,9 @@ paths:
         '400':
           description: 'Requête ou fichier invalide.'
         '429':
-          description: 'Trop de créations de compte.'
+          description: 'Trop de créations de compte, au total ou depuis cette adresse IP.'
+          headers:
+            Retry-After: {description: 'Attente en secondes, pour la limite par adresse IP.', schema: {type: integer}}
         '503':
           description: 'E-mail non envoyé ; rien n''est modifié.'
       x-permission-expression: PUBLIC
@@ -9765,10 +9810,11 @@ paths:
     post:
       tags: ['Abonnements SaaS']
       summary: 'Enregistrer un paiement manuel'
-      description: '409 SUBSCRIPTION_OVERPAYMENT au-delà du solde.'
+      description: 'Rejouer la même demande avec la même clé renvoie la facture sans second paiement. 409 SUBSCRIPTION_OVERPAYMENT au-delà du solde ; 409 IDEMPOTENCY_KEY_REUSED si la clé a servi à un autre paiement.'
       operationId: recordSaasPayment
       parameters:
       - {name: invoiceId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 100}}
       requestBody:
         required: true
         content:
@@ -9952,6 +9998,7 @@ components:
         studentId: {type: [string, "null"], format: uuid}
         guardianId: {type: [string, "null"], format: uuid}
         employeeIds: {type: [array, "null"], items: {type: string, format: uuid}}
+        clientMessageId: {type: [string, "null"], format: uuid, description: "Unique par compte ; le renvoi du même message retourne l'original. Autre contenu : 409 CLIENT_MESSAGE_ID_REUSED."}
     StartGuardianConversationRequest:
       type: object
       required: [establishmentId, studentId, subject, body]
@@ -9960,11 +10007,13 @@ components:
         studentId: {type: string, format: uuid}
         subject: {type: string, maxLength: 160}
         body: {type: string, maxLength: 4000}
+        clientMessageId: {type: [string, "null"], format: uuid, description: "Unique par compte ; le renvoi du même message retourne l'original. Autre contenu : 409 CLIENT_MESSAGE_ID_REUSED."}
     SendMessageRequest:
       type: object
       required: [body]
       properties:
         body: {type: string, maxLength: 4000}
+        clientMessageId: {type: [string, "null"], format: uuid, description: "Unique par compte ; le renvoi du même message retourne l'original. Autre contenu : 409 CLIENT_MESSAGE_ID_REUSED."}
     RemoteSessionResponse:
       type: object
       required: [id, establishmentId, academicYearId, schoolClassId, schoolClassName, subjectId, subjectName, teacherId, teacherName, title, instructions, startsAt, durationMinutes, meetingUrl, replayUrl, status, phase, createdBy, createdAt, updatedAt]
@@ -10244,6 +10293,17 @@ components:
     AdmissionStatus:
       type: string
       enum: [DRAFT, SUBMITTED, CHANGES_REQUESTED, REJECTED, AWAITING_PAYMENT, INVITED, JOINED, WITHDRAWN]
+    PasswordResetRequest:
+      type: object
+      required: [email]
+      properties:
+        email: {type: string, format: email, maxLength: 254}
+    ConfirmPasswordResetRequest:
+      type: object
+      required: [token, password]
+      properties:
+        token: {type: string, maxLength: 100}
+        password: {type: string, format: password, minLength: 12, maxLength: 72}
     ParentRegistrationRequest:
       type: object
       required: [firstName, lastName, email, phone]

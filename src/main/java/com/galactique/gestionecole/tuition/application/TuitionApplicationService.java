@@ -127,9 +127,8 @@ public class TuitionApplicationService {
 			throw new TuitionValidationException("Due date must be within the academic year and a fee cannot target both classes and a student");
 		}
 		try {
-			for (UUID schoolClassId : schoolClassIds) {
-				schoolCatalogApplicationService.findClassInYear(
-					establishmentId, academicYearId, schoolClassId, actor);
+			if (!schoolClassIds.isEmpty() && !findClassIds(establishmentId, actor).containsAll(schoolClassIds)) {
+				throw new TuitionNotFoundException();
 			}
 			if (command.studentId() != null) {
 				studentApplicationService.findById(establishmentId, command.studentId(), actor);
@@ -420,14 +419,38 @@ public class TuitionApplicationService {
 		return methods;
 	}
 
+	/** Élèves, créances existantes et modèles sont lus en lot : le nombre de requêtes ne dépend pas du nombre d’élèves. */
 	private int applyFeeToCurrentEnrollments(TuitionFee fee, String deferralApprovalReason, EmployeeActor actor) {
-		int count = 0;
-		for (Enrollment enrollment : findEnrollments(fee, actor)) {
-			if (matchesFee(fee, enrollment, actor) && createChargeIfAbsent(fee, enrollment, deferralApprovalReason, actor)) {
-				count++;
-			}
+		List<Enrollment> targeted = findEnrollments(fee, actor).stream()
+			.filter(enrollment -> enrollment.active() && fee.appliesTo(enrollment.studentId(), enrollment.schoolClassId())).toList();
+		if (targeted.isEmpty()) {
+			return 0;
 		}
-		return count;
+		try {
+			var classIds = fee.schoolClassIds().isEmpty() ? null : findClassIds(fee.establishmentId(), actor);
+			var charged = tuitionRepository.findChargedStudentIds(fee.id());
+			List<Enrollment> missing = targeted.stream()
+				.filter(enrollment -> (classIds == null || classIds.contains(enrollment.schoolClassId()))
+					&& !charged.contains(enrollment.studentId())).toList();
+			if (missing.isEmpty()) {
+				return 0;
+			}
+			Map<UUID, Student> students = studentApplicationService.findActiveByIds(fee.establishmentId(),
+				missing.stream().map(Enrollment::studentId).toList(), actor).stream()
+				.collect(java.util.stream.Collectors.toMap(Student::id, java.util.function.Function.identity()));
+			List<Enrollment> chargeable = missing.stream().filter(enrollment -> students.containsKey(enrollment.studentId())).toList();
+			paymentSchedules.initializeAll(fee, chargeable, students, deferralApprovalReason, actor.username());
+			return chargeable.size();
+		} catch (SchoolCatalogNotFoundException | StudentNotFoundException exception) {
+			return 0;
+		} catch (SchoolCatalogAccessDeniedException | StudentAccessDeniedException exception) {
+			throw new TuitionAccessDeniedException();
+		}
+	}
+
+	private java.util.Set<UUID> findClassIds(UUID establishmentId, EmployeeActor actor) {
+		return schoolCatalogApplicationService.findClasses(establishmentId, actor).stream().map(SchoolClass::id)
+			.collect(java.util.stream.Collectors.toSet());
 	}
 
 	private List<Enrollment> findEnrollments(TuitionFee fee, EmployeeActor actor) {
@@ -436,45 +459,6 @@ public class TuitionApplicationService {
 		} catch (EnrollmentNotFoundException | AcademicCalendarNotFoundException exception) {
 			throw new TuitionNotFoundException();
 		} catch (EnrollmentAccessDeniedException | AcademicCalendarAccessDeniedException exception) {
-			throw new TuitionAccessDeniedException();
-		}
-	}
-
-	private boolean matchesFee(TuitionFee fee, Enrollment enrollment, EmployeeActor actor) {
-		if (!enrollment.active() || fee.studentId() != null && !fee.studentId().equals(enrollment.studentId())) {
-			return false;
-		}
-		if (fee.schoolClassIds().isEmpty()) {
-			return true;
-		}
-		if (!fee.schoolClassIds().contains(enrollment.schoolClassId())) {
-			return false;
-		}
-		try {
-			SchoolClass schoolClass = schoolCatalogApplicationService.findClassInYear(fee.establishmentId(),
-				fee.academicYearId(), enrollment.schoolClassId(), actor);
-			return fee.schoolClassIds().contains(schoolClass.id());
-		} catch (SchoolCatalogNotFoundException exception) {
-			return false;
-		} catch (SchoolCatalogAccessDeniedException exception) {
-			throw new TuitionAccessDeniedException();
-		}
-	}
-
-	private boolean createChargeIfAbsent(TuitionFee fee, Enrollment enrollment, String deferralApprovalReason,
-		EmployeeActor actor) {
-		if (tuitionRepository.existsCharge(fee.id(), enrollment.studentId())) {
-			return false;
-		}
-		try {
-			Student student = studentApplicationService.findById(fee.establishmentId(), enrollment.studentId(), actor);
-			var charge = tuitionRepository.saveCharge(fee, student);
-			paymentSchedules.initialize(charge, enrollment,
-				paymentSchedules.deferralApproval(fee, enrollment, null, false, deferralApprovalReason), false, actor.username());
-			return true;
-		} catch (StudentNotFoundException exception) {
-			return false;
-		} catch (StudentAccessDeniedException exception) {
 			throw new TuitionAccessDeniedException();
 		}
 	}

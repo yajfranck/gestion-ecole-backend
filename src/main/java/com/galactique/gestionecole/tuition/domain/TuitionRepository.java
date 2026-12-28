@@ -13,7 +13,11 @@ public interface TuitionRepository {
 	Optional<TuitionFee> findFee(UUID feeId, UUID establishmentId, UUID academicYearId);
 	TuitionFee extendFeeClasses(UUID feeId, UUID establishmentId, UUID academicYearId, List<UUID> schoolClassIds);
 	boolean existsCharge(UUID feeId, UUID studentId);
+	/** Élèves ayant déjà une créance pour ce frais. */
+	java.util.Set<UUID> findChargedStudentIds(UUID feeId);
 	StudentFeeCharge saveCharge(TuitionFee fee, Student student);
+	/** Insère en lot des créances dont l'identifiant et le montant sont déjà fixés. */
+	void saveCharges(List<StudentFeeCharge> charges);
 	StudentFeeCharge updateChargeAmount(UUID chargeId, BigDecimal amount);
 	List<StudentFeeCharge> findChargesForStudent(UUID establishmentId, UUID studentId);
 	List<StudentFeeCharge> findChargesForStudentAndYear(UUID establishmentId, UUID studentId, UUID academicYearId);

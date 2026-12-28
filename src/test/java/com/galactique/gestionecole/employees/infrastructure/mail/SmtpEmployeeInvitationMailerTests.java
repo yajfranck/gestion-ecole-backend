@@ -80,16 +80,15 @@ class SmtpEmployeeInvitationMailerTests {
 	}
 
 	@Test
-	void propagatesSendFailureSoTheOnboardingTransactionRollsBack() {
+	void propagatesSendFailureSoTheCallerReportsTheMissingInvitation() {
 		doThrow(new MailSendException("panne SMTP")).when(mailSender).send(any(SimpleMailMessage.class));
 
 		SmtpEmployeeInvitationMailer mailer =
 			new SmtpEmployeeInvitationMailer(mailSender, ACCEPT_URL, FROM_ADDRESS);
 		Employee invited = employee("awa.diallo@example.org");
 
-		// Sans propagation, l'onboarding creerait un etablissement et un employe
-		// dont l'administrateur ne recevrait jamais son lien d'invitation, et
-		// aucun endpoint de renvoi n'existe aujourd'hui pour le rattraper.
+		// Sans propagation, l'appelant annoncerait une invitation envoyee alors que
+		// l'employe ne recevrait jamais son lien.
 		assertThrows(MailSendException.class, () -> mailer.sendInvitation(invited, "jeton-abc"));
 	}
 }

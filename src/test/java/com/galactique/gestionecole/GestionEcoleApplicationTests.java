@@ -57,6 +57,9 @@ class GestionEcoleApplicationTests {
 	private PasswordEncoder passwordEncoder;
 
 	@Autowired
+	private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+	@Autowired
 	private EstablishmentRepository establishmentRepository;
 
 	@Autowired
@@ -102,6 +105,9 @@ class GestionEcoleApplicationTests {
 			.getContentAsString();
 		String rotatedRefreshToken = JsonPath.read(refreshResponse, "$.refreshToken");
 		assertNotEquals(originalRefreshToken, rotatedRefreshToken);
+		// Au-delà du court délai toléré pour une réponse perdue.
+		assertEquals(1, jdbc.update("UPDATE security_refresh_tokens SET rotated_at = ? WHERE rotated_at IS NOT NULL",
+			java.sql.Timestamp.from(java.time.Instant.now().minusSeconds(61))));
 
 		mockMvc.perform(post("/api/v1/refresh")
 			.contentType(MediaType.APPLICATION_JSON)

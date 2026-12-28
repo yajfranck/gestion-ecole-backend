@@ -20,6 +20,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import com.galactique.gestionecole.support.SchoolWorld;
 import com.galactique.gestionecole.support.SchoolWorld.Person;
@@ -76,6 +77,44 @@ class ConversationControllerTests {
 		guardian(post(MINE + "/" + id + "/messages"), parent, "{\"body\":\"x\"}").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CONVERSATION_CLOSED"));
 		staff(post(url(school) + "/" + id + "/messages"), first, "{\"body\":\"x\"}").andExpect(status().isConflict());
 		assertFalse(output.getAll().contains("Secret-"));
+	}
+
+	@Test
+	void aMessageSentAgainAfterATimeoutIsNotDuplicated() throws Exception {
+		School school = world.school();
+		UUID child = world.student(school);
+		Person parent = world.guardian(child);
+		Person member = world.employee(school);
+		String first = ",\"clientMessageId\":\"" + UUID.randomUUID() + "\"}";
+		String start = guardianRequest(school, child, "Bonjour").replaceAll("}$", java.util.regex.Matcher.quoteReplacement(first));
+		String id = id(guardian(post(MINE), parent, start).andExpect(status().isCreated()));
+		guardian(post(MINE), parent, start).andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(id));
+		guardian(get(MINE), parent, null).andExpect(jsonPath("$.content", hasSize(1)));
+
+		for (boolean staff : new boolean[] {false, true}) {
+			String messages = (staff ? url(school) : MINE) + "/" + id + "/messages";
+			String key = ",\"clientMessageId\":\"" + UUID.randomUUID() + "\"}";
+			String sent = id(send(staff, post(messages), staff ? member : parent, "{\"body\":\"Oui\"" + key).andExpect(status().isCreated()));
+			send(staff, post(messages), staff ? member : parent, "{\"body\":\"Oui\"" + key).andExpect(status().isCreated())
+				.andExpect(jsonPath("$.id").value(sent));
+			send(staff, post(messages), staff ? member : parent, "{\"body\":\"Non\"" + key).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("CLIENT_MESSAGE_ID_REUSED"));
+			// Le même identifiant choisi par un autre compte reste un nouveau message.
+			send(!staff, post((staff ? MINE : url(school)) + "/" + id + "/messages"), staff ? parent : member, "{\"body\":\"Non\"" + key)
+				.andExpect(status().isCreated());
+		}
+		guardian(get(MINE + "/" + id + "/messages"), parent, null).andExpect(jsonPath("$.totalElements").value(5));
+		guardian(post(MINE + "/" + id + "/messages"), parent, "{\"body\":\"x\",\"clientMessageId\":\"abc\"}").andExpect(status().isBadRequest());
+
+		String internal = "{\"kind\":\"INTERNAL\",\"subject\":\"Conseil\",\"body\":\"x\",\"employeeIds\":[\"" + world.employee(school).id() + "\"]"
+			+ ",\"clientMessageId\":\"" + UUID.randomUUID() + "\"}";
+		String opened = id(staff(post(url(school)), member, internal).andExpect(status().isCreated()));
+		staff(post(url(school)), member, internal).andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(opened));
+		staff(post(url(school)), member, internal.replace("Conseil", "Autre")).andExpect(status().isConflict());
+	}
+
+	private ResultActions send(boolean staff, MockHttpServletRequestBuilder request, Person person, String json) throws Exception {
+		return staff ? staff(request, person, json) : guardian(request, person, json);
 	}
 
 	@Test

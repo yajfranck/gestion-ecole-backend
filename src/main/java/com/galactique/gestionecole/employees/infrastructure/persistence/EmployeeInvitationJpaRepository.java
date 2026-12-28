@@ -19,4 +19,10 @@ public interface EmployeeInvitationJpaRepository extends JpaRepository<EmployeeI
 	@Query("delete from EmployeeInvitationEntity invitation where invitation.employeeId = :employeeId "
 		+ "and invitation.acceptedAt is null")
 	int deletePendingByEmployeeId(@Param("employeeId") UUID employeeId);
+
+	@org.springframework.data.jpa.repository.Modifying
+	@Query("delete from EmployeeInvitationEntity invitation where invitation.employeeId = :employeeId and invitation.id <> :sentId "
+		+ "and invitation.acceptedAt is null and invitation.createdAt <= :sentAt")
+	void deletePendingBefore(@Param("employeeId") UUID employeeId, @Param("sentId") UUID sentId,
+		@Param("sentAt") java.time.Instant sentAt);
 }

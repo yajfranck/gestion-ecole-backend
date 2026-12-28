@@ -73,7 +73,7 @@ public class ConversationController {
 	public ConversationMessageResponse reply(@PathVariable UUID establishmentId, @PathVariable UUID conversationId,
 		@RequestBody SendMessageRequest request, Authentication authentication) {
 		return ConversationMessageResponse.from(
-			conversations.reply(establishmentId, conversationId, request.body(), authentication.getName()));
+			conversations.reply(establishmentId, conversationId, request.body(), request.clientMessageId(), authentication.getName()));
 	}
 
 	@PostMapping("/{conversationId}/read")

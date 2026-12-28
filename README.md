@@ -98,6 +98,8 @@ export SMTP_STARTTLS='true'
 
 Les paramètres `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_AUTH`, `SMTP_STARTTLS`, `EMPLOYEE_INVITATION_FROM` et `GUARDIAN_INVITATION_FROM` peuvent être surchargés par l’environnement de l’application. Les expéditeurs du personnel et des tuteurs utilisent `SMTP_USERNAME` par défaut. Ne pas inscrire de mot de passe dans les fichiers versionnés.
 
+Le reverse proxy placé devant l’API doit transmettre `X-Forwarded-For` : les limites de connexion, d’inscription et de mot de passe oublié s’appliquent par adresse IP. Sans cet en-tête, seuls les plafonds par identifiant et par compte s’appliquent.
+
 Les invitations du personnel et des tuteurs ainsi que les certificats de scolarité partent toujours par ce serveur SMTP, dans tous les environnements : sans identifiants valides, l’envoi échoue et l’API le signale. Pour essayer l’application sans écrire à de vraies adresses, viser un serveur SMTP de test local (`SMTP_HOST=localhost`, `SMTP_AUTH=false`, `SMTP_STARTTLS=false`).
 
 L’hôte et le port des liens d’invitation du personnel (y compris le premier administrateur d’école) et des tuteurs sont configurables dans `src/main/resources/application.yaml` :
@@ -594,6 +596,8 @@ V40 (`db/migration/V40__allow_enrollment_after_cancellation.sql`) autorise une n
 V42 (`db/migration/V42__add_teacher_role_and_staff_calendar.sql`) ajoute le rôle modèle `TEACHER` (« Enseignant »), à attribuer par le poste : consultation des classes, matières, élèves, inscriptions, emploi du temps et calendrier, saisie des présences, cours, devoirs et séances à distance. Il ne donne accès ni aux finances, ni aux notes de santé, ni au personnel, ni à la messagerie partagée avec les parents. Ses droits valent pour toutes les classes de l’école : aucune restriction aux seules classes de l’enseignant n’existe. `STAFF` reçoit la lecture de l’année et de ses périodes ; `PARENT` est inchangé. Une école qui avait créé son propre rôle `TEACHER` le garde, et le rôle modèle n’est alors pas créé.
 
 V43 (`db/migration/V43__require_fee_types_for_certificate.sql`) ajoute `certificate_required` aux types de frais : ces types doivent être soldés avant la délivrance du certificat de scolarité. Le type système « Inscription » est exigé d’office dans chaque établissement, qui peut changer ce choix.
+
+V49 (`db/migration/V49__add_missing_lookup_indexes.sql`) ajoute des index sur les paiements, échéances, rappels et inscriptions ; les écritures sur ces tables attendent la fin de leur création. V50 (`db/migration/V50__add_saas_payment_idempotency.sql`) ajoute la clé qui empêche d’enregistrer deux fois un paiement d’abonnement. V51 (`db/migration/V51__add_password_resets_and_retry_safety.sql`) crée les liens de mot de passe oublié et permet de renvoyer sans doublon un message ou un renouvellement de session.
 
 À la création d’un établissement, les classes et les matières du contexte camerounais correspondant aux cycles déclarés sont amorcées dans la même transaction, de façon synchrone : un établissement n’est jamais visible sans son catalogue. Le contenu de référence est dans `schoolclasses/domain/CameroonEducationCatalog.java` et reste entièrement modifiable ensuite par l’administrateur de l’école.
 

@@ -9,6 +9,7 @@ import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -247,8 +248,8 @@ class AdmissionTests {
 		assertEquals("AWAITING_PAYMENT", statusOf(request));
 		clearInvocations(mailSender);
 		pay(school, student, type, fee, "6000", staff).andExpect(status().isCreated());
+		verify(mailSender, timeout(5000)).send(any(SimpleMailMessage.class));
 		assertEquals("INVITED", statusOf(request));
-		verify(mailSender).send(any(SimpleMailMessage.class));
 		assertTrue(lastMail().getSubject().contains("Invitation"));
 		assertPending(school, student, staff, false);
 		assertTrue(authorizations.snapshot(parent).establishmentPermissions().isEmpty());
@@ -308,9 +309,11 @@ class AdmissionTests {
 		String request = submitted(school, parent());
 		String url = school.url() + "/admissions/" + request;
 		UUID student = UUID.fromString(JsonPath.read(body(send(post(url + "/accept"), staff, ACCEPT)), "$.request.studentId"));
+		clearInvocations(mailSender);
 		doThrow(new MailSendException("panne")).when(mailSender).send(any(SimpleMailMessage.class));
 		pay(school, student, type, fee, "10000", staff).andExpect(status().isCreated()).andExpect(jsonPath("$.balance").value(0));
-		assertEquals("AWAITING_PAYMENT", statusOf(request));
+		verify(mailSender, timeout(5000)).send(any(SimpleMailMessage.class));
+		awaitStatus(request, "AWAITING_PAYMENT");
 		send(get(url), staff).andExpect(jsonPath("$.requiredFees[0].settled").value(true));
 		doNothing().when(mailSender).send(any(SimpleMailMessage.class));
 		send(post(url + "/invitation"), staff).andExpect(status().isNoContent());
@@ -331,7 +334,7 @@ class AdmissionTests {
 		String student = JsonPath.read(accepted, "$.request.studentId");
 		send(post(school.yearUrl() + "/enrollments"), staff, "{\"studentId\":\"" + student + "\",\"schoolClassId\":\"" + school.classId()
 			+ "\",\"payments\":[{\"feeId\":\"" + fee + "\",\"amount\":50000,\"paymentMethodCode\":\"CASH\"}]}").andExpect(status().isCreated());
-		assertEquals("INVITED", statusOf(request));
+		awaitStatus(request, "INVITED");
 	}
 
 	@Test
@@ -351,9 +354,9 @@ class AdmissionTests {
 			String request = submitted(school, parent());
 			UUID student = UUID.fromString(JsonPath.read(body(send(post(school.url() + "/admissions/" + request + "/accept"), staff, ACCEPT)), "$.request.studentId"));
 			pay(school, student, type, fee, "5000", staff).andExpect(status().isCreated());
-			assertEquals(full ? "AWAITING_PAYMENT" : "INVITED", statusOf(request));
+			awaitStatus(request, full ? "AWAITING_PAYMENT" : "INVITED");
 			pay(school, student, type, fee, "5000", staff).andExpect(status().isCreated());
-			assertEquals("INVITED", statusOf(request));
+			awaitStatus(request, "INVITED");
 		}
 	}
 
@@ -427,6 +430,50 @@ class AdmissionTests {
 		doNothing().when(mailSender).send(any(SimpleMailMessage.class));
 		assertEquals("SUBMITTED", jdbc.queryForObject("SELECT status FROM admission_requests WHERE id = ?", String.class, UUID.fromString(request)));
 		assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM students WHERE establishment_id = ?", Integer.class, school.id()));
+	}
+
+	@Test
+	void aFailedDecisionMailPutsTheRequestBackToReview() throws Exception {
+		School school = openSchool();
+		String staff = staff(school);
+		String request = submitted(school, parent());
+		String url = school.url() + "/admissions/" + request;
+		doThrow(new MailSendException("panne")).when(mailSender).send(any(SimpleMailMessage.class));
+		send(post(url + "/reject"), staff, "{\"message\":\"Complet\"}").andExpect(status().isServiceUnavailable());
+		assertEquals("SUBMITTED", statusOf(request));
+		send(post(url + "/request-changes"), staff, "{\"message\":\"Acte\"}").andExpect(status().isServiceUnavailable());
+		assertEquals("SUBMITTED", statusOf(request));
+		doNothing().when(mailSender).send(any(SimpleMailMessage.class));
+		send(post(url + "/reject"), staff, "{\"message\":\"Complet\"}").andExpect(status().isOk());
+		assertEquals("REJECTED", statusOf(request));
+	}
+
+	@Test
+	void aRegistrationWhoseMailFailsLeavesNoTrace() throws Exception {
+		String email = email();
+		doThrow(new MailSendException("panne")).when(mailSender).send(any(SimpleMailMessage.class));
+		register(email).andExpect(status().isServiceUnavailable());
+		assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM parent_registrations WHERE email = ?", Integer.class, email));
+	}
+
+	@Test
+	void theDocumentsOfAnAccountShareOneStorageLimit() throws Exception {
+		School school = openSchool();
+		String parent = parent();
+		String request = submitted(school, parent);
+		String other = parent();
+		String otherRequest = submitted(school, other);
+		send(post(school.url() + "/admissions/" + request + "/request-changes"), staff(school), "{\"message\":\"Acte\"}").andExpect(status().isOk());
+		send(post(school.url() + "/admissions/" + otherRequest + "/request-changes"), staff(school), "{\"message\":\"Acte\"}").andExpect(status().isOk());
+		String type = jdbc.queryForObject("SELECT CAST(document_type_id AS VARCHAR) FROM admission_documents WHERE request_id = ?",
+			String.class, UUID.fromString(request));
+		jdbc.update("UPDATE admission_documents SET file_size = 209715200 - ? WHERE request_id = ?", PDF.length, UUID.fromString(request));
+		upload(request, type, "a.pdf", "application/pdf", PDF, parent).andExpect(status().isCreated());
+		long before = files();
+		upload(request, type, "b.pdf", "application/pdf", PDF, parent).andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("STORAGE_LIMIT"));
+		assertEquals(before, files());
+		upload(otherRequest, type, "b.pdf", "application/pdf", PDF, other).andExpect(status().isCreated());
 	}
 
 	@Test
@@ -588,6 +635,14 @@ class AdmissionTests {
 	private ResultActions confirm(String token, String password) throws Exception {
 		return mvc.perform(post(REGISTER + "/confirm").contentType(MediaType.APPLICATION_JSON)
 			.content("{\"token\":\"" + token + "\",\"password\":\"" + password + "\"}"));
+	}
+
+	/** L'invitation après paiement est traitée en arrière-plan. */
+	private void awaitStatus(String request, String expected) throws Exception {
+		for (int attempt = 0; attempt < 100 && !expected.equals(statusOf(request)); attempt++) {
+			Thread.sleep(50);
+		}
+		assertEquals(expected, statusOf(request));
 	}
 
 	private SimpleMailMessage lastMail() {

@@ -7,10 +7,12 @@ import java.util.Currency;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.IntStream;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,6 +38,7 @@ import com.galactique.gestionecole.subscriptions.domain.SubscriptionUsage;
 @Service
 public class SubscriptionApplicationService {
 	private static final int MAX_PAGE_SIZE = 100;
+	private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 100;
 	private static final BigDecimal MAX_AMOUNT = new BigDecimal("999999999999.99");
 
 	private final SubscriptionRepository subscriptions;
@@ -239,25 +242,45 @@ public class SubscriptionApplicationService {
 		return invoice(current.id(), invoiceId);
 	}
 
+	/** Rejouer la même demande avec la même clé renvoie la facture sans second paiement. */
 	@Transactional
-	public SaasInvoice recordPayment(UUID invoiceId, RecordSaasPaymentCommand command, String username) {
+	public SaasInvoice recordPayment(UUID invoiceId, RecordSaasPaymentCommand command, String idempotencyKey, String username) {
 		callerScope.requirePlatformScope(username);
+		if (idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > MAX_IDEMPOTENCY_KEY_LENGTH) {
+			throw new SubscriptionValidationException("An Idempotency-Key of at most 100 characters is required");
+		}
 		requireAmount(command.amount(), "amount");
 		if (command.paidOn().isAfter(calendar.today())) {
 			throw new SubscriptionValidationException("paidOn must not be in the future");
 		}
 		Subscription current = lockByInvoice(invoiceId);
 		SaasInvoice invoice = invoice(current.id(), invoiceId);
+		String reference = command.reference() == null || command.reference().isBlank() ? null : command.reference().strip();
+		// Avant les contrôles d'état et de solde : le paiement rejoué a déjà réduit le solde.
+		var previous = subscriptions.findPaymentByIdempotencyKey(idempotencyKey);
+		if (previous.isPresent()) {
+			SaasPayment recorded = previous.get();
+			if (!recorded.invoiceId().equals(invoiceId) || recorded.amount().compareTo(command.amount()) != 0
+				|| recorded.method() != command.method() || !Objects.equals(recorded.reference(), reference)
+				|| !recorded.paidOn().equals(command.paidOn())) {
+				throw idempotencyKeyReused();
+			}
+			return invoice;
+		}
 		if (invoice.cancelled()) {
 			throw stateConflict();
 		}
 		if (command.amount().compareTo(invoice.balance()) > 0) {
 			throw new SubscriptionConflictException("SUBSCRIPTION_OVERPAYMENT", "The payment exceeds the invoice balance");
 		}
-		String reference = command.reference() == null || command.reference().isBlank() ? null : command.reference().strip();
 		SaasPayment payment = new SaasPayment(UUID.randomUUID(), invoiceId, command.amount().setScale(2), command.method(),
 			reference, command.paidOn(), username, calendar.now(), null, null);
-		subscriptions.insertPayment(payment);
+		try {
+			subscriptions.insertPayment(payment, idempotencyKey);
+		} catch (DuplicateKeyException exception) {
+			// Même clé utilisée au même moment sur la facture d'un autre abonnement, donc sous un autre verrou.
+			throw idempotencyKeyReused();
+		}
 		states.record(current, "PAYMENT_RECORDED", null, null, username, amountOf(invoice, payment));
 		states.apply(current, username);
 		return invoice(current.id(), invoiceId);
@@ -372,6 +395,11 @@ public class SubscriptionApplicationService {
 			|| amount.stripTrailingZeros().scale() > 2) {
 			throw new SubscriptionValidationException(field + " must be positive with at most two decimals");
 		}
+	}
+
+	private static SubscriptionConflictException idempotencyKeyReused() {
+		return new SubscriptionConflictException("IDEMPOTENCY_KEY_REUSED",
+			"The Idempotency-Key was already used for a different payment");
 	}
 
 	private static SubscriptionConflictException stateConflict() {

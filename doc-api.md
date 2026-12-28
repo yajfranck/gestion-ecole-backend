@@ -76,9 +76,11 @@ Cet instantané n’accorde rien : le serveur relit les droits en base à chaque
 | --- | --- |
 | `400 Bad Request` | Corps JSON absent/invalide ou violation des contraintes de validation. |
 | `401 Unauthorized` | Identifiants invalides. La réponse est vide. |
-| `429 Too Many Requests` | Trop d’échecs pour cet identifiant (10 en 15 minutes par défaut), que le compte existe ou non. L’en-tête `Retry-After` donne l’attente en secondes. Le compteur est en base : il est commun à toutes les instances et survit à un redémarrage. |
+| `429 Too Many Requests` | Trop d’échecs en 15 minutes, que le compte existe ou non : 10 pour cet identifiant depuis cette adresse IP, 100 pour cet identifiant toutes adresses confondues, ou 100 depuis cette adresse IP. L’en-tête `Retry-After` donne l’attente en secondes. Le compteur est en base : il est commun à toutes les instances et survit à un redémarrage. |
 
-Une connexion réussie remet le compteur à zéro. Les seuils se règlent avec `app.security.login.max-failures` et `app.security.login.failure-window`.
+Une connexion réussie ou une réinitialisation du mot de passe remet à zéro les compteurs de l’identifiant, pas celui de l’adresse IP. Les seuils se règlent avec `app.security.login.max-failures`, `max-failures-per-login`, `max-failures-per-address` et `failure-window`.
+
+L’adresse IP vient de `X-Forwarded-For`, lu seulement si la requête arrive d’un proxy situé sur un réseau privé (`server.forward-headers-strategy: native`). Une adresse privée est celle d’un proxy qui ne transmet pas cet en-tête : elle n’est pas limitée, seuls les seuils par identifiant s’appliquent. En IPv6, un réseau `/64` compte pour une adresse.
 
 Pour appeler une route protégée, transmettre le jeton reçu dans l’en-tête :
 
@@ -104,11 +106,27 @@ Renouvelle le JWT d’accès à partir d’un refresh token. Cette route n’exi
 
 **Erreur `401 Unauthorized`** : refresh token absent de la base, expiré, déjà utilisé ou associé à un compte désactivé/verrouillé. La réutilisation d’un ancien token révoque les refresh tokens encore actifs de sa famille.
 
+**Nouvel essai** : pendant 60 secondes après son renouvellement, l’ancien token reste échangeable, pour une réponse perdue ou deux onglets simultanés. Cette tolérance ne s’applique plus après une déconnexion, un changement ou une réinitialisation du mot de passe.
+
 ### `POST /api/v1/logout`
 
 Termine la session côté serveur en révoquant le refresh token fourni et ceux de sa famille. Route publique, sans JWT. Corps identique à `POST /api/v1/refresh`.
 
 Réponse `204 No Content`, y compris pour un token inconnu ou déjà révoqué ; `400` si le token est absent ou blanc. Le JWT d’accès déjà émis reste valable jusqu’à son expiration (15 minutes au plus) : le client doit l’effacer.
+
+### `POST /api/v1/password-resets`
+
+Mot de passe oublié. Route publique. Corps : `{"email":"awa@example.org"}`.
+
+Réponse `202 Accepted`, identique que l’adresse ait un compte ou non ; l’e-mail part ensuite, seulement vers un compte actif et trois fois par heure au plus. `400` si l’adresse est invalide ; `429` avec `Retry-After` au-delà de 30 demandes par heure depuis une adresse IP ; `503` si trop d’envois sont en attente.
+
+Le lien reçu, `/reset-password#token=…`, est à usage unique et valable une heure. Un changement de mot de passe ou d’adresse du compte l’annule.
+
+### `POST /api/v1/password-resets/confirm`
+
+Route publique. Corps : `{"token":"…","password":"…"}`.
+
+Réponse `204 No Content` : le mot de passe est remplacé, toutes les sessions sont fermées et le blocage dû aux échecs de connexion est levé pour cet identifiant. `400` si le mot de passe a moins de 12 caractères ou plus de 72 octets UTF-8 ; `401` si le lien est invalide, expiré ou déjà utilisé.
 
 ### `PUT /api/v1/user/me/password`
 
@@ -320,7 +338,7 @@ Ils sont créés de façon synchrone dans la transaction de l’établissement e
 
 Une matière partagée par plusieurs cycles, comme `FRANCAIS` entre `COLLEGE` et `LYCEE`, n’est créée qu’une fois : son code est unique dans l’établissement. Les deux sous-systèmes gardent leurs propres matières ; un établissement bilingue reçoit `FRANCAIS` et `ENGLISH` côte à côte, et chaque classe ne reçoit que les matières de son sous-système. Ce catalogue n’est qu’un point de départ : l’administrateur peut ensuite ajouter, modifier ou archiver classes et matières par les routes de gestion correspondantes.
 
-Réponse `201 Created` avec l’établissement et `administratorInvitation` (`employeeId`, `status: "INVITATION_SENT"`). Le premier administrateur reçoit une invitation pour définir son mot de passe. Son matricule est attribué par le serveur. L’email est unique dans l’établissement. Un compte existant actif peut recevoir un second rattachement (`status: ACCOUNT_LINKED`) sans modifier son mot de passe ; deux écoles peuvent inviter la même adresse avant la première acceptation, qui rattache alors tous ces emplois au nouveau compte ; un code d’école déjà utilisé renvoie `409 Conflict`; un échec SMTP renvoie `503 Service Unavailable`.
+Réponse `201 Created` avec l’établissement et `administratorInvitation` (`employeeId`, `status: "INVITATION_SENT"`). Le premier administrateur reçoit une invitation pour définir son mot de passe. Son matricule est attribué par le serveur. L’email est unique dans l’établissement. Un compte existant actif peut recevoir un second rattachement (`status: ACCOUNT_LINKED`) sans modifier son mot de passe ; deux écoles peuvent inviter la même adresse avant la première acceptation, qui rattache alors tous ces emplois au nouveau compte ; un code d’école déjà utilisé renvoie `409 Conflict`. Si l’e-mail échoue, `503` avec `code: INVITATION_NOT_SENT` : l’établissement et la fiche de l’administrateur sont enregistrés, seule l’invitation est à renvoyer depuis le personnel.
 
 ### `PATCH /api/v1/establishments/{establishmentId}`
 
@@ -1730,7 +1748,7 @@ Pour remplacer un tuteur par une autre personne, utiliser `DELETE` puis `POST`, 
 
 ### `POST /api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}/invitation`
 
-Renvoie l’e-mail d’activation d’un tuteur sans compte, par exemple après expiration. Requiert `can_guardian_link`. Aucun corps. Les liens précédents deviennent inutilisables ; le nouveau est valable 48 heures. Réponse `200 OK` au format du `POST` de rattachement : `accessStatus` vaut `INVITATION_SENT`, ou `ACCESS_ALREADY_ACTIVE` si un compte existait à cette adresse et vient d’être rattaché, sans e-mail. `404` si le lien est absent ou hors périmètre ; `409` avec `code` `GUARDIAN_ACCESS_ACTIVE` (compte déjà activé), `GUARDIAN_EMAIL_MISSING` ou `GUARDIAN_EMAIL_IN_USE` ; `503` si l’envoi échoue, le lien précédent restant alors valable.
+Renvoie l’e-mail d’activation d’un tuteur sans compte, par exemple après expiration. Requiert `can_guardian_link`. Aucun corps. Les liens précédents deviennent inutilisables ; le nouveau est valable 48 heures. Réponse `200 OK` au format du `POST` de rattachement : `accessStatus` vaut `INVITATION_SENT`, ou `ACCESS_ALREADY_ACTIVE` si un compte existait à cette adresse et vient d’être rattaché, sans e-mail. `404` si le lien est absent ou hors périmètre ; `409` avec `code` `GUARDIAN_ACCESS_ACTIVE` (compte déjà activé), `GUARDIAN_EMAIL_MISSING` ou `GUARDIAN_EMAIL_IN_USE` ; `503` avec `code: INVITATION_NOT_SENT` si l’envoi échoue, le lien précédent restant alors valable. Ce code accompagne aussi un rattachement ou un changement d’e-mail dont l’invitation n’est pas partie : la modification est enregistrée, l’invitation est à renvoyer.
 
 ### `DELETE /api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}`
 
@@ -1828,7 +1846,7 @@ Base des routes parent : `/api/v1/establishments/{establishmentId}/guardians/me/
 - `GET /{contentId}` — détail publié uniquement.
 - `GET /{contentId}/attachments` et `GET /{contentId}/attachments/{attachmentId}` — métadonnées/téléchargement des pièces jointes du contenu publié.
 
-Les routes parent réutilisent `can_guardian_read_children` et réévaluent le lien parent/enfant et l’inscription à chaque accès. Un brouillon, contenu archivé, pièce jointe liée à un autre contenu ou objet hors classe est masqué par `404`. Upload invalide, taille dépassée, média interdit ou plage de pagination invalide : `400`; transition d’état incompatible : `409`.
+Les routes parent réutilisent `can_guardian_read_children` et réévaluent le lien parent/enfant et l’inscription à chaque accès. Un brouillon, contenu archivé, pièce jointe liée à un autre contenu ou objet hors classe est masqué par `404`. Upload invalide, taille dépassée, média interdit ou plage de pagination invalide : `400`; transition d’état incompatible : `409`. L’inscription de l’enfant pour l’année doit être active : après son annulation, la liste, le détail, les pièces jointes et leur téléchargement renvoient `404`, comme sans inscription. Frais, paiements et présences restent consultables.
 
 ## Licences plateforme
 
@@ -1865,7 +1883,17 @@ Crée une fiche de personnel et envoie une invitation par courriel. L’attribut
 }
 ```
 
-L’établissement est déterminé par le poste. Réponse : `201 Created` avec `employeeId` et `status: "INVITATION_SENT"`. Si l’adresse possède déjà un compte, celui-ci est rattaché sans e-mail ni changement de mot de passe et `status` vaut `ACCESS_ALREADY_ACTIVE`. Le serveur attribue le matricule (`EMP-` suivi de huit chiffres), renvoyé par la fiche et jamais modifiable ; un `employeeNumber` envoyé par un ancien client est ignoré, et les matricules existants sont conservés. L’email est unique dans l’établissement, pas entre écoles : un doublon local renvoie `409 Conflict`; l’envoi SMTP indisponible renvoie `503 Service Unavailable`.
+L’établissement est déterminé par le poste. Réponse : `201 Created` avec `employeeId` et `status: "INVITATION_SENT"`. Si l’adresse possède déjà un compte, celui-ci est rattaché sans e-mail ni changement de mot de passe et `status` vaut `ACCESS_ALREADY_ACTIVE`. Le serveur attribue le matricule (`EMP-` suivi de huit chiffres), renvoyé par la fiche et jamais modifiable ; un `employeeNumber` envoyé par un ancien client est ignoré, et les matricules existants sont conservés. L’email est unique dans l’établissement, pas entre écoles : un doublon local renvoie `409 Conflict`.
+
+Si l’e-mail échoue, `503` avec `code: INVITATION_NOT_SENT` : la fiche est enregistrée, il faut renvoyer l’invitation et non recréer l’employé.
+
+**Droits transmis** (`403`, `code: PERMISSION_NOT_HELD`), hors périmètre plateforme et administrateur de l’école :
+
+- placer une personne sur un poste portant `ESTABLISHMENT_ADMIN` ou un droit de gestion des accès (création et modification de rôles, de postes ou d’employés) exige de détenir ce droit ; les autres postes restent ouverts au gestionnaire du personnel ;
+- changer son propre poste, ou l’e-mail d’un employé qui a déjà un compte, exige de détenir tous les droits concernés ;
+- ajouter un droit à un rôle, ou un rôle à un poste, exige de détenir les droits ajoutés. Les droits déjà présents ne sont pas contrôlés.
+
+Un droit suspendu par la coupure d’un module reste détenu.
 
 ### `POST /api/v1/employees/invitations/accept`
 
@@ -1882,7 +1910,7 @@ Réponse : `204 No Content`. Un token invalide, expiré ou déjà utilisé renvo
 
 ### `POST /api/v1/establishments/{establishmentId}/employees/{employeeId}/invitation`
 
-Renvoie l’invitation d’un employé actif sans compte, par exemple après expiration. Requiert `can_employee_create`. Aucun corps. Les liens précédents deviennent inutilisables. Réponse `200 OK` avec `employeeId` et `status` (`INVITATION_SENT`, ou `ACCESS_ALREADY_ACTIVE` si un compte existait et vient d’être rattaché). `409` si l’employé a déjà un compte ; `404` s’il est absent, désactivé ou hors périmètre ; `503` si l’envoi échoue.
+Renvoie l’invitation d’un employé actif sans compte, par exemple après expiration. Requiert `can_employee_create`. Aucun corps. Les liens précédents deviennent inutilisables une fois le nouveau envoyé. Réponse `200 OK` avec `employeeId` et `status` (`INVITATION_SENT`, ou `ACCESS_ALREADY_ACTIVE` si un compte existait et vient d’être rattaché). `409` si l’employé a déjà un compte ; `404` s’il est absent, désactivé ou hors périmètre ; `503` avec `code: INVITATION_NOT_SENT` si l’envoi échoue, le lien précédent restant alors valable.
 
 ### `POST /api/v1/establishments/{establishmentId}/employees/{employeeId}/reactivation`
 
@@ -2037,6 +2065,8 @@ Les destinataires sont recalculés à chaque lecture. Une personne à la fois pa
 
 Ouverture par l’école : `{"kind":"SCHOOL_GUARDIAN","subject":"Absence","body":"Bonjour","studentId":"…","guardianId":"…"}` ou `{"kind":"INTERNAL","subject":"Conseil","body":"Bonjour","employeeIds":["…"]}`. Sujet : 160 caractères ; message : 4000 ; 50 participants au plus.
 
+**Nouvel envoi sans doublon.** Les quatre `POST` qui créent une conversation ou un message acceptent `clientMessageId`, un UUID facultatif choisi par le client et unique par compte. Renvoyer le même identifiant avec le même contenu retourne `201` et l’enregistrement d’origine. Avec un autre contenu, ou pendant que le premier envoi se termine : `409 CLIENT_MESSAGE_ID_REUSED`. Une valeur qui n’est pas un UUID renvoie `400`.
+
 La messagerie de l’école est réservée à ses employés actifs : un administrateur plateforme non membre reçoit `403`. Une conversation `SCHOOL_GUARDIAN` est partagée par les membres habilités. Une conversation `INTERNAL` n’existe que pour ses participants ; pour tout autre compte, même administrateur, elle renvoie `404`. Le retrait du lien tuteur coupe l’accès. Les non-lus sont propres à chaque compte et répondre vaut lecture.
 
 ## Cours à distance (V38)
@@ -2060,7 +2090,7 @@ En modification, un champ omis ou `null` est conservé ; un texte vide efface `i
 
 Participation : `{"entries":[{"studentId":"…","status":"PRESENT"}]}`, dès le début de la séance (`409 REMOTE_SESSION_NOT_STARTED` avant). Les élèves absents du corps gardent leur état. Le tuteur ne voit les séances que si l’enfant a une inscription active ; `participationStatus` vaut `null` sans saisie.
 
-## Comptes parents et admissions (V45 à V48)
+## Comptes parents et admissions (V45 à V48, V51)
 
 Un parent crée son compte, recherche une école, prépare le dossier de son enfant et l’envoie. **Il n’accède à l’école qu’après avoir accepté l’invitation** envoyée quand l’école a retenu la demande et que le premier frais requis est réglé, sauf si l’école choisit de ne pas attendre ce paiement.
 
@@ -2068,7 +2098,7 @@ Un parent crée son compte, recherche une école, prépare le dossier de son enf
 
 | Méthode et route | Corps | Réponse |
 | --- | --- | --- |
-| `POST /parent-registrations` | `{"firstName":"Awa","lastName":"Exemple","email":"awa@example.org","phone":"+237 600000000"}` | `202`, identique que l’adresse soit connue ou non ; `400`, `429`, `503` (e-mail non envoyé, rien n’est enregistré). |
+| `POST /parent-registrations` | `{"firstName":"Awa","lastName":"Exemple","email":"awa@example.org","phone":"+237 600000000"}` | `202`, identique que l’adresse soit connue ou non ; `400`, `429` (30 demandes par heure depuis une adresse IP, 200 au total), `503` (e-mail non envoyé, rien n’est enregistré). |
 | `POST /parent-registrations/confirm` | `{"token":"…","password":"…"}` | `204` ; `400` mot de passe hors règles (12 caractères au moins, 72 octets au plus) ; `401` lien invalide, expiré ou utilisé. |
 
 Depuis la V47, `phone` est obligatoire : 8 à 15 chiffres, `+`, espaces, points, tirets et parenthèses acceptés, 40 caractères au plus. Il est enregistré sur le compte du parent et n’est pas transmis aux écoles : chacune reçoit le `phone` de la demande.
@@ -2115,13 +2145,13 @@ Chaque route ne porte que sur les demandes du compte connecté (`404` pour celle
 
 Dans `documentTypes` (20 au plus), garder l’`id` d’une pièce conservée ; une pièce omise n’est plus demandée mais les fichiers reçus restent lisibles. Sans réglage, une école ne reçoit aucune demande. Au moins une classe active est exigée pour ouvrir les demandes (`CLASS_REQUIRED`). L’inscription en classe suit le parcours habituel, avec la classe demandée comme proposition.
 
-**Premier frais requis (V48).** C’est le premier type de frais, selon son rang dans l’ordre de paiement, qui a un frais actif applicable à l’élève et à la classe demandée ; si l’ordre de paiement est activé, seuls les types bloquants comptent. Le type `AUTRES` est ignoré. Il est réglé quand son solde est nul ou, hors ordre de paiement en mode `FULL_PAYMENT`, quand la première tranche et celles déjà exigibles sont payées. Avec plusieurs années non terminées, le premier frais d’une seule suffit. L’invitation part après tout encaissement qui remplit cette condition (caisse, échéancier, inscription). Si l’e-mail échoue, le paiement est conservé et la demande reste `AWAITING_PAYMENT` : l’école relance avec `POST …/invitation`. Une exonération n’envoie pas l’invitation d’elle-même.
+**Premier frais requis (V48).** C’est le premier type de frais, selon son rang dans l’ordre de paiement, qui a un frais actif applicable à l’élève et à la classe demandée ; si l’ordre de paiement est activé, seuls les types bloquants comptent. Le type `AUTRES` est ignoré. Il est réglé quand son solde est nul ou, hors ordre de paiement en mode `FULL_PAYMENT`, quand la première tranche et celles déjà exigibles sont payées. Avec plusieurs années non terminées, le premier frais d’une seule suffit. L’invitation part après tout encaissement qui remplit cette condition (caisse, échéancier, inscription), en arrière-plan : le statut peut changer quelques secondes après la réponse du paiement. Si l’e-mail échoue, le paiement est conservé et la demande reste `AWAITING_PAYMENT` : l’école relance avec `POST …/invitation`. Une exonération n’envoie pas l’invitation d’elle-même.
 
 Le détail d’une demande renvoie `requiredFees` (pour l’école : aux états `SUBMITTED`, `AWAITING_PAYMENT`, `INVITED` et `JOINED` ; pour le parent : seulement `AWAITING_PAYMENT`) : `[{"academicYearId":"…","academicYearName":"2026-2027","feeTypeId":"…","feeTypeName":"Préinscription","name":"Préinscription","amount":10000,"balance":10000,"currency":"XAF","enrollmentRequired":false,"settled":false}]`. `enrollmentRequired` : le frais se règle pendant l’inscription en classe.
 
-États : `DRAFT` → `SUBMITTED` → `CHANGES_REQUESTED` (retour au parent), `REJECTED`, `AWAITING_PAYMENT` puis `INVITED`, ou directement `INVITED` ; enfin `INVITED` → `JOINED` ; `WITHDRAWN` après retrait. L’école ne voit ni les brouillons ni les demandes retirées. Chaque décision envoie un e-mail ; s’il échoue (`503`), rien n’est modifié.
+États : `DRAFT` → `SUBMITTED` → `CHANGES_REQUESTED` (retour au parent), `REJECTED`, `AWAITING_PAYMENT` puis `INVITED`, ou directement `INVITED` ; enfin `INVITED` → `JOINED` ; `WITHDRAWN` après retrait. L’école ne voit ni les brouillons ni les demandes retirées. Chaque décision envoie un e-mail ; s’il échoue (`503`), la demande garde son état précédent.
 
-Erreurs avec `code` : `400` `INVALID_REQUEST`, `INVALID_DOCUMENT`, `DOCUMENT_TYPE_UNKNOWN`, `FILE_REQUIRED`, `CLASS_REQUIRED` ; `409` `SCHOOL_CLOSED`, `TOO_MANY_REQUESTS` (20 demandes en cours), `DUPLICATE_REQUEST`, `STATUS_CHANGED`, `TOO_MANY_DOCUMENTS`, `DOCUMENTS_MISSING`, `CLASS_UNAVAILABLE` (classe absente, archivée ou d’une autre école), `FIRST_FEE_UNPAID`.
+Erreurs avec `code` : `400` `INVALID_REQUEST`, `INVALID_DOCUMENT`, `DOCUMENT_TYPE_UNKNOWN`, `FILE_REQUIRED`, `CLASS_REQUIRED` ; `409` `SCHOOL_CLOSED`, `TOO_MANY_REQUESTS` (20 demandes en cours), `DUPLICATE_REQUEST`, `STATUS_CHANGED`, `TOO_MANY_DOCUMENTS`, `STORAGE_LIMIT` (200 Mo de pièces par compte parent, toutes demandes comprises), `DOCUMENTS_MISSING`, `CLASS_UNAVAILABLE` (classe absente, archivée ou d’une autre école), `FIRST_FEE_UNPAID`.
 
 ## Modules par établissement (V44)
 
@@ -2180,7 +2210,7 @@ Ces montants sont ceux dus à l’éditeur ; ils sont séparés des frais scolai
 | `GET /admin/subscriptions/{subscriptionId}/invoices` | `can_subscription_read_all` | `200` : Lister les factures. |
 | `POST /admin/subscriptions/{subscriptionId}/invoices` | `can_saas_invoice_create` | `201` : Émettre la facture suivante. |
 | `GET /admin/subscriptions/{subscriptionId}/events` | `can_subscription_read_all` | `200` : Lire l'historique. |
-| `POST /admin/invoices/{invoiceId}/payments` | `can_saas_payment_record` | `201` : Enregistrer un paiement manuel. |
+| `POST /admin/invoices/{invoiceId}/payments` | `can_saas_payment_record` | `201` : Enregistrer un paiement manuel. En-tête `Idempotency-Key` obligatoire. |
 | `POST /admin/invoices/{invoiceId}/cancel` | `can_saas_invoice_create` | `200` : Annuler une facture sans paiement. |
 | `POST /admin/payments/{paymentId}/reversal` | `can_saas_payment_record` | `200` : Annuler un paiement. |
 
@@ -2195,6 +2225,8 @@ Ces montants sont ceux dus à l’éditeur ; ils sont séparés des frais scolai
 **Lecture seule.** En `SUSPENDED`, `CANCELLED` ou `EXPIRED`, toute écriture sous `/establishments/{establishmentId}/**` et l’envoi de messages par un tuteur renvoient `403 SUBSCRIPTION_READ_ONLY`. Restent permis : lectures, exports, connexion, routes `/admin`, fermeture et réouverture de l’école par la plateforme (`DELETE /establishments/{establishmentId}`, `POST …/reactivation`) et accusés de lecture (`POST …/conversations/{id}/read` côté école et tuteur, `POST /me/announcements/{id}/read`). Une école sans abonnement n’est pas concernée.
 
 **Factures et paiements.** Rien n’est effacé. Un paiement supérieur au solde est refusé (`409 SUBSCRIPTION_OVERPAYMENT`), comme une date `paidOn` future (`400`). Une annulation reste visible avec son motif. Une facture portant un paiement effectif ne s’annule pas (`409 SUBSCRIPTION_INVOICE_PAID`) ; la période d’une facture annulée peut être facturée à nouveau.
+
+**Idempotence des paiements.** `POST /admin/invoices/{invoiceId}/payments` exige l’en-tête `Idempotency-Key`, non vide et de 100 caractères maximum (`400` sinon), unique pour toute la plateforme. La même clé avec la même facture et les mêmes `amount`, `method`, `reference` et `paidOn` renvoie `201` avec l’état actuel de la facture, sans second paiement, même si la facture est déjà soldée. La même clé avec un contenu ou une facture différents renvoie `409 IDEMPOTENCY_KEY_REUSED`. Conserver la clé après une erreur réseau ; en générer une nouvelle pour chaque nouveau paiement, y compris après l’annulation du précédent.
 
 **Quotas.** Une limite `null` est illimitée. Sont comptés : les élèves ayant une inscription active dans une année non terminée, les employés actifs et les campus actifs. Un dépassement renvoie `409` :
 
@@ -2428,6 +2460,8 @@ Ce tableau décrit le contrôle fonctionnel de chaque méthode. Les sections pr�
 | PUT | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/remote-sessions/{sessionId}/participation` | `hasAuthority('can_remote_session_attendance_write')` |
 | GET | `/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/remote-sessions` | `hasAuthority('can_guardian_read_children')` |
 | GET | `/api/v1/establishments/{establishmentId}/subscription` | `hasAuthority('can_subscription_read')` |
+| POST | `/api/v1/password-resets` | Public |
+| POST | `/api/v1/password-resets/confirm` | Public |
 | POST | `/api/v1/parent-registrations` | Public |
 | POST | `/api/v1/parent-registrations/confirm` | Public |
 | GET | `/api/v1/parent/admission-schools` | `hasAuthority('can_guardian_admission_read')` |
@@ -2677,7 +2711,7 @@ Permission `can_payment_schedule_read`. `page` (défaut 0) et `size` (défaut 50
 
 ### `GET /api/v1/guardian/payment-notifications`
 
-Permission `can_guardian_read_children`. Même pagination et même réponse. Chaque notification est limitée aux enfants actuellement liés au compte authentifié, aux établissements/élèves/tuteurs actifs et à une licence `TUITION` active. Retirer le lien parent-enfant retire immédiatement la notification de cette liste. Cette route ne demande ni identifiant de parent ni droit de gestion financière.
+Permission `can_guardian_read_children`. Même pagination et même réponse. Chaque notification est limitée aux enfants actuellement liés au compte authentifié, aux établissements/élèves/tuteurs actifs et aux écoles où les fonctionnalités `PARENT_PORTAL` et `TUITION` sont toutes deux accessibles (licence active et module non coupé). Ce filtre s’applique avant la pagination ; tri du plus récent au plus ancien, puis par identifiant. Retirer le lien parent-enfant retire immédiatement la notification de cette liste. Cette route ne demande ni identifiant de parent ni droit de gestion financière.
 
 ### Migration et compatibilité V23
 

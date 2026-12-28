@@ -19,6 +19,7 @@ import com.galactique.gestionecole.establishments.domain.EstablishmentRepository
 import com.galactique.gestionecole.positions.domain.Position;
 import com.galactique.gestionecole.positions.domain.PositionRepository;
 import com.galactique.gestionecole.security.application.CallerScopeService;
+import com.galactique.gestionecole.security.application.PermissionDelegationPolicy;
 import com.galactique.gestionecole.security.domain.PermissionCatalog;
 import com.galactique.gestionecole.security.domain.Role;
 import com.galactique.gestionecole.security.domain.SecurityAccountProvisioner;
@@ -34,13 +35,16 @@ public class PositionApplicationService {
 	private final EmployeeRepository employeeRepository;
 	private final SecurityAccountProvisioner securityAccountProvisioner;
 	private final SecurityDirectoryRepository securityDirectoryRepository;
+	private final PermissionDelegationPolicy delegation;
 
 	public PositionApplicationService(
 		PositionRepository positionRepository,
 		EstablishmentRepository establishmentRepository,
 		EmployeeRepository employeeRepository,
 		SecurityAccountProvisioner securityAccountProvisioner,
-		SecurityDirectoryRepository securityDirectoryRepository, CallerScopeService callerScope) {
+		SecurityDirectoryRepository securityDirectoryRepository, CallerScopeService callerScope,
+		PermissionDelegationPolicy delegation) {
+		this.delegation = delegation;
 		this.callerScope = callerScope;
 		this.positionRepository = positionRepository;
 		this.establishmentRepository = establishmentRepository;
@@ -64,6 +68,7 @@ public class PositionApplicationService {
 			throw new EmployeeNotFoundException();
 		}
 		Set<String> roleCodes = validateRoleCodes(establishmentId, requestedRoleCodes);
+		delegation.requireRoles(actor.username(), establishmentId, roleCodes);
 		String normalizedName = name.strip();
 		if (positionRepository.existsByEstablishmentIdAndName(establishmentId, normalizedName)) {
 			throw new EmployeeConflictException();
@@ -99,6 +104,9 @@ public class PositionApplicationService {
 		requireScope(establishmentId, actor);
 		Position current = findEnabledPosition(positionId, establishmentId);
 		Set<String> roleCodes = validateRoleCodes(establishmentId, requestedRoleCodes);
+		Set<String> added = new LinkedHashSet<>(roleCodes);
+		added.removeAll(current.roleCodes());
+		delegation.requireRoles(actor.username(), establishmentId, added);
 		Position updated = positionRepository.updateRoles(current.id(), establishmentId, roleCodes);
 		for (Employee employee : employeeRepository.findAllByPositionId(updated.id())) {
 			if (employee.userAccountId() != null && employee.enabled()) {

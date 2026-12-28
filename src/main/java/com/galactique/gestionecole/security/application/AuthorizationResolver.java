@@ -50,6 +50,11 @@ public class AuthorizationResolver {
 		return resolve(account, establishmentId, employees.findAllByUserAccountId(account.id()));
 	}
 
+	/** Droits accordés au compte dans l'établissement, même si un module coupé les suspend : couper un module ne les retire pas. */
+	Set<String> resolveIncludingDisabledModules(UserAccount account, UUID establishmentId) {
+		return granted(account, establishmentId, employees.findAllByUserAccountId(account.id()));
+	}
+
 	public AuthorizationSnapshot snapshot(String username) {
 		UserAccount account = scope.requireAccount(username);
 		List<Employee> memberships = employees.findAllByUserAccountId(account.id());
@@ -71,6 +76,15 @@ public class AuthorizationResolver {
 	}
 
 	private Set<String> resolve(UserAccount account, UUID establishmentId, List<Employee> memberships) {
+		Set<String> permissions = granted(account, establishmentId, memberships);
+		if (establishmentId != null) {
+			var disabled = modules.findDisabled(establishmentId);
+			permissions.removeIf(permission -> disabled.stream().anyMatch(module -> module.covers(permission)));
+		}
+		return permissions;
+	}
+
+	private Set<String> granted(UserAccount account, UUID establishmentId, List<Employee> memberships) {
 		Map<String, Set<UUID>> activeMembershipsByRole = new HashMap<>();
 		Set<String> allMemberRoles = new HashSet<>();
 		for (Employee employee : memberships) {
@@ -96,10 +110,6 @@ public class AuthorizationResolver {
 			if (memberRole || globalRole) {
 				role.permissions().forEach(permission -> permissions.add(permission.code()));
 			}
-		}
-		if (establishmentId != null) {
-			var disabled = modules.findDisabled(establishmentId);
-			permissions.removeIf(permission -> disabled.stream().anyMatch(module -> module.covers(permission)));
 		}
 		return permissions;
 	}

@@ -27,9 +27,11 @@ public class EstablishmentRoleApplicationService {
 	private static final Set<String> PLATFORM_PERMISSIONS = PermissionCatalog.PLATFORM_ONLY;
 
 	private final SecurityDirectoryRepository securityDirectoryRepository;
+	private final PermissionDelegationPolicy delegation;
 
 	public EstablishmentRoleApplicationService(SecurityDirectoryRepository securityDirectoryRepository,
-		CallerScopeService callerScope) {
+		CallerScopeService callerScope, PermissionDelegationPolicy delegation) {
+		this.delegation = delegation;
 		this.callerScope = callerScope;
 		this.securityDirectoryRepository = securityDirectoryRepository;
 	}
@@ -56,6 +58,7 @@ public class EstablishmentRoleApplicationService {
 			throw new RoleAlreadyExistsException();
 		}
 		Role role = buildRole(code, command.name(), command.description(), command.permissionCodes(), establishmentId);
+		delegation.requirePermissions(actor.username(), establishmentId, permissionCodes(role));
 		try {
 			return securityDirectoryRepository.createRole(role);
 		} catch (DataIntegrityViolationException exception) {
@@ -71,7 +74,17 @@ public class EstablishmentRoleApplicationService {
 			.orElseThrow(RoleNotFoundException::new);
 		Role updated = buildRole(normalizedCode, command.name(), command.description(),
 			command.permissionCodes(), current.establishmentId());
+		// Conserver un droit déjà accordé n'exige rien ; l'ajouter, ou le rétablir par un rôle désactivé, exige de le détenir.
+		Set<String> added = permissionCodes(updated);
+		if (current.enabled()) {
+			added.removeAll(permissionCodes(current));
+		}
+		delegation.requirePermissions(actor.username(), establishmentId, added);
 		return securityDirectoryRepository.updateRole(updated);
+	}
+
+	private static Set<String> permissionCodes(Role role) {
+		return role.permissions().stream().map(Permission::code).collect(Collectors.toCollection(LinkedHashSet::new));
 	}
 
 	private Role buildRole(String code, String name, String description, List<String> permissionCodes,

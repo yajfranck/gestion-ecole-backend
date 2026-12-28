@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.galactique.gestionecole.security.domain.SecurityAccountProvisioner;
 import com.galactique.gestionecole.security.domain.PasswordChangeResult;
+import com.galactique.gestionecole.security.domain.PasswordResetRepository;
 
 @Service
 public class JpaSecurityAccountProvisioner implements SecurityAccountProvisioner {
@@ -21,16 +22,19 @@ public class JpaSecurityAccountProvisioner implements SecurityAccountProvisioner
 	private final UserAccountJpaRepository userAccountJpaRepository;
 	private final RoleJpaRepository roleJpaRepository;
 	private final RefreshTokenJpaRepository refreshTokenJpaRepository;
+	private final PasswordResetRepository passwordResets;
 	private final PasswordEncoder passwordEncoder;
 
 	public JpaSecurityAccountProvisioner(
 		UserAccountJpaRepository userAccountJpaRepository,
 		RoleJpaRepository roleJpaRepository,
 		RefreshTokenJpaRepository refreshTokenJpaRepository,
+		PasswordResetRepository passwordResets,
 		PasswordEncoder passwordEncoder) {
 		this.userAccountJpaRepository = userAccountJpaRepository;
 		this.roleJpaRepository = roleJpaRepository;
 		this.refreshTokenJpaRepository = refreshTokenJpaRepository;
+		this.passwordResets = passwordResets;
 		this.passwordEncoder = passwordEncoder;
 	}
 
@@ -46,9 +50,28 @@ public class JpaSecurityAccountProvisioner implements SecurityAccountProvisioner
 		if (passwordEncoder.matches(newPassword, account.getPasswordHash())) {
 			return PasswordChangeResult.NEW_PASSWORD_UNCHANGED;
 		}
-		account.changePasswordHash(passwordEncoder.encode(newPassword));
-		refreshTokenJpaRepository.revokeActiveByUserAccountId(account.getId(), Instant.now());
+		replacePassword(account, newPassword);
 		return PasswordChangeResult.UPDATED;
+	}
+
+	@Override
+	@Transactional
+	public boolean resetPassword(UUID userAccountId, String expectedUsername, String newPassword) {
+		UserAccountEntity account = userAccountJpaRepository.findByIdForUpdate(userAccountId)
+			.filter(item -> item.isEnabled() && !item.isLocked() && item.getUsername().equalsIgnoreCase(expectedUsername))
+			.orElse(null);
+		if (account == null) {
+			return false;
+		}
+		replacePassword(account, newPassword);
+		return true;
+	}
+
+	private void replacePassword(UserAccountEntity account, String newPassword) {
+		account.changePasswordHash(passwordEncoder.encode(newPassword));
+		Instant now = Instant.now();
+		refreshTokenJpaRepository.revokeActiveByUserAccountId(account.getId(), now);
+		passwordResets.consumeAll(account.getId(), now);
 	}
 
 	@Override

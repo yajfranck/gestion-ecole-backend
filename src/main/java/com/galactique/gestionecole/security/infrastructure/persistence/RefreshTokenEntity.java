@@ -35,6 +35,10 @@ public class RefreshTokenEntity {
 	@Column
 	private Instant revokedAt;
 
+	/** Date du remplacement par un renouvellement ; absente après une déconnexion. */
+	@Column
+	private Instant rotatedAt;
+
 	protected RefreshTokenEntity() {
 	}
 
@@ -81,6 +85,15 @@ public class RefreshTokenEntity {
 
 	public boolean isRevoked() {
 		return revokedAt != null;
+	}
+
+	public Instant getRotatedAt() {
+		return rotatedAt;
+	}
+
+	public void rotate(Instant at) {
+		this.revokedAt = at;
+		this.rotatedAt = at;
 	}
 
 	public void revoke(Instant revokedAt) {

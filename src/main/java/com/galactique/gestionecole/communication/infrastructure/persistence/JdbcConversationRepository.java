@@ -78,14 +78,24 @@ public class JdbcConversationRepository implements ConversationRepository {
 	}
 
 	@Override
-	public void insertMessage(UUID conversationId, UUID messageId, UUID senderAccountId, String senderName,
+	public Optional<SentMessage> findSent(UUID senderAccountId, UUID clientMessageId) {
+		return jdbc.query("""
+			SELECT id, conversation_id, body FROM conversation_messages
+			WHERE sender_account_id = :sender AND client_message_id = :client
+			""", Map.of("sender", senderAccountId, "client", clientMessageId),
+			(rs, row) -> new SentMessage(uuid(rs, "id"), uuid(rs, "conversation_id"), rs.getString("body"))).stream().findFirst();
+	}
+
+	@Override
+	public void insertMessage(UUID conversationId, UUID messageId, UUID clientMessageId, UUID senderAccountId, String senderName,
 		boolean fromSchool, String body, Instant at) {
 		var parameters = new MapSqlParameterSource("id", messageId).addValue("conversation", conversationId)
 			.addValue("sender", senderAccountId).addValue("name", senderName).addValue("school", fromSchool)
-			.addValue("body", body).addValue("at", utc(at));
+			.addValue("body", body).addValue("client", clientMessageId, java.sql.Types.OTHER).addValue("at", utc(at));
 		jdbc.update("""
-			INSERT INTO conversation_messages (id, conversation_id, sender_account_id, sender_name, from_school, body, sent_at)
-			VALUES (:id, :conversation, :sender, :name, :school, :body, :at)
+			INSERT INTO conversation_messages (id, conversation_id, sender_account_id, sender_name, from_school, body, client_message_id,
+				sent_at)
+			VALUES (:id, :conversation, :sender, :name, :school, :body, :client, :at)
 			""", parameters);
 		jdbc.update("""
 			UPDATE conversations SET last_message_at = :at,

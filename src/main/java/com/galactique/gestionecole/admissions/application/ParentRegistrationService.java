@@ -22,6 +22,7 @@ import com.galactique.gestionecole.admissions.domain.ParentRegistrationRepositor
 import com.galactique.gestionecole.guardians.domain.GuardianRepository;
 import com.galactique.gestionecole.security.domain.SecurityAccountProvisioner;
 import com.galactique.gestionecole.security.domain.UserAccountRepository;
+import com.galactique.gestionecole.shared.mail.AfterCommitMail;
 
 /** Création d'un compte parent sans invitation d'école. Le compte obtenu ne donne accès à aucun établissement. */
 @Service
@@ -36,24 +37,32 @@ public class ParentRegistrationService {
 	private final GuardianRepository guardians;
 	private final SecurityAccountProvisioner provisioner;
 	private final AdmissionMailer mailer;
+	private final AfterCommitMail mail;
 	private final Clock clock;
 	private final int maxPerHour;
 
 	public ParentRegistrationService(ParentRegistrationRepository registrations, UserAccountRepository accounts,
-		GuardianRepository guardians, SecurityAccountProvisioner provisioner, AdmissionMailer mailer, Clock clock,
+		GuardianRepository guardians, SecurityAccountProvisioner provisioner, AdmissionMailer mailer, AfterCommitMail mail, Clock clock,
 		@Value("${app.admissions.max-registrations-per-hour}") int maxPerHour) {
 		this.registrations = registrations;
 		this.accounts = accounts;
 		this.guardians = guardians;
 		this.provisioner = provisioner;
 		this.mailer = mailer;
+		this.mail = mail;
 		this.clock = clock;
 		this.maxPerHour = maxPerHour;
 	}
 
-	/** Se comporte de la même façon que l'adresse soit connue ou non : seul l'e-mail reçu diffère. */
-	@Transactional
+	/** Se comporte de la même façon que l'adresse soit connue ou non : seul l'e-mail reçu diffère. Un envoi en échec ne laisse aucune trace. */
 	public void register(String firstName, String lastName, String email, String phone) {
+		mail.execute(() -> {
+			prepare(firstName, lastName, email, phone);
+			return null;
+		});
+	}
+
+	private void prepare(String firstName, String lastName, String email, String phone) {
 		Instant now = clock.instant();
 		String address = email.strip().toLowerCase(Locale.ROOT);
 		if (registrations.countSince(now.minus(WINDOW)) >= maxPerHour) {
@@ -66,15 +75,18 @@ public class ParentRegistrationService {
 		byte[] bytes = new byte[32];
 		RANDOM.nextBytes(bytes);
 		String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-		registrations.save(new ParentRegistration(UUID.randomUUID(), firstName.strip(), lastName.strip(), address, phone.strip(),
+		UUID id = UUID.randomUUID();
+		registrations.save(new ParentRegistration(id, firstName.strip(), lastName.strip(), address, phone.strip(),
 			hash(token), now, now.plus(LINK_TTL), null));
+		Runnable message;
 		if (accounts.findByUsername(address).isPresent()) {
-			mailer.sendAccountExists(address);
+			message = () -> mailer.sendAccountExists(address);
 		} else if (guardians.findByEmail(address).isPresent()) {
-			mailer.sendInvitationPending(address);
+			message = () -> mailer.sendInvitationPending(address);
 		} else {
-			mailer.sendRegistration(address, token);
+			message = () -> mailer.sendRegistration(address, token);
 		}
+		mail.send(message, () -> { }, () -> registrations.delete(id));
 	}
 
 	@Transactional

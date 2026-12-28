@@ -176,7 +176,7 @@ public class GuardianChildPortalApplicationService {
 		LearningContentType type, int page, int size) {
 		Student student = findLinkedChild(username, establishmentId, studentId);
 		findYear(student.establishmentId(), academicYearId);
-		var enrollment = findEnrollment(student.establishmentId(), academicYearId, studentId);
+		var enrollment = findActiveEnrollment(student.establishmentId(), academicYearId, studentId);
 		return learningContentApplicationService.listPublishedForGuardian(student.establishmentId(),
 			academicYearId, enrollment.schoolClassId(), type, page, size);
 	}
@@ -186,7 +186,7 @@ public class GuardianChildPortalApplicationService {
 		UUID contentId) {
 		Student student = findLinkedChild(username, establishmentId, studentId);
 		findYear(student.establishmentId(), academicYearId);
-		var enrollment = findEnrollment(student.establishmentId(), academicYearId, studentId);
+		var enrollment = findActiveEnrollment(student.establishmentId(), academicYearId, studentId);
 		return learningContentApplicationService.getPublishedForGuardian(student.establishmentId(),
 			academicYearId, enrollment.schoolClassId(), contentId);
 	}
@@ -196,7 +196,7 @@ public class GuardianChildPortalApplicationService {
 		UUID academicYearId, UUID contentId) {
 		Student student = findLinkedChild(username, establishmentId, studentId);
 		findYear(student.establishmentId(), academicYearId);
-		var enrollment = findEnrollment(student.establishmentId(), academicYearId, studentId);
+		var enrollment = findActiveEnrollment(student.establishmentId(), academicYearId, studentId);
 		return learningContentApplicationService.listAttachmentsForGuardian(student.establishmentId(),
 			academicYearId, enrollment.schoolClassId(), contentId);
 	}
@@ -206,7 +206,7 @@ public class GuardianChildPortalApplicationService {
 		UUID studentId, UUID academicYearId, UUID contentId, UUID attachmentId) {
 		Student student = findLinkedChild(username, establishmentId, studentId);
 		findYear(student.establishmentId(), academicYearId);
-		var enrollment = findEnrollment(student.establishmentId(), academicYearId, studentId);
+		var enrollment = findActiveEnrollment(student.establishmentId(), academicYearId, studentId);
 		return learningContentApplicationService.downloadForGuardian(student.establishmentId(),
 			academicYearId, enrollment.schoolClassId(), contentId, attachmentId);
 	}
@@ -236,6 +236,15 @@ public class GuardianChildPortalApplicationService {
 		} catch (EnrollmentNotFoundException exception) {
 			throw new GuardianNotFoundException();
 		}
+	}
+
+	/** Une inscription annulée garde ses paiements et présences, mais n'ouvre plus les contenus de la classe. */
+	private Enrollment findActiveEnrollment(UUID establishmentId, UUID academicYearId, UUID studentId) {
+		Enrollment enrollment = findEnrollment(establishmentId, academicYearId, studentId);
+		if (!enrollment.active()) {
+			throw new GuardianNotFoundException();
+		}
+		return enrollment;
 	}
 
 	private SchoolClass findClass(UUID establishmentId, UUID academicYearId, UUID schoolClassId) {

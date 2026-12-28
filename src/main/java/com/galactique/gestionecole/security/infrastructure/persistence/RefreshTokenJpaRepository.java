@@ -28,5 +28,7 @@ public interface RefreshTokenJpaRepository extends JpaRepository<RefreshTokenEnt
 	int revokeActiveByUserAccountId(@Param("userAccountId") UUID userAccountId,
 		@Param("revokedAt") Instant revokedAt);
 
+	boolean existsByFamilyIdAndRevokedAtIsNull(UUID familyId);
+
 	long deleteAllByExpiresAtBefore(Instant expiresAt);
 }

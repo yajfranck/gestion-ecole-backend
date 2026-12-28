@@ -25,6 +25,9 @@ public interface AdmissionRepository {
 	/** Verrouille le parent : ses demandes sont comptées et créées une par une. */
 	void lockGuardian(UUID guardianId);
 
+	/** Octets occupés par les pièces de toutes les demandes du parent. */
+	long sumDocumentSizes(UUID guardianId);
+
 	int countInProgress(UUID guardianId);
 
 	boolean existsInProgress(UUID guardianId, UUID establishmentId, Admission.Details details, UUID excludedId);

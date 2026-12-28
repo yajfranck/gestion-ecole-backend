@@ -30,8 +30,10 @@ import com.galactique.gestionecole.establishments.domain.EstablishmentRepository
 import com.galactique.gestionecole.positions.domain.Position;
 import com.galactique.gestionecole.positions.domain.PositionRepository;
 import com.galactique.gestionecole.security.application.CallerScopeService;
+import com.galactique.gestionecole.security.application.PermissionDelegationPolicy;
 import com.galactique.gestionecole.security.domain.SecurityAccountProvisioner;
 import com.galactique.gestionecole.security.domain.UserAccountRepository;
+import com.galactique.gestionecole.shared.mail.AfterCommitMail;
 import com.galactique.gestionecole.subscriptions.application.SubscriptionQuotaService;
 
 @Service
@@ -49,6 +51,8 @@ public class EmployeeApplicationService implements EstablishmentEmployeeDeactiva
 	private final EmployeeInvitationMailer invitationMailer;
 	private final SecurityAccountProvisioner securityAccountProvisioner;
 	private final SubscriptionQuotaService subscriptionQuotas;
+	private final AfterCommitMail mail;
+	private final PermissionDelegationPolicy delegation;
 
 	public EmployeeApplicationService(
 		EstablishmentRepository establishmentRepository,
@@ -57,7 +61,9 @@ public class EmployeeApplicationService implements EstablishmentEmployeeDeactiva
 		EmployeeInvitationRepository invitationRepository,
 		EmployeeInvitationMailer invitationMailer,
 		SecurityAccountProvisioner securityAccountProvisioner, CallerScopeService callerScope, UserAccountRepository accounts,
-		SubscriptionQuotaService subscriptionQuotas) {
+		SubscriptionQuotaService subscriptionQuotas, AfterCommitMail mail, PermissionDelegationPolicy delegation) {
+		this.mail = mail;
+		this.delegation = delegation;
 		this.subscriptionQuotas = subscriptionQuotas;
 		this.accounts = accounts;
 		this.callerScope = callerScope;
@@ -69,8 +75,12 @@ public class EmployeeApplicationService implements EstablishmentEmployeeDeactiva
 		this.securityAccountProvisioner = securityAccountProvisioner;
 	}
 
-	@Transactional
+	/** Si l'e-mail échoue, la fiche reste enregistrée et l'invitation peut être renvoyée. */
 	public Employee invite(CreateEmployeeCommand command, EmployeeActor actor) {
+		return mail.execute(() -> create(command, actor));
+	}
+
+	private Employee create(CreateEmployeeCommand command, EmployeeActor actor) {
 		Position position = positionRepository.findById(command.positionId())
 			.filter(Position::enabled)
 			.orElseThrow(EmployeeNotFoundException::new);
@@ -88,6 +98,7 @@ public class EmployeeApplicationService implements EstablishmentEmployeeDeactiva
 		if (effectiveRoleCodes.isEmpty()) {
 			throw new InvalidEmployeeRolesException();
 		}
+		delegation.requireAssignment(actor.username(), position.establishmentId(), effectiveRoleCodes);
 		String email = command.email().strip().toLowerCase(Locale.ROOT);
 		boolean duplicate = employeeRepository.findAllByEstablishmentId(position.establishmentId()).stream()
 			.anyMatch(employee -> employee.email().equalsIgnoreCase(email));
@@ -107,13 +118,13 @@ public class EmployeeApplicationService implements EstablishmentEmployeeDeactiva
 	}
 
 	/**
-	 * Rattache la fiche au compte existant de cette adresse, sinon envoie une nouvelle invitation et révoque
-	 * les précédentes. Un compte fermé par la fin d'un emploi est rouvert avec les seuls rôles en cours.
+	 * Rattache la fiche au compte existant de cette adresse, sinon envoie une nouvelle invitation qui remplace
+	 * les précédentes une fois partie. Un compte fermé par la fin d'un emploi est rouvert avec les seuls rôles en cours.
 	 */
 	private Employee grantAccess(Employee employee, Set<String> effectiveRoleCodes) {
-		invitationRepository.revokePending(employee.id());
 		var existingAccount = accounts.findByUsername(employee.email());
 		if (existingAccount.isPresent()) {
+			invitationRepository.revokePending(employee.id());
 			UUID accountId = existingAccount.get().id();
 			boolean alreadyLinked = employeeRepository.findAllByUserAccountId(accountId).stream()
 				.anyMatch(other -> other.establishmentId().equals(employee.establishmentId())
@@ -128,17 +139,22 @@ public class EmployeeApplicationService implements EstablishmentEmployeeDeactiva
 		}
 
 		String invitationToken = generateToken();
-		Instant now = Instant.now();
-		invitationRepository.save(new EmployeeInvitation(
+		// Précision de la base : la date sert ensuite à reconnaître les liens plus anciens.
+		Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+		var invitation = invitationRepository.save(new EmployeeInvitation(
 			UUID.randomUUID(), employee.id(), hashToken(invitationToken), now,
 			now.plus(INVITATION_TTL_HOURS, ChronoUnit.HOURS), null));
-		invitationMailer.sendInvitation(employee, invitationToken);
+		mail.send(() -> invitationMailer.sendInvitation(employee, invitationToken),
+			() -> invitationRepository.revokePendingBefore(invitation), () -> invitationRepository.delete(invitation.id()));
 		return employee;
 	}
 
 	/** Renvoie une invitation à un employé actif qui n'a pas encore de compte, par exemple après expiration. */
-	@Transactional
 	public Employee resendInvitation(UUID id, EmployeeActor actor) {
+		return mail.execute(() -> resend(id, actor));
+	}
+
+	private Employee resend(UUID id, EmployeeActor actor) {
 		findWithinScope(id, actor);
 		Employee current = employeeRepository.findByIdForUpdate(id).filter(Employee::enabled)
 			.orElseThrow(EmployeeNotFoundException::new);
@@ -150,8 +166,11 @@ public class EmployeeApplicationService implements EstablishmentEmployeeDeactiva
 	}
 
 	/** Réactive une fiche : le compte existant est rouvert, sinon une nouvelle invitation est envoyée. */
-	@Transactional
 	public Employee reactivateEmployee(UUID id, EmployeeActor actor) {
+		return mail.execute(() -> reactivate(id, actor));
+	}
+
+	private Employee reactivate(UUID id, EmployeeActor actor) {
 		findWithinScope(id, actor);
 		Employee current = employeeRepository.findByIdForUpdate(id).orElseThrow(EmployeeNotFoundException::new);
 		requireEnabledEstablishment(current);
@@ -269,8 +288,11 @@ public class EmployeeApplicationService implements EstablishmentEmployeeDeactiva
 		return employee;
 	}
 
-	@Transactional
 	public Employee updateProfile(UUID id, UpdateEmployeeCommand command, EmployeeActor actor) {
+		return mail.execute(() -> update(id, command, actor));
+	}
+
+	private Employee update(UUID id, UpdateEmployeeCommand command, EmployeeActor actor) {
 		Employee current = findWithinScope(id, actor);
 		if (!current.enabled()) {
 			throw new EmployeeNotFoundException();
@@ -287,6 +309,7 @@ public class EmployeeApplicationService implements EstablishmentEmployeeDeactiva
 			throw new EmployeeConflictException();
 		}
 		boolean emailChanged = !current.email().equals(email);
+		requireProfileDelegation(current, position, emailChanged, actor);
 		// L'e-mail est l'identifiant de connexion : une école ne peut pas le changer pour les autres.
 		if (emailChanged && current.userAccountId() != null
 			&& employeeRepository.findAllByUserAccountId(current.userAccountId()).stream()
@@ -301,13 +324,40 @@ public class EmployeeApplicationService implements EstablishmentEmployeeDeactiva
 		Set<String> effectiveRoleCodes = effectiveRoleCodes(updated.directRoleCodes(), position.roleCodes());
 		if (updated.userAccountId() == null) {
 			// Le lien envoyé à l'ancienne adresse ne doit pas ouvrir un compte au nom de la nouvelle.
-			return emailChanged ? grantAccess(updated, effectiveRoleCodes) : updated;
+			if (!emailChanged) {
+				return updated;
+			}
+			invitationRepository.revokePending(id);
+			return grantAccess(updated, effectiveRoleCodes);
 		}
 		if (emailChanged || !current.positionId().equals(updated.positionId())) {
 			securityAccountProvisioner.updateEmployeeAccount(updated.userAccountId(), updated.email(), effectiveRoleCodes,
 				employeeRepository.findOtherActiveRoleCodes(updated.userAccountId(), id));
 		}
 		return updated;
+	}
+
+	/**
+	 * Changer de poste donne des droits ; changer l'adresse d'un compte en donne le contrôle, puisqu'elle reçoit le lien
+	 * de réinitialisation du mot de passe.
+	 */
+	private void requireProfileDelegation(Employee current, Position position, boolean emailChanged, EmployeeActor actor) {
+		boolean self = current.userAccountId() != null
+			&& current.userAccountId().equals(callerScope.requireAccount(actor.username()).id());
+		if (!position.id().equals(current.positionId())) {
+			if (self) {
+				delegation.requireRoles(actor.username(), current.establishmentId(), position.roleCodes());
+			} else {
+				delegation.requireAssignment(actor.username(), current.establishmentId(), position.roleCodes());
+			}
+		}
+		if (emailChanged && !self) {
+			if (current.userAccountId() != null) {
+				delegation.requireRoles(actor.username(), current.establishmentId(), current.roleCodes());
+			} else {
+				delegation.requireAssignment(actor.username(), current.establishmentId(), current.roleCodes());
+			}
+		}
 	}
 
 	/** Portail tuteur ou périmètre plateforme : l'identifiant n'appartient pas à l'école qui emploie la personne. */
@@ -330,6 +380,9 @@ public class EmployeeApplicationService implements EstablishmentEmployeeDeactiva
 		if (effectiveRoleCodes.isEmpty()) {
 			throw new InvalidEmployeeRolesException();
 		}
+		Set<String> added = new java.util.LinkedHashSet<>(requestedRoles);
+		added.removeAll(current.roleCodes());
+		delegation.requireAssignment(actor.username(), current.establishmentId(), added);
 		Employee updated = employeeRepository.updateRoles(id, requestedRoles);
 		if (updated.userAccountId() != null) {
 			securityAccountProvisioner.updateEmployeeRoles(updated.userAccountId(), effectiveRoleCodes,

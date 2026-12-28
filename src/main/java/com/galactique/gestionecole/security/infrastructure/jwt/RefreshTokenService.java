@@ -3,6 +3,7 @@ package com.galactique.gestionecole.security.infrastructure.jwt;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -25,6 +26,8 @@ import com.galactique.gestionecole.security.infrastructure.security.SecurityUser
 public class RefreshTokenService {
 	private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 	private static final int TOKEN_BYTES = 32;
+	/** Une réponse perdue ou deux onglets simultanés représentent l'ancien jeton : il reste échangeable ce court délai. */
+	private static final Duration ROTATION_GRACE = Duration.ofSeconds(60);
 
 	private final RefreshTokenJpaRepository refreshTokenJpaRepository;
 	private final UserAccountJpaRepository userAccountJpaRepository;
@@ -67,7 +70,8 @@ public class RefreshTokenService {
 			.findByTokenHashForUpdate(hashToken(presentedToken))
 			.orElseThrow(InvalidRefreshTokenException::new);
 
-		if (current.isRevoked()) {
+		boolean retried = isRecentRotation(current, now);
+		if (current.isRevoked() && !retried) {
 			revokeFamily(current.getFamilyId(), now);
 			throw new InvalidRefreshTokenException();
 		}
@@ -89,10 +93,18 @@ public class RefreshTokenService {
 			principal,
 			null,
 			principal.getAuthorities());
-		current.revoke(now);
+		if (!retried) {
+			current.rotate(now);
+		}
 		IssuedTokenPair tokenPair = issuePair(authentication, userAccount.getId(), current.getFamilyId(), now);
 		refreshTokenJpaRepository.deleteAllByExpiresAtBefore(now);
 		return tokenPair;
+	}
+
+	/** Une déconnexion ou un changement de mot de passe ne laisse aucun jeton actif dans la session : rien n'est alors toléré. */
+	private boolean isRecentRotation(RefreshTokenEntity token, Instant now) {
+		return token.getRotatedAt() != null && token.getRotatedAt().plus(ROTATION_GRACE).isAfter(now)
+			&& refreshTokenJpaRepository.existsByFamilyIdAndRevokedAtIsNull(token.getFamilyId());
 	}
 
 	/** Révoque toute la session à laquelle appartient le jeton et retourne son compte ; un jeton inconnu est ignoré. */

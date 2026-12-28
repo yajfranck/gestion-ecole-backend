@@ -30,6 +30,18 @@ public class JpaEmployeeInvitationRepositoryAdapter implements EmployeeInvitatio
 
 	@Override
 	@Transactional
+	public void revokePendingBefore(EmployeeInvitation sent) {
+		jpaRepository.deletePendingBefore(sent.employeeId(), sent.id(), sent.createdAt());
+	}
+
+	@Override
+	@Transactional
+	public void delete(java.util.UUID invitationId) {
+		jpaRepository.deleteById(invitationId);
+	}
+
+	@Override
+	@Transactional
 	public void markAccepted(EmployeeInvitation invitation) {
 		EmployeeInvitationEntity entity = jpaRepository.findById(invitation.id()).orElseThrow();
 		entity.markAccepted(invitation.acceptedAt());

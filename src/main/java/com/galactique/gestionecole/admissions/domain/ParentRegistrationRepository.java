@@ -16,5 +16,7 @@ public interface ParentRegistrationRepository {
 	/** Confirme l'inscription et neutralise les autres liens envoyés à la même adresse. */
 	void confirm(UUID id, String email, Instant at);
 
+	void delete(UUID id);
+
 	void deleteExpiredBefore(Instant limit);
 }

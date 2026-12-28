@@ -71,6 +71,11 @@ public interface PaymentScheduleRepository {
     void disablePlan(UUID school, UUID plan);
     Optional<Schedule> schedule(UUID school, UUID student, UUID charge);
     void saveSchedule(Schedule schedule);
+    /** Écritures en lot JDBC, pour les échéanciers créés ensemble. */
+    void saveSchedules(List<Schedule> schedules);
+    void saveInstallments(List<Installment> installments);
+    record StudentEvent(UUID studentId, Event event) { }
+    void events(UUID school, List<StudentEvent> events);
     void updateSchedule(UUID charge, BigDecimal discount, BigDecimal minimum, String lifecycle);
     List<Installment> installments(UUID school, UUID student, UUID charge);
     List<Installment> installments(UUID school, UUID year, Filter filter);
@@ -104,10 +109,14 @@ public interface PaymentScheduleRepository {
     void credit(Credit credit);
     /** Une inscription annulée la même année ne fait pas de l'élève un ancien. */
     boolean renewal(UUID school, UUID student, UUID currentEnrollment, UUID year);
+    /** Parmi ces élèves inscrits pour l'année, ceux que {@link #renewal} considère comme anciens. */
+    Set<UUID> renewedStudents(UUID school, UUID year, Collection<UUID> students);
     ReminderSettings reminderSettings(UUID school);
     List<ReminderSettings> enabledReminders();
     void saveReminderSettings(ReminderSettings settings, String actor, Instant at);
     void notification(Notification notification);
     List<Notification> notifications(UUID school, int page, int size);
-    List<Notification> guardianNotifications(String username, int page, int size);
+    /** Écoles ouvertes des enfants actuellement liés au compte. */
+    List<UUID> guardianSchools(String username);
+    List<Notification> guardianNotifications(String username, Collection<UUID> schools, int page, int size);
 }

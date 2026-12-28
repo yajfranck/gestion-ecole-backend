@@ -48,14 +48,23 @@ public class LoginAttemptLimiter {
 
 	/** Durée d'attente restante si l'identifiant est bloqué. */
 	public Optional<Duration> blockedFor(String login) {
+		return blockedFor(login, maxFailures);
+	}
+
+	/** Même contrôle avec un autre seuil, pour un compteur nommé. */
+	Optional<Duration> blockedFor(String login, int limit) {
 		Instant now = clock.instant();
 		return jdbc.query("SELECT expires_at FROM login_attempts WHERE login_hash = ? AND failure_count >= ?",
-			(rs, row) -> rs.getTimestamp("expires_at").toInstant(), key(login), maxFailures).stream().findFirst()
+			(rs, row) -> rs.getTimestamp("expires_at").toInstant(), key(login), limit).stream().findFirst()
 			.map(expiresAt -> Duration.between(now, expiresAt)).filter(Duration::isPositive);
 	}
 
 	/** Compte un échec ; la fenêtre commence au premier échec et ne se prolonge pas. */
 	public void recordFailure(String login) {
+		record(login, window);
+	}
+
+	void record(String login, Duration window) {
 		String key = key(login);
 		Timestamp now = Timestamp.from(clock.instant());
 		Timestamp expiresAt = Timestamp.from(now.toInstant().plus(window));

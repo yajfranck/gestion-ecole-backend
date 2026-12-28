@@ -81,8 +81,17 @@ abstract class SubscriptionTestSupport {
 	}
 
 	ResultActions pay(String invoice, String amount) throws Exception {
-		return admin("/invoices/" + invoice + "/payments", "{\"amount\":" + amount + ",\"method\":\"BANK_TRANSFER\",\"reference\":\"R1\",\"paidOn\":\""
-			+ clock.today() + "\"}");
+		return pay(invoice, amount, UUID.randomUUID().toString());
+	}
+
+	/** Sans en-tête d'idempotence si {@code key} est nul. */
+	ResultActions pay(String invoice, String amount, String key) throws Exception {
+		return pay(invoice, "{\"amount\":" + amount + ",\"method\":\"BANK_TRANSFER\",\"reference\":\"R1\",\"paidOn\":\"" + clock.today() + "\"}", key, ADMIN);
+	}
+
+	ResultActions pay(String invoice, String json, String key, String username) throws Exception {
+		var request = post("/api/v1/admin/invoices/" + invoice + "/payments");
+		return world.send(key == null ? request : request.header("Idempotency-Key", key), username, json, PLATFORM);
 	}
 
 	ResultActions invoices(String subscription) throws Exception {

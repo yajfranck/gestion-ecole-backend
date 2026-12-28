@@ -27,12 +27,14 @@ public class JpaTuitionRepositoryAdapter implements TuitionRepository {
 	private final TuitionPaymentJpaRepository paymentRepository;
 	private final TuitionPaymentMethodJpaRepository paymentMethodRepository;
 	private final TuitionFeeTypeJpaRepository feeTypeRepository;
+	private final org.springframework.jdbc.core.JdbcTemplate jdbc;
     @jakarta.persistence.PersistenceContext private jakarta.persistence.EntityManager entityManager;
 
 	public JpaTuitionRepositoryAdapter(TuitionFeeJpaRepository feeRepository,
 		StudentFeeChargeJpaRepository chargeRepository, TuitionPaymentJpaRepository paymentRepository,
 		TuitionPaymentMethodJpaRepository paymentMethodRepository,
-		TuitionFeeTypeJpaRepository feeTypeRepository) {
+		TuitionFeeTypeJpaRepository feeTypeRepository, org.springframework.jdbc.core.JdbcTemplate jdbc) {
+		this.jdbc = jdbc;
 		this.feeRepository = feeRepository;
 		this.chargeRepository = chargeRepository;
 		this.paymentRepository = paymentRepository;
@@ -81,6 +83,27 @@ public class JpaTuitionRepositoryAdapter implements TuitionRepository {
 	@Transactional
 	public StudentFeeCharge saveCharge(TuitionFee fee, Student student) {
 		return chargeRepository.saveAndFlush(new StudentFeeChargeEntity(fee, student)).toDomain();
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public java.util.Set<UUID> findChargedStudentIds(UUID feeId) {
+		return chargeRepository.findStudentIdsByFeeId(feeId);
+	}
+
+	@Override
+	@Transactional
+	public void saveCharges(List<StudentFeeCharge> charges) {
+		jdbc.batchUpdate("INSERT INTO student_fee_charges (id, fee_id, establishment_id, academic_year_id, student_id, student_number, "
+			+ "student_first_name, student_last_name, name, amount, currency, due_date, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+			charges, 500, (statement, charge) -> {
+				Object[] values = {charge.id(), charge.feeId(), charge.establishmentId(), charge.academicYearId(), charge.studentId(),
+					charge.studentNumber(), charge.studentFirstName(), charge.studentLastName(), charge.name(), charge.amount(),
+					charge.currency(), charge.dueDate(), java.sql.Timestamp.from(charge.createdAt())};
+				for (int index = 0; index < values.length; index++) {
+					statement.setObject(index + 1, values[index]);
+				}
+			});
 	}
 
 	@Override
