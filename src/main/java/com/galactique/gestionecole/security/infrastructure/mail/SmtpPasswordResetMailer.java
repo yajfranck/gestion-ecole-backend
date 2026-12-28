@@ -1,20 +1,20 @@
 package com.galactique.gestionecole.security.infrastructure.mail;
 
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Component;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import com.galactique.gestionecole.security.application.PasswordResetMailer;
+import com.galactique.gestionecole.shared.mail.BrandedMailSender;
+import com.galactique.gestionecole.shared.mail.MailContent;
 
 @Component
 public class SmtpPasswordResetMailer implements PasswordResetMailer {
-	private final JavaMailSender sender;
+	private final BrandedMailSender sender;
 	private final String from;
 	private final String clientUrl;
 
-	public SmtpPasswordResetMailer(JavaMailSender sender, @Value("${app.security.password-reset.from}") String from,
+	public SmtpPasswordResetMailer(BrandedMailSender sender, @Value("${app.security.password-reset.from}") String from,
 		@Value("${app.security.password-reset.client-url}") String clientUrl) {
 		this.sender = sender;
 		this.from = from;
@@ -23,14 +23,12 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
 
 	@Override
 	public void sendResetLink(String email, String token) {
-		SimpleMailMessage message = new SimpleMailMessage();
-		message.setFrom(from);
-		message.setTo(email);
-		message.setSubject("Réinitialisez votre mot de passe Gestion École");
-		message.setText("Bonjour,\n\nChoisissez un nouveau mot de passe avec ce lien à usage unique, valable une heure :\n"
-			+ UriComponentsBuilder.fromUriString(clientUrl + "/reset-password").fragment("token=" + token).build().toUriString()
-			+ "\n\nVos appareils connectés devront se reconnecter.\n\nSi vous n'avez rien demandé, ignorez ce message : "
-			+ "votre mot de passe reste inchangé.");
-		sender.send(message);
+		sender.send(from, email, MailContent
+			.of("Réinitialisation de votre mot de passe", "Choisissez un nouveau mot de passe")
+			.paragraph("Nous avons reçu une demande de réinitialisation du mot de passe de votre compte Gestion École.")
+			.action("Choisir un nouveau mot de passe",
+				UriComponentsBuilder.fromUriString(clientUrl + "/reset-password").fragment("token=" + token).build().toUriString())
+			.note("Ce lien est utilisable une seule fois et valable une heure. Vos appareils connectés devront se reconnecter.")
+			.note("Si vous n'êtes pas à l'origine de cette demande, ignorez ce message : votre mot de passe reste inchangé."));
 	}
 }

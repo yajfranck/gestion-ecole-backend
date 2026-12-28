@@ -20,6 +20,7 @@ import com.galactique.gestionecole.employees.application.EmployeeAccessDeniedExc
 import com.galactique.gestionecole.employees.application.EmployeeActor;
 import com.galactique.gestionecole.employees.application.EmployeeApplicationService;
 import com.galactique.gestionecole.establishments.domain.Establishment;
+import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
 import com.galactique.gestionecole.guardians.domain.Guardian;
 import com.galactique.gestionecole.guardians.domain.GuardianInvitation;
 import com.galactique.gestionecole.guardians.domain.GuardianInvitationRepository;
@@ -50,13 +51,15 @@ public class GuardianApplicationService {
 	private final GuardianInvitationMailer invitationMailer;
 	private final LicenseApplicationService licenseApplicationService;
 	private final AfterCommitMail mail;
+	private final EstablishmentRepository establishmentRepository;
 
 	public GuardianApplicationService(GuardianRepository guardianRepository,
 		GuardianInvitationRepository invitationRepository, StudentRepository studentRepository,
 		EmployeeApplicationService employeeApplicationService,
 		SecurityAccountProvisioner securityAccountProvisioner, UserAccountRepository userAccountRepository,
 		GuardianInvitationMailer invitationMailer, LicenseApplicationService licenseApplicationService,
-		AfterCommitMail mail) {
+		AfterCommitMail mail, EstablishmentRepository establishmentRepository) {
+		this.establishmentRepository = establishmentRepository;
 		this.mail = mail;
 		this.guardianRepository = guardianRepository;
 		this.invitationRepository = invitationRepository;
@@ -79,7 +82,7 @@ public class GuardianApplicationService {
 		requireAccessibleStudent(establishmentId, studentId, actor);
 		var result = link(studentId, firstName, lastName, email);
 		if (INVITATION_PENDING.equals(result.status())) {
-			invite(result.guardian());
+			invite(result.guardian(), establishmentId);
 			return new GuardianLinkResult(result.guardian(), "INVITATION_SENT");
 		}
 		return result;
@@ -107,10 +110,14 @@ public class GuardianApplicationService {
 
 	/** Enregistre une invitation sans l’envoyer ; le jeton en clair n’existe que dans la valeur retournée. */
 	@Transactional
-	public PendingGuardianInvitation createInvitation(Guardian guardian) {
+	public PendingGuardianInvitation createInvitation(Guardian guardian, UUID establishmentId) {
 		String token = generateToken();
 		saveInvitation(guardian, token);
-		return new PendingGuardianInvitation(guardian, token);
+		return new PendingGuardianInvitation(guardian, token, establishmentName(establishmentId));
+	}
+
+	private String establishmentName(UUID establishmentId) {
+		return establishmentRepository.findById(establishmentId).orElseThrow(GuardianNotFoundException::new).name();
 	}
 
 	private GuardianInvitation saveInvitation(Guardian guardian, String token) {
@@ -121,10 +128,11 @@ public class GuardianApplicationService {
 	}
 
 	/** Le nouveau lien ne remplace les précédents qu'une fois envoyé. */
-	private void invite(Guardian guardian) {
+	private void invite(Guardian guardian, UUID establishmentId) {
+		String establishmentName = establishmentName(establishmentId);
 		String token = generateToken();
 		var invitation = saveInvitation(guardian, token);
-		mail.send(() -> invitationMailer.sendInvitation(guardian, token),
+		mail.send(() -> invitationMailer.sendInvitation(guardian, token, establishmentName),
 			() -> invitationRepository.revokePendingBefore(invitation), () -> invitationRepository.delete(invitation.id()));
 	}
 
@@ -200,7 +208,7 @@ public class GuardianApplicationService {
 			var attached = attachAccount(guardian, account.get().id());
 			return new GuardianLinkResult(withLinkContact(attached.guardian(), linked), attached.status());
 		}
-		invite(guardian);
+		invite(guardian, establishmentId);
 		return new GuardianLinkResult(withLinkContact(guardian, linked), "INVITATION_SENT");
 	}
 
@@ -280,7 +288,7 @@ public class GuardianApplicationService {
 		Guardian updated = guardianRepository.updateIdentity(current.id(), firstName, lastName,
 			emailChanged ? requestedEmail : current.email());
 		if (emailChanged) {
-			invite(updated);
+			invite(updated, establishmentId);
 		}
 	}
 

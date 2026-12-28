@@ -25,7 +25,6 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
@@ -35,6 +34,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import com.galactique.gestionecole.employees.domain.EmployeeRepository;
 import com.galactique.gestionecole.security.domain.UserAccountRepository;
 import com.jayway.jsonpath.JsonPath;
+import com.galactique.gestionecole.support.MailMessages;
+import jakarta.mail.internet.MimeMessage;
 
 @SpringBootTest(properties = {
 	"management.health.mail.enabled=false",
@@ -57,6 +58,9 @@ class TabiEstablishmentsIntegrationTests {
 	@Autowired private EmployeeRepository employees;
 	@Autowired private UserAccountRepository accounts;
 	@MockitoBean private JavaMailSender mailSender;
+
+	@org.junit.jupiter.api.BeforeEach
+	void createRealMessages() { MailMessages.createRealMessages(mailSender); }
 
 	@Test
 	void oneAcceptanceLinksTheAdministratorInvitedByTwoEstablishments() throws Exception {
@@ -86,10 +90,10 @@ class TabiEstablishmentsIntegrationTests {
 			.andReturn().getResponse().getContentAsString();
 		assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM security_user_accounts WHERE username = ?", Integer.class, EMAIL));
 
-		ArgumentCaptor<SimpleMailMessage> invitation = ArgumentCaptor.forClass(SimpleMailMessage.class);
+		ArgumentCaptor<MimeMessage> invitation = ArgumentCaptor.forClass(MimeMessage.class);
 		verify(mailSender, times(2)).send(invitation.capture());
-		assertEquals(EMAIL, invitation.getAllValues().getFirst().getTo()[0]);
-		String invitationText = invitation.getAllValues().getFirst().getText();
+		assertEquals(EMAIL, MailMessages.recipient(invitation.getAllValues().getFirst()));
+		String invitationText = MailMessages.text(invitation.getAllValues().getFirst());
 		assertNotNull(invitationText);
 		String invitationToken = invitationText.substring(invitationText.indexOf("#token=") + "#token=".length()).split("\\s")[0];
 		mockMvc.perform(post("/api/v1/employees/invitations/accept")
@@ -99,7 +103,7 @@ class TabiEstablishmentsIntegrationTests {
 		var administratorAccount = accounts.findByUsername(EMAIL).orElseThrow();
 
 		// Une seule acceptation rattache les deux emplois ; le second lien devient inutile.
-		String secondText = invitation.getAllValues().getLast().getText();
+		String secondText = MailMessages.text(invitation.getAllValues().getLast());
 		assertNotNull(secondText);
 		String secondToken = secondText.substring(secondText.indexOf("#token=") + "#token=".length()).split("\\s")[0];
 		mockMvc.perform(post("/api/v1/employees/invitations/accept")
@@ -127,7 +131,7 @@ class TabiEstablishmentsIntegrationTests {
 			.andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(2)))
 			.andExpect(jsonPath("$[*].code", hasItem("TABI")))
 			.andExpect(jsonPath("$[*].code", hasItem("TABI2")));
-		verify(mailSender, times(2)).send(any(SimpleMailMessage.class));
+		verify(mailSender, times(2)).send(any(MimeMessage.class));
 	}
 
 	private String login(String login, String password) throws Exception {

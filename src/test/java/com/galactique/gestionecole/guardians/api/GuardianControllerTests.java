@@ -25,7 +25,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
-import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -41,6 +40,8 @@ import com.galactique.gestionecole.support.LicensedEstablishmentFixture;
 import com.galactique.gestionecole.security.domain.UserAccountRepository;
 import com.galactique.gestionecole.security.domain.SecurityAccountProvisioner;
 import com.jayway.jsonpath.JsonPath;
+import com.galactique.gestionecole.support.MailMessages;
+import jakarta.mail.internet.MimeMessage;
 
 @SpringBootTest(properties = "management.health.mail.enabled=false")
 @AutoConfigureMockMvc
@@ -57,6 +58,9 @@ class GuardianControllerTests {
 
 	@MockitoBean
 	private JavaMailSender mailSender;
+
+	@org.junit.jupiter.api.BeforeEach
+	void createRealMessages() { MailMessages.createRealMessages(mailSender); }
 
 	@Autowired
 	GuardianControllerTests(MockMvc mockMvc, EstablishmentRepository establishmentRepository,
@@ -359,7 +363,7 @@ class GuardianControllerTests {
 		String guardianId = link(school, student, "failed-" + UUID.randomUUID() + "@example.org");
 		String token = lastInvitationToken();
 		org.mockito.Mockito.doThrow(new org.springframework.mail.MailSendException("down")).when(mailSender)
-			.send(org.mockito.ArgumentMatchers.any(SimpleMailMessage.class));
+			.send(org.mockito.ArgumentMatchers.any(MimeMessage.class));
 		resend(school, student, guardianId, "can_guardian_link").andExpect(status().isServiceUnavailable());
 		accept(token).andExpect(status().isNoContent());
 	}
@@ -458,9 +462,9 @@ class GuardianControllerTests {
 	}
 
 	private String lastInvitationToken() {
-		var captor = org.mockito.ArgumentCaptor.forClass(SimpleMailMessage.class);
+		var captor = org.mockito.ArgumentCaptor.forClass(MimeMessage.class);
 		verify(mailSender, org.mockito.Mockito.atLeastOnce()).send(captor.capture());
-		Matcher matcher = INVITATION_TOKEN.matcher(captor.getValue().getText());
+		Matcher matcher = INVITATION_TOKEN.matcher(MailMessages.text(captor.getValue()));
 		assertTrue(matcher.find());
 		return matcher.group(1);
 	}
@@ -484,14 +488,14 @@ class GuardianControllerTests {
 	}
 
 	private String extractInvitationToken(String email) throws Exception {
-		org.mockito.ArgumentCaptor<SimpleMailMessage> captor =
-			org.mockito.ArgumentCaptor.forClass(SimpleMailMessage.class);
+		org.mockito.ArgumentCaptor<MimeMessage> captor =
+			org.mockito.ArgumentCaptor.forClass(MimeMessage.class);
 		verify(mailSender).send(captor.capture());
-		SimpleMailMessage message = captor.getValue();
-		if (!email.equals(message.getTo()[0])) {
+		MimeMessage message = captor.getValue();
+		if (!email.equals(MailMessages.recipient(message))) {
 			throw new AssertionError("Invitation should be addressed to the linked guardian");
 		}
-		Matcher matcher = INVITATION_TOKEN.matcher(message.getText());
+		Matcher matcher = INVITATION_TOKEN.matcher(MailMessages.text(message));
 		if (!matcher.find()) {
 			throw new AssertionError("Invitation email should contain a token fragment");
 		}

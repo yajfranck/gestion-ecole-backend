@@ -232,7 +232,7 @@ class EstablishmentUpdateControllerTests {
 			"School", "Admin", email,
 			position.id(), Set.of()), GLOBAL_ADMIN);
 		ArgumentCaptor<String> token = ArgumentCaptor.forClass(String.class);
-		verify(invitationMailer).sendInvitation(eq(employee), token.capture());
+		verify(invitationMailer).sendInvitation(eq(employee), token.capture(), eq(establishment.name()));
 		employeeApplicationService.acceptInvitation(token.getValue(), ADMIN_PASSWORD);
 
 		MvcResult login = mockMvc.perform(post("/api/v1/login")

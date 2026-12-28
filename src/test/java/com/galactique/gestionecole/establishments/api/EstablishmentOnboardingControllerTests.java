@@ -20,7 +20,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
-import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.ActiveProfiles;
@@ -31,6 +30,8 @@ import com.galactique.gestionecole.schoolclasses.domain.SchoolClass;
 import com.galactique.gestionecole.schoolclasses.domain.SchoolClassRepository;
 import com.galactique.gestionecole.schoolclasses.domain.Subject;
 import com.galactique.gestionecole.schoolclasses.domain.SubjectRepository;
+import com.galactique.gestionecole.support.MailMessages;
+import jakarta.mail.internet.MimeMessage;
 
 @SpringBootTest(properties = "management.health.mail.enabled=false")
 @AutoConfigureMockMvc
@@ -40,6 +41,9 @@ class EstablishmentOnboardingControllerTests {
 
 	@MockitoBean
 	private JavaMailSender mailSender;
+
+	@org.junit.jupiter.api.BeforeEach
+	void createRealMessages() { MailMessages.createRealMessages(mailSender); }
 
 	@Autowired private SchoolClassRepository schoolClasses;
 	@Autowired private SubjectRepository subjects;
@@ -69,7 +73,7 @@ class EstablishmentOnboardingControllerTests {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$[*].code", hasItem(("ONB-" + suffix).toUpperCase())));
 
-		verify(mailSender).send(any(SimpleMailMessage.class));
+		verify(mailSender).send(any(MimeMessage.class));
 	}
 
 	@Test

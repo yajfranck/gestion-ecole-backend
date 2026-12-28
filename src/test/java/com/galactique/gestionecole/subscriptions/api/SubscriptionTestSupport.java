@@ -29,6 +29,7 @@ import com.galactique.gestionecole.support.SchoolWorld;
 import com.galactique.gestionecole.support.SchoolWorld.MutableClock;
 import com.galactique.gestionecole.support.SchoolWorld.School;
 import com.jayway.jsonpath.JsonPath;
+import com.galactique.gestionecole.support.MailMessages;
 
 @SpringBootTest(properties = {"management.health.mail.enabled=false", "app.subscriptions.transitions.initial-delay-ms=86400000",
 	"spring.datasource.url=jdbc:h2:mem:subscription_tests;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1"})
@@ -54,6 +55,9 @@ abstract class SubscriptionTestSupport {
 	@Autowired JdbcTemplate jdbc;
 	@Autowired SubscriptionTransitionScheduler scheduler;
 	@MockitoBean JavaMailSender mailSender;
+
+	@org.junit.jupiter.api.BeforeEach
+	void createRealMessages() { MailMessages.createRealMessages(mailSender); }
 	SchoolWorld world;
 	MutableClock clock;
 

@@ -141,7 +141,7 @@ class StudentImportWriter {
 				row.guardianEmail(), row.relationship(), actor);
 			if (GuardianApplicationService.INVITATION_PENDING.equals(link.status())) {
 				// Une seule invitation par tuteur, même s’il a plusieurs enfants dans le fichier.
-				invitations.computeIfAbsent(link.guardian().id(), id -> guardians.createInvitation(link.guardian()));
+				invitations.computeIfAbsent(link.guardian().id(), id -> guardians.createInvitation(link.guardian(), establishmentId));
 			}
 		} catch (GuardianConflictException | GuardianNotFoundException exception) {
 			throw invalid(row.line(), StudentImportColumn.GUARDIAN_EMAIL, Code.GUARDIAN_CONFLICT,

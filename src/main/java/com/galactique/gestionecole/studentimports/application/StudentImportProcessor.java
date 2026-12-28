@@ -81,7 +81,7 @@ class StudentImportProcessor {
 		int failures = 0;
 		for (PendingGuardianInvitation invitation : invitations) {
 			try {
-				invitationMailer.sendInvitation(invitation.guardian(), invitation.token());
+				invitationMailer.sendInvitation(invitation.guardian(), invitation.token(), invitation.establishmentName());
 			} catch (RuntimeException exception) {
 				failures++;
 				logger.warn("Invitation non envoyée importId={} guardianId={} cause={}", studentImport.id(),

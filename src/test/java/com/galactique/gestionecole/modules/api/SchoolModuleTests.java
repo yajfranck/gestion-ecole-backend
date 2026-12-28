@@ -46,6 +46,7 @@ import com.galactique.gestionecole.support.SchoolWorld.School;
 import com.galactique.gestionecole.tuition.application.CreateTuitionFeeCommand;
 import com.galactique.gestionecole.tuition.application.TuitionApplicationService;
 import com.galactique.gestionecole.tuition.application.TuitionFeeTypeProvisioningService;
+import com.galactique.gestionecole.support.MailMessages;
 
 /** Modules coupés par la plateforme, vérifiés avec de vrais jetons : les droits viennent de la base. */
 @SpringBootTest(properties = {"management.health.mail.enabled=false",
@@ -67,6 +68,9 @@ class SchoolModuleTests {
 	@Autowired EnrollmentApplicationService enrollments;
 	@Autowired StudentRepository students;
 	@MockitoBean JavaMailSender mailSender;
+
+	@org.junit.jupiter.api.BeforeEach
+	void createRealMessages() { MailMessages.createRealMessages(mailSender); }
 	SchoolWorld world;
 
 	@BeforeEach

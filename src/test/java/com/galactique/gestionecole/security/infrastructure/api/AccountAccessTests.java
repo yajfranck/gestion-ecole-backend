@@ -29,7 +29,6 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mail.MailSendException;
-import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -39,6 +38,8 @@ import org.springframework.test.web.servlet.ResultActions;
 import com.galactique.gestionecole.security.domain.SecurityAccountProvisioner;
 import com.jayway.jsonpath.JsonPath;
 import com.zaxxer.hikari.HikariDataSource;
+import com.galactique.gestionecole.support.MailMessages;
+import jakarta.mail.internet.MimeMessage;
 
 /** Mot de passe oublié, reprise de session et limites par adresse. */
 @SpringBootTest(properties = {"management.health.mail.enabled=false",
@@ -57,6 +58,9 @@ class AccountAccessTests {
 	@Autowired HikariDataSource dataSource;
 	@MockitoBean JavaMailSender mailSender;
 
+	@org.junit.jupiter.api.BeforeEach
+	void createRealMessages() { MailMessages.createRealMessages(mailSender); }
+
 	@Test
 	void aForgottenPasswordIsReplacedOnceAndClosesEverySession() throws Exception {
 		String email = account();
@@ -65,7 +69,7 @@ class AccountAccessTests {
 		doAnswer(call -> {
 			connections.set(dataSource.getHikariPoolMXBean().getActiveConnections());
 			return null;
-		}).when(mailSender).send(any(SimpleMailMessage.class));
+		}).when(mailSender).send(any(MimeMessage.class));
 		request(" " + email.toUpperCase() + " ").andExpect(status().isBadRequest());
 		request(email.toUpperCase()).andExpect(status().isAccepted());
 		String token = lastToken();
@@ -87,7 +91,7 @@ class AccountAccessTests {
 		jdbc.update("UPDATE security_user_accounts SET enabled = FALSE WHERE username = ?", closed);
 		request("personne-" + UUID.randomUUID() + "@example.org").andExpect(status().isAccepted());
 		request(closed).andExpect(status().isAccepted());
-		verify(mailSender, after(500).never()).send(any(SimpleMailMessage.class));
+		verify(mailSender, after(500).never()).send(any(MimeMessage.class));
 	}
 
 	@Test
@@ -107,18 +111,19 @@ class AccountAccessTests {
 	@Test
 	void repeatedRequestsStopSendingMailAndAFailedMailDoesNotCount() throws Exception {
 		String email = account();
-		doThrow(new MailSendException("panne")).when(mailSender).send(any(SimpleMailMessage.class));
+		doThrow(new MailSendException("panne")).when(mailSender).send(any(MimeMessage.class));
 		request(email).andExpect(status().isAccepted());
-		verify(mailSender, timeout(5000)).send(any(SimpleMailMessage.class));
+		verify(mailSender, timeout(5000)).send(any(MimeMessage.class));
 		for (int attempt = 0; attempt < 100 && resets(email) > 0; attempt++) { Thread.sleep(20); }
 		assertEquals(0, resets(email));
 		org.mockito.Mockito.reset(mailSender);
+		createRealMessages();
 		for (int sent = 1; sent <= 3; sent++) {
 			request(email);
-			verify(mailSender, timeout(5000).times(sent)).send(any(SimpleMailMessage.class));
+			verify(mailSender, timeout(5000).times(sent)).send(any(MimeMessage.class));
 		}
 		request(email).andExpect(status().isAccepted());
-		verify(mailSender, after(500).times(3)).send(any(SimpleMailMessage.class));
+		verify(mailSender, after(500).times(3)).send(any(MimeMessage.class));
 	}
 
 	@Test
@@ -180,9 +185,9 @@ class AccountAccessTests {
 	}
 
 	private String lastToken() {
-		var captor = ArgumentCaptor.forClass(SimpleMailMessage.class);
+		var captor = ArgumentCaptor.forClass(MimeMessage.class);
 		verify(mailSender, timeout(5000).atLeastOnce()).send(captor.capture());
-		String text = captor.getValue().getText();
+		String text = MailMessages.text(captor.getValue());
 		assertTrue(text.contains("/reset-password#token="), text);
 		return text.split("token=")[1].split("\\s")[0];
 	}

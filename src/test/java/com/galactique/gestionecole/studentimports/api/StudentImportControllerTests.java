@@ -34,7 +34,6 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mail.MailSendException;
-import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -56,6 +55,8 @@ import com.galactique.gestionecole.support.LicensedEstablishmentFixture;
 import com.galactique.gestionecole.tuition.application.CreateTuitionFeeCommand;
 import com.galactique.gestionecole.tuition.application.TuitionApplicationService;
 import com.jayway.jsonpath.JsonPath;
+import com.galactique.gestionecole.support.MailMessages;
+import jakarta.mail.internet.MimeMessage;
 
 @SpringBootTest(properties = "management.health.mail.enabled=false")
 @AutoConfigureMockMvc
@@ -77,6 +78,9 @@ class StudentImportControllerTests {
 	@Autowired StudentImportRepository imports;
 	@MockitoBean JavaMailSender mailSender;
 
+	@org.junit.jupiter.api.BeforeEach
+	void createRealMessages() { MailMessages.createRealMessages(mailSender); }
+
 	@Test
 	void importsStudentsInTheBackgroundWithOutstandingFeesAndOneInvitationPerGuardian() throws Exception {
 		var fixture = fixture();
@@ -95,7 +99,7 @@ class StudentImportControllerTests {
 			.andExpect(jsonPath("$.invitationCount").value(1)).andExpect(jsonPath("$.failedInvitationCount").value(0))
 			.andExpect(jsonPath("$.requestedBy").value("admin-tech")).andExpect(jsonPath("$.finishedAt").isNotEmpty())
 			.andExpect(jsonPath("$.errors", hasSize(0)));
-		verify(mailSender, timeout(5000).times(1)).send(any(SimpleMailMessage.class));
+		verify(mailSender, timeout(5000).times(1)).send(any(MimeMessage.class));
 
 		assertEquals(LocalDate.of(2015, 3, 5), jdbc.queryForObject(
 			"SELECT date_of_birth FROM students WHERE establishment_id = ? AND first_name = 'Zoé'", LocalDate.class, fixture.schoolId()));
@@ -187,10 +191,10 @@ class StudentImportControllerTests {
 	@Test
 	void keepsTheImportWhenAnInvitationCannotBeSent() throws Exception {
 		var fixture = fixture();
-		doThrow(new MailSendException("smtp down")).when(mailSender).send(any(SimpleMailMessage.class));
+		doThrow(new MailSendException("smtp down")).when(mailSender).send(any(MimeMessage.class));
 		String id = submit(fixture, HEADER + "Un;Eleve;;6A;Tuteur;T;Oncle;t-" + UUID.randomUUID() + "@example.org\n");
 		awaitFinished(fixture, id).andExpect(jsonPath("$.status").value("COMPLETED")).andExpect(jsonPath("$.importedCount").value(1));
-		verify(mailSender, timeout(5000)).send(any(SimpleMailMessage.class));
+		verify(mailSender, timeout(5000)).send(any(MimeMessage.class));
 		for (int attempt = 0; attempt < 100 && imports.find(fixture.schoolId(), fixture.yearId(), UUID.fromString(id))
 			.orElseThrow().failedInvitationCount() == 0; attempt++) {
 			Thread.sleep(50);

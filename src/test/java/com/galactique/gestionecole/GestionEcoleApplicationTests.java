@@ -351,7 +351,7 @@ class GestionEcoleApplicationTests {
 		@Bean
 		@Primary
 		EmployeeInvitationMailer employeeInvitationMailer() {
-			return (employee, invitationToken) -> invitationTokens.put(employee.email(), invitationToken);
+			return (employee, invitationToken, establishmentName) -> invitationTokens.put(employee.email(), invitationToken);
 		}
 	}
 

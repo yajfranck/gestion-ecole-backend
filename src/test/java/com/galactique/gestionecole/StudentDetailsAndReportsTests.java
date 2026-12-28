@@ -31,6 +31,7 @@ import com.galactique.gestionecole.students.domain.*;
 import com.galactique.gestionecole.support.LicensedEstablishmentFixture;
 import com.galactique.gestionecole.tuition.application.*;
 import com.galactique.gestionecole.tuition.domain.*;
+import com.galactique.gestionecole.support.MailMessages;
 
 @SpringBootTest(properties={"management.health.mail.enabled=false","spring.datasource.url=jdbc:h2:mem:student_details_reports;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1"})
 @AutoConfigureMockMvc @ActiveProfiles("local")
@@ -42,6 +43,9 @@ class StudentDetailsAndReportsTests {
     @Autowired TuitionRepository fees;@Autowired PaymentScheduleManager schedules;@Autowired TuitionPaymentMethodProvisioningService methods;
     @Autowired com.galactique.gestionecole.enrollments.domain.EnrollmentRepository enrollments;
     @MockitoBean JavaMailSender mailSender;
+
+    @org.junit.jupiter.api.BeforeEach
+    void createRealMessages() { MailMessages.createRealMessages(mailSender); }
     private static RequestPostProcessor admin(String... only) {
         String[] permissions=only.length>0?only:new String[]{"can_student_read","can_student_create","can_student_update","can_student_health_read","can_guardian_link","can_guardian_read","can_guardian_update","can_tuition_read","can_payment_record","can_payment_refund","can_payment_schedule_read","can_student_report_read","can_enrollment_create"};
         return user("admin-tech").authorities(Arrays.stream(permissions).map(SimpleGrantedAuthority::new).toList());

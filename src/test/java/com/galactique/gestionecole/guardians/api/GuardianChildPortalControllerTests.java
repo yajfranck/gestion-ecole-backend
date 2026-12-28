@@ -27,7 +27,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
-import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.ActiveProfiles;
@@ -47,6 +46,8 @@ import com.galactique.gestionecole.licenses.application.LicenseApplicationServic
 import com.galactique.gestionecole.positions.application.PositionApplicationService;
 import com.galactique.gestionecole.security.application.CreateRoleCommand;
 import com.galactique.gestionecole.security.application.EstablishmentRoleApplicationService;
+import com.galactique.gestionecole.support.MailMessages;
+import jakarta.mail.internet.MimeMessage;
 
 @SpringBootTest(properties = "management.health.mail.enabled=false")
 @AutoConfigureMockMvc
@@ -67,6 +68,9 @@ class GuardianChildPortalControllerTests {
 
 	@MockitoBean
 	private JavaMailSender mailSender;
+
+	@org.junit.jupiter.api.BeforeEach
+	void createRealMessages() { MailMessages.createRealMessages(mailSender); }
 
 	@MockitoBean
 	private EmployeeInvitationMailer employeeInvitationMailer;
@@ -334,16 +338,16 @@ class GuardianChildPortalControllerTests {
 			position.id(), Set.of()), globalAdmin);
 		ArgumentCaptor<String> token = ArgumentCaptor.forClass(String.class);
 		org.mockito.Mockito.verify(employeeInvitationMailer).sendInvitation(org.mockito.ArgumentMatchers.eq(employee),
-			token.capture());
+			token.capture(), org.mockito.ArgumentMatchers.eq(establishment.name()));
 		employeeApplicationService.acceptInvitation(token.getValue(), "attendance-writer-password");
 		return login(email, "attendance-writer-password");
 	}
 
 	private String acceptGuardianInvitationAndLogin(String email) throws Exception {
-		org.mockito.ArgumentCaptor<SimpleMailMessage> messageCaptor =
-			org.mockito.ArgumentCaptor.forClass(SimpleMailMessage.class);
+		org.mockito.ArgumentCaptor<MimeMessage> messageCaptor =
+			org.mockito.ArgumentCaptor.forClass(MimeMessage.class);
 		org.mockito.Mockito.verify(mailSender).send(messageCaptor.capture());
-		Matcher matcher = INVITATION_TOKEN.matcher(messageCaptor.getValue().getText());
+		Matcher matcher = INVITATION_TOKEN.matcher(MailMessages.text(messageCaptor.getValue()));
 		if (!matcher.find()) {
 			throw new AssertionError("Guardian invitation did not contain a token");
 		}

@@ -343,7 +343,7 @@ class AttendanceControllerTests {
 			position.id(), Set.of()), GLOBAL_ADMIN);
 		ArgumentCaptor<String> invitationToken = ArgumentCaptor.forClass(String.class);
 		org.mockito.Mockito.verify(invitationMailer).sendInvitation(org.mockito.ArgumentMatchers.eq(employee),
-			invitationToken.capture());
+			invitationToken.capture(), org.mockito.ArgumentMatchers.eq(establishment.name()));
 		employeeApplicationService.acceptInvitation(invitationToken.getValue(), ADMIN_PASSWORD);
 		MvcResult login = mockMvc.perform(post("/api/v1/login")
 			.contentType(MediaType.APPLICATION_JSON)

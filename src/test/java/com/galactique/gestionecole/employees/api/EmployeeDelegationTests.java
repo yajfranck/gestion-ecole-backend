@@ -28,7 +28,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mail.MailSendException;
-import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.ActiveProfiles;
@@ -45,6 +44,8 @@ import com.galactique.gestionecole.support.SchoolWorld;
 import com.galactique.gestionecole.support.SchoolWorld.School;
 import com.jayway.jsonpath.JsonPath;
 import com.zaxxer.hikari.HikariDataSource;
+import com.galactique.gestionecole.support.MailMessages;
+import jakarta.mail.internet.MimeMessage;
 
 /** Avec de vrais jetons : un gestionnaire du personnel ne peut ni devenir administrateur, ni en nommer un. */
 @SpringBootTest(properties = {"management.health.mail.enabled=false",
@@ -63,6 +64,9 @@ class EmployeeDelegationTests {
 	@Autowired SecurityAccountProvisioner accounts;
 	@Autowired HikariDataSource dataSource;
 	@MockitoBean JavaMailSender mailSender;
+
+	@org.junit.jupiter.api.BeforeEach
+	void createRealMessages() { MailMessages.createRealMessages(mailSender); }
 	School school;
 	Member admin;
 	Member manager;
@@ -122,22 +126,23 @@ class EmployeeDelegationTests {
 		doAnswer(call -> {
 			connections.set(dataSource.getHikariPoolMXBean().getActiveConnections());
 			return null;
-		}).when(mailSender).send(any(SimpleMailMessage.class));
+		}).when(mailSender).send(any(MimeMessage.class));
 		UUID position = member("STAFF").positionId();
 		invite(admin, position).andExpect(status().isCreated());
 		assertEquals(0, connections.get());
 
-		doThrow(new MailSendException("panne")).when(mailSender).send(any(SimpleMailMessage.class));
+		doThrow(new MailSendException("panne")).when(mailSender).send(any(MimeMessage.class));
 		String email = "panne-" + UUID.randomUUID() + "@example.org";
 		invite(admin, position, email).andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("INVITATION_NOT_SENT"));
 		var saved = employees.findByEmail(email).orElseThrow();
 		assertEquals(0, invitations(saved.id()));
 
 		org.mockito.Mockito.reset(mailSender);
+		createRealMessages();
 		String resend = school.url() + "/employees/" + saved.id() + "/invitation";
 		send(post(resend), admin, null).andExpect(status().isOk());
 		String token = lastToken();
-		doThrow(new MailSendException("panne")).when(mailSender).send(any(SimpleMailMessage.class));
+		doThrow(new MailSendException("panne")).when(mailSender).send(any(MimeMessage.class));
 		send(post(resend), admin, null).andExpect(status().isServiceUnavailable());
 		assertEquals(1, invitations(saved.id()));
 		mvc.perform(post("/api/v1/employees/invitations/accept").contentType(MediaType.APPLICATION_JSON)
@@ -149,9 +154,9 @@ class EmployeeDelegationTests {
 	}
 
 	private String lastToken() {
-		var captor = ArgumentCaptor.forClass(SimpleMailMessage.class);
+		var captor = ArgumentCaptor.forClass(MimeMessage.class);
 		verify(mailSender, atLeastOnce()).send(captor.capture());
-		return captor.getValue().getText().split("token=")[1].split("\\s")[0];
+		return MailMessages.text(captor.getValue()).split("token=")[1].split("\\s")[0];
 	}
 
 	private Member member(ResultActions createdRole) throws Exception {

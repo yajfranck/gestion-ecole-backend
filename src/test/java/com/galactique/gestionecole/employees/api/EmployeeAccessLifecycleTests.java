@@ -31,7 +31,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.ActiveProfiles;
@@ -50,6 +49,8 @@ import com.galactique.gestionecole.security.domain.SecurityAccountProvisioner;
 import com.galactique.gestionecole.security.domain.UserAccountRepository;
 import com.galactique.gestionecole.support.LicensedEstablishmentFixture;
 import com.jayway.jsonpath.JsonPath;
+import com.galactique.gestionecole.support.MailMessages;
+import jakarta.mail.internet.MimeMessage;
 
 /** Accès d'une personne qui travaille dans plusieurs écoles, est aussi tuteur, ou revient après un départ. */
 @SpringBootTest(properties = {"management.health.mail.enabled=false",
@@ -68,6 +69,9 @@ class EmployeeAccessLifecycleTests {
 	@Autowired SecurityAccountProvisioner accounts;
 	@Autowired UserAccountRepository userAccounts;
 	@MockitoBean JavaMailSender mailSender;
+
+	@org.junit.jupiter.api.BeforeEach
+	void createRealMessages() { MailMessages.createRealMessages(mailSender); }
 
 	@Test
 	void changingRolesInOneSchoolKeepsThoseOfTheOtherAndThePlatformRole() throws Exception {
@@ -371,9 +375,9 @@ class EmployeeAccessLifecycleTests {
 	}
 
 	private String lastToken() {
-		var messages = ArgumentCaptor.forClass(SimpleMailMessage.class);
+		var messages = ArgumentCaptor.forClass(MimeMessage.class);
 		verify(mailSender, atLeastOnce()).send(messages.capture());
-		String text = messages.getValue().getText();
+		String text = MailMessages.text(messages.getValue());
 		return text.substring(text.indexOf("#token=") + 7).split("\\s")[0];
 	}
 

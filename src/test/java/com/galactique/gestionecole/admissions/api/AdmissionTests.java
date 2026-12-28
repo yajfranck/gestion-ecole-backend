@@ -43,7 +43,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mail.MailSendException;
-import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -67,6 +66,8 @@ import com.galactique.gestionecole.security.infrastructure.jwt.JwtTokenService;
 import com.galactique.gestionecole.support.SchoolWorld;
 import com.galactique.gestionecole.support.SchoolWorld.School;
 import com.jayway.jsonpath.JsonPath;
+import com.galactique.gestionecole.support.MailMessages;
+import jakarta.mail.internet.MimeMessage;
 
 /** Du compte parent à l'accès à l'école, avec de vrais jetons : les droits viennent de la base. */
 @SpringBootTest(properties = {"management.health.mail.enabled=false", "app.admissions.max-registrations-per-hour=1000",
@@ -94,6 +95,9 @@ class AdmissionTests {
 	@Autowired JwtTokenService tokens;
 	@Autowired AuthorizationResolver authorizations;
 	@MockitoBean JavaMailSender mailSender;
+
+	@org.junit.jupiter.api.BeforeEach
+	void createRealMessages() { MailMessages.createRealMessages(mailSender); }
 	SchoolWorld world;
 
 	@BeforeEach
@@ -122,12 +126,12 @@ class AdmissionTests {
 		School school = world.school();
 		String known = world.employee(school).email();
 		register(known).andExpect(status().isAccepted()).andExpect(content().string(""));
-		assertFalse(lastMail().getText().contains("token="));
+		assertFalse(MailMessages.text(lastMail()).contains("token="));
 
 		String invited = email();
 		world.bean(com.galactique.gestionecole.guardians.domain.GuardianRepository.class).save("Awa", "Invitée", invited);
 		register(invited).andExpect(status().isAccepted()).andExpect(content().string(""));
-		assertFalse(lastMail().getText().contains("token="));
+		assertFalse(MailMessages.text(lastMail()).contains("token="));
 		assertEquals(0, accounts(invited));
 	}
 
@@ -141,7 +145,7 @@ class AdmissionTests {
 		register(email); register(email);
 		clearInvocations(mailSender);
 		register(email).andExpect(status().isAccepted());
-		verify(mailSender, never()).send(any(SimpleMailMessage.class));
+		verify(mailSender, never()).send(any(MimeMessage.class));
 		mvc.perform(post(REGISTER).contentType(MediaType.APPLICATION_JSON).content("{\"firstName\":\"\",\"lastName\":\"B\",\"email\":\"x\"}"))
 			.andExpect(status().isBadRequest());
 	}
@@ -203,7 +207,7 @@ class AdmissionTests {
 		send(post(REQUESTS + "/" + request + "/invitation/accept"), parent).andExpect(status().isConflict());
 		send(post(url + "/accept"), staff, ACCEPT).andExpect(status().isOk()).andExpect(jsonPath("$.request.status").value("INVITED"))
 			.andExpect(jsonPath("$.request.studentId").isNotEmpty());
-		assertTrue(lastMail().getText().contains("/parent/admissions/" + request));
+		assertTrue(MailMessages.text(lastMail()).contains("/parent/admissions/" + request));
 		// L'école a accepté, mais le parent n'a encore aucun accès.
 		assertTrue(authorizations.snapshot(parent).establishmentPermissions().isEmpty());
 		send(get("/api/v1/guardians/me/children"), parent).andExpect(jsonPath("$").isEmpty());
@@ -233,7 +237,7 @@ class AdmissionTests {
 			.andExpect(jsonPath("$.request.status").value("AWAITING_PAYMENT")).andExpect(jsonPath("$.requiredFees.length()").value(1))
 			.andExpect(jsonPath("$.requiredFees[0].name").value("Préinscription")).andExpect(jsonPath("$.requiredFees[0].balance").value(10000))
 			.andExpect(jsonPath("$.requiredFees[0].enrollmentRequired").value(false)));
-		assertTrue(lastMail().getText().contains("Préinscription (Year) : 10 000 FCFA"));
+		assertTrue(MailMessages.text(lastMail()).contains("Préinscription (Year) : 10 000 FCFA"));
 		UUID student = UUID.fromString(JsonPath.read(accepted, "$.request.studentId"));
 
 		send(get(REQUESTS + "/" + request), parent).andExpect(jsonPath("$.requiredFees[0].name").value("Préinscription"));
@@ -248,9 +252,9 @@ class AdmissionTests {
 		assertEquals("AWAITING_PAYMENT", statusOf(request));
 		clearInvocations(mailSender);
 		pay(school, student, type, fee, "6000", staff).andExpect(status().isCreated());
-		verify(mailSender, timeout(5000)).send(any(SimpleMailMessage.class));
+		verify(mailSender, timeout(5000)).send(any(MimeMessage.class));
 		assertEquals("INVITED", statusOf(request));
-		assertTrue(lastMail().getSubject().contains("Invitation"));
+		assertTrue(MailMessages.subject(lastMail()).contains("Invitation"));
 		assertPending(school, student, staff, false);
 		assertTrue(authorizations.snapshot(parent).establishmentPermissions().isEmpty());
 		send(post(REQUESTS + "/" + request + "/invitation/accept"), parent).andExpect(status().isOk())
@@ -275,13 +279,13 @@ class AdmissionTests {
 		UUID student = UUID.fromString(JsonPath.read(body(send(post(url + "/accept"), staff, "{\"paymentRequired\":false}")
 			.andExpect(status().isOk()).andExpect(jsonPath("$.request.status").value("INVITED"))
 			.andExpect(jsonPath("$.requiredFees[0].settled").value(false))), "$.request.studentId"));
-		verify(mailSender).send(any(SimpleMailMessage.class));
-		assertTrue(lastMail().getSubject().contains("Invitation"));
+		verify(mailSender).send(any(MimeMessage.class));
+		assertTrue(MailMessages.subject(lastMail()).contains("Invitation"));
 		send(get(REQUESTS + "/" + request), parent).andExpect(jsonPath("$.requiredFees").isEmpty());
 		// Le frais reste dû : le reçu s'enregistre ensuite, sans nouvelle invitation.
 		clearInvocations(mailSender);
 		pay(school, student, type, fee, "10000", staff).andExpect(status().isCreated());
-		verify(mailSender, never()).send(any(SimpleMailMessage.class));
+		verify(mailSender, never()).send(any(MimeMessage.class));
 		send(get(url), staff).andExpect(jsonPath("$.requiredFees[0].settled").value(true));
 	}
 
@@ -297,7 +301,7 @@ class AdmissionTests {
 		send(post(url + "/invitation"), staff).andExpect(status().isConflict());
 		send(post(url + "/invitation?paymentRequired=false"), staff).andExpect(status().isNoContent());
 		assertEquals("INVITED", statusOf(request));
-		assertTrue(lastMail().getSubject().contains("Invitation"));
+		assertTrue(MailMessages.subject(lastMail()).contains("Invitation"));
 	}
 
 	@Test
@@ -310,12 +314,12 @@ class AdmissionTests {
 		String url = school.url() + "/admissions/" + request;
 		UUID student = UUID.fromString(JsonPath.read(body(send(post(url + "/accept"), staff, ACCEPT)), "$.request.studentId"));
 		clearInvocations(mailSender);
-		doThrow(new MailSendException("panne")).when(mailSender).send(any(SimpleMailMessage.class));
+		doThrow(new MailSendException("panne")).when(mailSender).send(any(MimeMessage.class));
 		pay(school, student, type, fee, "10000", staff).andExpect(status().isCreated()).andExpect(jsonPath("$.balance").value(0));
-		verify(mailSender, timeout(5000)).send(any(SimpleMailMessage.class));
+		verify(mailSender, timeout(5000)).send(any(MimeMessage.class));
 		awaitStatus(request, "AWAITING_PAYMENT");
 		send(get(url), staff).andExpect(jsonPath("$.requiredFees[0].settled").value(true));
-		doNothing().when(mailSender).send(any(SimpleMailMessage.class));
+		doNothing().when(mailSender).send(any(MimeMessage.class));
 		send(post(url + "/invitation"), staff).andExpect(status().isNoContent());
 		assertEquals("INVITED", statusOf(request));
 	}
@@ -370,7 +374,7 @@ class AdmissionTests {
 		send(put(REQUESTS + "/" + request), parent, details(school, "Zoé")).andExpect(status().isConflict());
 		send(post(url + "/request-changes"), staff, "{\"message\":\" \"}").andExpect(status().isBadRequest());
 		send(post(url + "/request-changes"), staff, "{\"message\":\"Acte illisible\"}").andExpect(status().isOk());
-		assertTrue(lastMail().getText().contains("Acte illisible"));
+		assertTrue(MailMessages.text(lastMail()).contains("Acte illisible"));
 		send(get(REQUESTS + "/" + request), parent).andExpect(jsonPath("$.request.schoolMessage").value("Acte illisible"));
 		send(put(REQUESTS + "/" + request), parent, details(school, "Zoé-Anne")).andExpect(status().isOk());
 		send(post(REQUESTS + "/" + request + "/submit"), parent).andExpect(status().isOk())
@@ -425,9 +429,9 @@ class AdmissionTests {
 	void aFailedInvitationMailChangesNothing() throws Exception {
 		School school = openSchool();
 		String request = submitted(school, parent());
-		doThrow(new MailSendException("panne")).when(mailSender).send(any(SimpleMailMessage.class));
+		doThrow(new MailSendException("panne")).when(mailSender).send(any(MimeMessage.class));
 		send(post(school.url() + "/admissions/" + request + "/accept"), staff(school), ACCEPT).andExpect(status().isServiceUnavailable());
-		doNothing().when(mailSender).send(any(SimpleMailMessage.class));
+		doNothing().when(mailSender).send(any(MimeMessage.class));
 		assertEquals("SUBMITTED", jdbc.queryForObject("SELECT status FROM admission_requests WHERE id = ?", String.class, UUID.fromString(request)));
 		assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM students WHERE establishment_id = ?", Integer.class, school.id()));
 	}
@@ -438,12 +442,12 @@ class AdmissionTests {
 		String staff = staff(school);
 		String request = submitted(school, parent());
 		String url = school.url() + "/admissions/" + request;
-		doThrow(new MailSendException("panne")).when(mailSender).send(any(SimpleMailMessage.class));
+		doThrow(new MailSendException("panne")).when(mailSender).send(any(MimeMessage.class));
 		send(post(url + "/reject"), staff, "{\"message\":\"Complet\"}").andExpect(status().isServiceUnavailable());
 		assertEquals("SUBMITTED", statusOf(request));
 		send(post(url + "/request-changes"), staff, "{\"message\":\"Acte\"}").andExpect(status().isServiceUnavailable());
 		assertEquals("SUBMITTED", statusOf(request));
-		doNothing().when(mailSender).send(any(SimpleMailMessage.class));
+		doNothing().when(mailSender).send(any(MimeMessage.class));
 		send(post(url + "/reject"), staff, "{\"message\":\"Complet\"}").andExpect(status().isOk());
 		assertEquals("REJECTED", statusOf(request));
 	}
@@ -451,7 +455,7 @@ class AdmissionTests {
 	@Test
 	void aRegistrationWhoseMailFailsLeavesNoTrace() throws Exception {
 		String email = email();
-		doThrow(new MailSendException("panne")).when(mailSender).send(any(SimpleMailMessage.class));
+		doThrow(new MailSendException("panne")).when(mailSender).send(any(MimeMessage.class));
 		register(email).andExpect(status().isServiceUnavailable());
 		assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM parent_registrations WHERE email = ?", Integer.class, email));
 	}
@@ -645,14 +649,14 @@ class AdmissionTests {
 		assertEquals(expected, statusOf(request));
 	}
 
-	private SimpleMailMessage lastMail() {
-		var captor = ArgumentCaptor.forClass(SimpleMailMessage.class);
+	private MimeMessage lastMail() {
+		var captor = ArgumentCaptor.forClass(MimeMessage.class);
 		verify(mailSender, atLeastOnce()).send(captor.capture());
 		return captor.getValue();
 	}
 
-	private static String tokenFrom(SimpleMailMessage message) {
-		return message.getText().split("token=")[1].split("\\s")[0];
+	private static String tokenFrom(MimeMessage message) {
+		return MailMessages.text(message).split("token=")[1].split("\\s")[0];
 	}
 
 	private int accounts(String email) {

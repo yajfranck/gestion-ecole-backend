@@ -144,7 +144,9 @@ public class EmployeeApplicationService implements EstablishmentEmployeeDeactiva
 		var invitation = invitationRepository.save(new EmployeeInvitation(
 			UUID.randomUUID(), employee.id(), hashToken(invitationToken), now,
 			now.plus(INVITATION_TTL_HOURS, ChronoUnit.HOURS), null));
-		mail.send(() -> invitationMailer.sendInvitation(employee, invitationToken),
+		String establishmentName = establishmentRepository.findById(employee.establishmentId())
+			.orElseThrow(EmployeeNotFoundException::new).name();
+		mail.send(() -> invitationMailer.sendInvitation(employee, invitationToken, establishmentName),
 			() -> invitationRepository.revokePendingBefore(invitation), () -> invitationRepository.delete(invitation.id()));
 		return employee;
 	}
