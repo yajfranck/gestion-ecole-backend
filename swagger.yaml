@@ -6714,6 +6714,269 @@ paths:
                 - $ref: '#/components/schemas/PaymentRuleProblem'
                 - $ref: '#/components/schemas/PaymentOrderBlockedProblem'
                 - type: object
+  "/api/v1/establishments/{establishmentId}/payment-changes":
+    get:
+      tags: [Modalités et échéanciers]
+      summary: Lister les demandes financières
+      operationId: listPaymentChanges
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: status, in: query, required: false, schema: {type: string, enum: [PENDING, APPLIED, REJECTED]}}
+      - {name: page, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      - {name: size, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_change_read')
+      responses:
+        '200':
+          description: Lister les demandes financières.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentChangePage'}
+        '400': {description: Corps ou paramètre invalide.}
+        '401': {description: JWT absent ou invalide.}
+        '403': {description: Permission ou licence manquante.}
+        '404': {description: 'Ressource absente, inactive ou étrangère au périmètre.'}
+  "/api/v1/establishments/{establishmentId}/payment-changes/payment-plans":
+    post:
+      tags: [Modalités et échéanciers]
+      summary: Demander la modification d’un modèle de paiement
+      operationId: requestPaymentPlanChange
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 100}}
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_change_create')
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PaymentPlanChangeRequest'}
+      responses:
+        '201':
+          description: Demander la modification d’un modèle de paiement.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentChangeResponse'}
+        '400': {description: Corps ou paramètre invalide.}
+        '401': {description: JWT absent ou invalide.}
+        '403': {description: Permission ou licence manquante.}
+        '404': {description: 'Ressource absente, inactive ou étrangère au périmètre.'}
+        '409': {description: 'Règle, solde ou idempotence incompatible ; codes PAYMENT_CHANGE_PENDING et PAYMENT_CHANGE_SELF_APPROVAL.'}
+  "/api/v1/establishments/{establishmentId}/payment-changes/school-years/{academicYearId}/fee-collections":
+    post:
+      tags: [Modalités et échéanciers]
+      summary: Demander un encaissement avec dérogation
+      operationId: requestFeeCollection
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 100}}
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_change_create')
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CollectFeeRequest'}
+      responses:
+        '201':
+          description: Demander un encaissement avec dérogation.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentChangeResponse'}
+        '400': {description: Corps ou paramètre invalide.}
+        '401': {description: JWT absent ou invalide.}
+        '403': {description: Permission ou licence manquante.}
+        '404': {description: 'Ressource absente, inactive ou étrangère au périmètre.'}
+        '409': {description: 'Règle, solde ou idempotence incompatible ; codes PAYMENT_CHANGE_PENDING et PAYMENT_CHANGE_SELF_APPROVAL.'}
+  "/api/v1/establishments/{establishmentId}/payment-changes/school-years/{academicYearId}/students/{studentId}/payment-schedules/{chargeId}/adjustments":
+    post:
+      tags: [Modalités et échéanciers]
+      summary: Demander l’adaptation d’un échéancier
+      operationId: requestScheduleAdjustment
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: chargeId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 100}}
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_change_create')
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PaymentScheduleAdjustmentRequest'}
+      responses:
+        '201':
+          description: Demander l’adaptation d’un échéancier.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentChangeResponse'}
+        '400': {description: Corps ou paramètre invalide.}
+        '401': {description: JWT absent ou invalide.}
+        '403': {description: Permission ou licence manquante.}
+        '404': {description: 'Ressource absente, inactive ou étrangère au périmètre.'}
+        '409': {description: 'Règle, solde ou idempotence incompatible ; codes PAYMENT_CHANGE_PENDING et PAYMENT_CHANGE_SELF_APPROVAL.'}
+  "/api/v1/establishments/{establishmentId}/payment-changes/school-years/{academicYearId}/payments/{paymentId}/reversals":
+    post:
+      tags: [Modalités et échéanciers]
+      summary: Demander la correction d’un paiement
+      operationId: requestPaymentReversal
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: paymentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 100}}
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_change_create')
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReversePaymentRequest'}
+      responses:
+        '201':
+          description: Demander la correction d’un paiement.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentChangeResponse'}
+        '400': {description: Corps ou paramètre invalide.}
+        '401': {description: JWT absent ou invalide.}
+        '403': {description: Permission ou licence manquante.}
+        '404': {description: 'Ressource absente, inactive ou étrangère au périmètre.'}
+        '409': {description: 'Règle, solde ou idempotence incompatible ; codes PAYMENT_CHANGE_PENDING et PAYMENT_CHANGE_SELF_APPROVAL.'}
+  "/api/v1/establishments/{establishmentId}/payment-changes/students/{studentId}/credit-refunds":
+    post:
+      tags: [Modalités et échéanciers]
+      summary: Demander le remboursement d’un crédit
+      operationId: requestCreditRefund
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 100}}
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_change_create')
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreditRefundRequest'}
+      responses:
+        '201':
+          description: Demander le remboursement d’un crédit.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentChangeResponse'}
+        '400': {description: Corps ou paramètre invalide.}
+        '401': {description: JWT absent ou invalide.}
+        '403': {description: Permission ou licence manquante.}
+        '404': {description: 'Ressource absente, inactive ou étrangère au périmètre.'}
+        '409': {description: 'Règle, solde ou idempotence incompatible ; codes PAYMENT_CHANGE_PENDING et PAYMENT_CHANGE_SELF_APPROVAL.'}
+  "/api/v1/establishments/{establishmentId}/payment-changes/{changeId}/approval":
+    post:
+      tags: [Modalités et échéanciers]
+      summary: Valider et exécuter une demande
+      operationId: approvePaymentChange
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: changeId, in: path, required: true, schema: {type: string, format: uuid}}
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_change_review')
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PaymentChangeApprovalRequest'}
+      responses:
+        '200':
+          description: Valider et exécuter une demande.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentChangeResponse'}
+        '400': {description: Corps ou paramètre invalide.}
+        '401': {description: JWT absent ou invalide.}
+        '403': {description: Permission ou licence manquante.}
+        '404': {description: 'Ressource absente, inactive ou étrangère au périmètre.'}
+        '409': {description: 'Règle, solde ou idempotence incompatible ; codes PAYMENT_CHANGE_PENDING et PAYMENT_CHANGE_SELF_APPROVAL.'}
+  "/api/v1/establishments/{establishmentId}/payment-changes/{changeId}/rejection":
+    post:
+      tags: [Modalités et échéanciers]
+      summary: Refuser une demande
+      operationId: rejectPaymentChange
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: changeId, in: path, required: true, schema: {type: string, format: uuid}}
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_change_review')
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PaymentChangeRejectionRequest'}
+      responses:
+        '200':
+          description: Refuser une demande.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentChangeResponse'}
+        '400': {description: Corps ou paramètre invalide.}
+        '401': {description: JWT absent ou invalide.}
+        '403': {description: Permission ou licence manquante.}
+        '404': {description: 'Ressource absente, inactive ou étrangère au périmètre.'}
+        '409': {description: 'Règle, solde ou idempotence incompatible ; codes PAYMENT_CHANGE_PENDING et PAYMENT_CHANGE_SELF_APPROVAL.'}
+  "/api/v1/establishments/{establishmentId}/payment-changes/settings":
+    get:
+      tags: [Modalités et échéanciers]
+      summary: Lire le réglage de la double validation
+      operationId: getPaymentChangeSettings
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_change_read')
+      responses:
+        '200':
+          description: Lire le réglage de la double validation.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentChangeSettings'}
+        '400': {description: Corps ou paramètre invalide.}
+        '401': {description: JWT absent ou invalide.}
+        '403': {description: Permission ou licence manquante.}
+        '404': {description: 'Ressource absente, inactive ou étrangère au périmètre.'}
+    put:
+      tags: [Modalités et échéanciers]
+      summary: Régler la double validation et son délégué
+      operationId: updatePaymentChangeSettings
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_payment_change_settings_update')
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PaymentChangeSettingsRequest'}
+      responses:
+        '200':
+          description: Régler la double validation et son délégué.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentChangeSettings'}
+        '400': {description: Corps ou paramètre invalide.}
+        '401': {description: JWT absent ou invalide.}
+        '403': {description: Permission ou licence manquante.}
+        '404': {description: 'Ressource absente, inactive ou étrangère au périmètre.'}
   "/api/v1/establishments/{establishmentId}/payment-plans":
     get:
       tags:
@@ -14252,6 +14515,69 @@ components:
         expectedAmount: {type: number}
         discountAmount: {type: number}
         currency: {type: string}
+    PaymentPlanChangeRequest:
+      type: object
+      properties:
+        plan: {$ref: '#/components/schemas/CreatePaymentPlanRequest'}
+        reason: {type: string, minLength: 1, maxLength: 1000}
+      required: [plan, reason]
+    PaymentChangeApprovalRequest:
+      type: object
+      properties:
+        comment: {type: [string, 'null'], maxLength: 1000}
+    PaymentChangeRejectionRequest:
+      type: object
+      properties:
+        comment: {type: string, minLength: 1, maxLength: 1000}
+      required: [comment]
+    PaymentChangeSettingsRequest:
+      type: object
+      properties:
+        approvalRequired: {type: boolean}
+        delegateEmployeeId: {type: [string, 'null'], format: uuid}
+      required: [approvalRequired]
+    PaymentChangeSettings:
+      type: object
+      properties:
+        approvalRequired: {type: boolean}
+        delegateEmployeeId: {type: [string, 'null'], format: uuid}
+        delegateName: {type: [string, 'null']}
+      required: [approvalRequired, delegateEmployeeId, delegateName]
+    PaymentChangeResponse:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        kind: {type: string, enum: [PAYMENT_PLAN, COLLECTION, ADJUSTMENT, REVERSAL, CREDIT_REFUND]}
+        status: {type: string, enum: [PENDING, APPLIED, REJECTED]}
+        title: {type: string}
+        details:
+          type: array
+          items:
+            type: object
+            properties:
+              label: {type: string}
+              before: {type: [string, 'null']}
+              after: {type: string}
+            required: [label, before, after]
+        reason: {type: string}
+        requestedBy: {type: string}
+        requestedAt: {type: string, format: date-time}
+        reviewedBy: {type: [string, 'null'], description: Absent lorsque la double validation est désactivée.}
+        reviewedAt: {type: [string, 'null'], format: date-time}
+        reviewComment: {type: [string, 'null']}
+        resultId: {type: [string, 'null'], format: uuid}
+        ownRequest: {type: boolean, description: L'appelant est l'auteur de la demande.}
+      required: [id, kind, status, title, details, reason, requestedBy, requestedAt, reviewedBy, reviewedAt, reviewComment, resultId, ownRequest]
+    PaymentChangePage:
+      type: object
+      properties:
+        content: {type: array, items: {$ref: '#/components/schemas/PaymentChangeResponse'}}
+        page: {type: integer}
+        first: {type: boolean}
+        last: {type: boolean}
+        totalElements: {type: integer, format: int64}
+        totalPages: {type: integer}
+      required: [content, page, first, last, totalElements, totalPages]
     CreatePaymentPlanRequest:
       type: object
       properties:

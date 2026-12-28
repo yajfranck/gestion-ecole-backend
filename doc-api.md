@@ -224,7 +224,7 @@ Les JWT déjà émis restent cryptographiquement valides jusqu’à leur expirat
 
 Requiert `can_role_read` et l’appartenance du demandeur à l’établissement. Retourne les rôles système consultables et les rôles personnalisés de cet établissement. Le champ `editable` vaut `false` pour un rôle système et `true` pour un rôle local.
 
-Rôles système livrés pour une école : `ESTABLISHMENT_ADMIN`, `STAFF` (profil, annonces reçues, année et périodes), `TEACHER` (V42 : classes, matières, élèves, inscriptions, emploi du temps, présences, cours, devoirs et séances à distance), `CASHIER` (V52 : encaissement, reçus, soldes, échéanciers et historique, sans dérogation ni remboursement) et `PARENT` (portail de ses propres enfants). `TEACHER` et `CASHIER` s’attribuent par les rôles d’un poste, pas comme rôles directs.
+Rôles système livrés pour une école : `ESTABLISHMENT_ADMIN`, `STAFF` (profil, annonces reçues, année et périodes), `TEACHER` (V42 : classes, matières, élèves, inscriptions, emploi du temps, présences, cours, devoirs et séances à distance), `CASHIER` (V52 : encaissement, reçus, soldes, échéanciers et historique ; V53 : modèles en lecture et demandes soumises à double validation) et `PARENT` (portail de ses propres enfants). `TEACHER` et `CASHIER` s’attribuent par les rôles d’un poste, pas comme rôles directs.
 
 ### `POST /api/v1/establishments/{establishmentId}/roles`
 
@@ -2274,6 +2274,16 @@ Ce tableau décrit le contrôle fonctionnel de chaque méthode. Les sections pr�
 | GET | `/api/v1/establishments/{establishmentId}/payment-plans` | `hasAuthority('can_payment_plan_read')` |
 | POST | `/api/v1/establishments/{establishmentId}/payment-plans` | `hasAuthority('can_payment_plan_create')` |
 | DELETE | `/api/v1/establishments/{establishmentId}/payment-plans/{planId}` | `hasAuthority('can_payment_plan_delete')` |
+| GET | `/api/v1/establishments/{establishmentId}/payment-changes` | `hasAuthority('can_payment_change_read')` |
+| POST | `/api/v1/establishments/{establishmentId}/payment-changes/payment-plans` | `hasAuthority('can_payment_change_create')` |
+| POST | `/api/v1/establishments/{establishmentId}/payment-changes/school-years/{academicYearId}/fee-collections` | `hasAuthority('can_payment_change_create')` |
+| POST | `/api/v1/establishments/{establishmentId}/payment-changes/school-years/{academicYearId}/students/{studentId}/payment-schedules/{chargeId}/adjustments` | `hasAuthority('can_payment_change_create')` |
+| POST | `/api/v1/establishments/{establishmentId}/payment-changes/school-years/{academicYearId}/payments/{paymentId}/reversals` | `hasAuthority('can_payment_change_create')` |
+| POST | `/api/v1/establishments/{establishmentId}/payment-changes/students/{studentId}/credit-refunds` | `hasAuthority('can_payment_change_create')` |
+| POST | `/api/v1/establishments/{establishmentId}/payment-changes/{changeId}/approval` | `hasAuthority('can_payment_change_review')` |
+| POST | `/api/v1/establishments/{establishmentId}/payment-changes/{changeId}/rejection` | `hasAuthority('can_payment_change_review')` |
+| GET | `/api/v1/establishments/{establishmentId}/payment-changes/settings` | `hasAuthority('can_payment_change_read')` |
+| PUT | `/api/v1/establishments/{establishmentId}/payment-changes/settings` | `hasAuthority('can_payment_change_settings_update')` |
 | POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollment-finance/preview` | `hasAuthority('can_payment_schedule_read')` |
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/payment-installments` | `hasAuthority('can_payment_schedule_read')` |
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/students/{studentId}/financial-summary` | `hasAuthority('can_payment_schedule_read')` |
@@ -2596,6 +2606,49 @@ Réponse `200` : `studentId`, `academicYearId`, `fees`. Chaque élément contien
 Le corps accepte désormais `financialSelections`, de la même forme que l’aperçu. Les versements initiaux restent dans `payments`. `can_enrollment_create` reste obligatoire ; tout versement exige aussi `can_payment_record`. Une remise, l’approbation d’un report ou `overrideMinimum:true` exige `can_payment_schedule_override` et un motif. La permission est vérifiée côté serveur même si les champs sont modifiés hors interface.
 
 L’inscription, les créances, leurs modalités figées, les échéances et les versements sont enregistrés dans une seule transaction. Une modalité différée peut autoriser zéro paiement immédiat ; un acompte obligatoire doit être payé. `acceptAdvance` ne contourne pas le minimum d’une modalité configurée. Sans modalité, le fonctionnement historique est conservé : paiement intégral, ou avance explicitement acceptée et positive. Les paiements préexistants sont reconnus sans doublon. Une condition non satisfaite renvoie `409` avec `code: ENROLLMENT_PAYMENT_REQUIRED` et `unpaidFeeIds`. La réponse `201` conserve les reçus et expose `status: ACTIVE`. Une liste de choix avec doublons ou une modalité incohérente renvoie `400` ; une sélection étrangère au contexte renvoie `404`.
+
+### Double validation des opérations de la caisse (V53)
+
+Une demande porte une opération sensible complète. Elle reste `PENDING` jusqu’à l’accord (`APPLIED`) ou au refus (`REJECTED`) d’une autre personne. Si l’établissement a désactivé la double validation, la demande est exécutée aussitôt et la réponse est déjà `APPLIED`, avec `reviewedBy` à `null`. Les routes directes et leurs permissions sont inchangées.
+
+`PaymentChangeResponse` : `id`, `kind` (`PAYMENT_PLAN`, `COLLECTION`, `ADJUSTMENT`, `REVERSAL`, `CREDIT_REFUND`), `status`, `title`, `details` (`label`, `before` nullable, `after`), `reason`, `requestedBy`, `requestedAt`, `reviewedBy`, `reviewedAt`, `reviewComment`, `resultId` (modèle, créance, paiement, correction ou crédit créé ; `null` avant exécution), `ownRequest` (l’appelant est l’auteur).
+
+| Statut | `code` | Cause |
+|---|---|---|
+| `409` | `PAYMENT_CHANGE_PENDING` | Une demande attend déjà pour le même modèle, la même créance, le même paiement ou le même frais |
+| `409` | `PAYMENT_CHANGE_SELF_APPROVAL` | L’auteur ne peut pas valider sa propre demande |
+
+#### Créer une demande
+
+Permission `can_payment_change_create`, en-tête `Idempotency-Key` obligatoire, réponse `201` avec `PaymentChangeResponse`. Une demande visiblement inapplicable est refusée tout de suite, avec les erreurs de l’opération directe.
+
+- `POST /api/v1/establishments/{establishmentId}/payment-changes/payment-plans` : `plan` (corps de création d’un modèle, `replacesPlanId` obligatoire) et `reason`. `400` si rien ne change.
+- `POST /api/v1/establishments/{establishmentId}/payment-changes/school-years/{academicYearId}/fee-collections` : corps de l’encaissement ; `feeId` et `derogationReason` obligatoires, `otherFee` refusé. Aucun reçu n’est créé avant l’accord ; le paiement porte ensuite le compte du demandeur.
+- `POST /api/v1/establishments/{establishmentId}/payment-changes/school-years/{academicYearId}/students/{studentId}/payment-schedules/{chargeId}/adjustments` : corps de l’ajustement d’échéancier.
+- `POST /api/v1/establishments/{establishmentId}/payment-changes/school-years/{academicYearId}/payments/{paymentId}/reversals` : corps de la correction de paiement.
+- `POST /api/v1/establishments/{establishmentId}/payment-changes/students/{studentId}/credit-refunds` : corps du remboursement de crédit.
+
+```json
+{"kind":"DISCOUNT","discountAmount":10000,"reason":"Fratrie"}
+```
+
+#### Consulter et traiter
+
+`GET /api/v1/establishments/{establishmentId}/payment-changes` : permission `can_payment_change_read`. Filtre `status` facultatif, `page` (défaut `0`), `size` (défaut `20`, 1–100). Réponse paginée, demandes en attente d’abord. Avec `can_payment_change_review`, toutes les demandes de l’école ; sinon, seulement celles de l’appelant.
+
+`POST /api/v1/establishments/{establishmentId}/payment-changes/{changeId}/approval` : permission `can_payment_change_review`, corps `{"comment":null}` (1000 caractères maximum). L’opération est revérifiée et exécutée dans la même transaction ; si la situation a changé, l’erreur de l’opération est renvoyée et la demande reste en attente.
+
+`POST /api/v1/establishments/{establishmentId}/payment-changes/{changeId}/rejection` : même permission, `comment` obligatoire. Une demande déjà traitée renvoie `409`. L’auteur peut refuser, donc retirer, sa propre demande s’il dispose de cette permission.
+
+#### Régler la double validation
+
+`GET /api/v1/establishments/{establishmentId}/payment-changes/settings` : permission `can_payment_change_read`. `PUT` sur la même route : permission `can_payment_change_settings_update`.
+
+```json
+{"approvalRequired":true,"delegateEmployeeId":"88888888-8888-4888-8888-888888888888"}
+```
+
+Réponse `200` : `approvalRequired` (défaut `true`), `delegateEmployeeId`, `delegateName`. Le délégué est un employé actif de l’école disposant d’un compte (`400` sinon, `404` hors de l’école). Il reçoit nommément `can_payment_change_read` et `can_payment_change_review` dans cette école, sans pouvoir les attribuer ; `delegateEmployeeId` à `null` les retire. L’administrateur garde toujours son droit de valider.
 
 ### Encaissement par type de frais
 

@@ -36,13 +36,7 @@ public class PaymentScheduleController {
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAuthority('can_payment_plan_create')")
     public PaymentPlanResponse create(@PathVariable UUID establishmentId,@Valid @RequestBody CreatePaymentPlanRequest r,Authentication auth) {
-        return PaymentPlanResponse.from(service.createPlan(establishmentId,new PaymentScheduleCommands.Plan(r.feeTypeId(),r.feeId(),r.academicYearId(),classTargets(r),r.studentIds(),r.enrollmentType(),r.name(),Boolean.TRUE.equals(r.defaultPlan()),r.replacesPlanId(),r.terms()),actor(auth)));
-    }
-    /** {@code schoolClassId} reste accepté pour les clients antérieurs aux portées multiples. */
-    private static List<UUID> classTargets(CreatePaymentPlanRequest r) {
-        if(r.schoolClassId()==null) { return r.schoolClassIds(); }
-        if(r.schoolClassIds()!=null && !r.schoolClassIds().isEmpty()) { throw new TuitionValidationException("Provide either schoolClassId or schoolClassIds"); }
-        return List.of(r.schoolClassId());
+        return PaymentPlanResponse.from(service.createPlan(establishmentId,r.toCommand(),actor(auth)));
     }
     @DeleteMapping(SCHOOL+"/payment-plans/{planId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -86,16 +80,14 @@ public class PaymentScheduleController {
     @PreAuthorize("hasAuthority('can_payment_schedule_update') and ((#r.kind().name()!='DISCOUNT' and #r.kind().name()!='WAIVE' and #r.kind().name()!='CANCEL') or hasAuthority('can_payment_schedule_override'))")
     public PaymentScheduleResponse adjust(@PathVariable UUID establishmentId,@PathVariable UUID academicYearId,@PathVariable UUID studentId,@PathVariable UUID chargeId,
         @RequestHeader("Idempotency-Key") String key,@Valid @RequestBody PaymentScheduleAdjustmentRequest r,Authentication auth) {
-        return PaymentScheduleResponse.from(service.adjust(establishmentId,academicYearId,studentId,chargeId,key,new PaymentScheduleCommands.Adjustment(
-            PaymentScheduleCommands.AdjustmentKind.valueOf(r.kind().name()),r.installmentId(),r.dueOn(),r.graceDays(),r.discountAmount(),
-            r.installments()==null?List.of():r.installments().stream().map(i->new PaymentScheduleCommands.Item(i.label(),i.amount(),i.dueOn(),i.graceDays())).toList(),r.reason()),actor(auth)));
+        return PaymentScheduleResponse.from(service.adjust(establishmentId,academicYearId,studentId,chargeId,key,r.toCommand(),actor(auth)));
     }
     @PostMapping(YEAR+"/payments/{paymentId}/reversals")
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAuthority('can_payment_refund')")
     public ReversalResponse reverse(@PathVariable UUID establishmentId,@PathVariable UUID academicYearId,@PathVariable UUID paymentId,
         @RequestHeader("Idempotency-Key") String key,@Valid @RequestBody ReversePaymentRequest r,Authentication auth) {
-        return new ReversalResponse(service.reverse(establishmentId,academicYearId,paymentId,key,new PaymentScheduleCommands.Reverse(r.amount(),PaymentScheduleCommands.ReversalKind.valueOf(r.kind().name()),r.reason()),actor(auth)));
+        return new ReversalResponse(service.reverse(establishmentId,academicYearId,paymentId,key,r.toCommand(),actor(auth)));
     }
     @GetMapping(STUDENT+"/payment-schedules/{chargeId}/events")
     @PreAuthorize("hasAuthority('can_payment_schedule_read')")

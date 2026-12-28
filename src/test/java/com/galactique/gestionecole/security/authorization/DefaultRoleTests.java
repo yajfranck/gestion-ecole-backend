@@ -100,7 +100,9 @@ class DefaultRoleTests {
 		Set<String> expected = new TreeSet<>(STAFF);
 		expected.addAll(Set.of("can_school_class_read", "can_student_read", "can_enrollment_read", "can_tuition_fee_type_read",
 			"can_tuition_read", "can_tuition_outstanding_read", "can_payment_schedule_read", "can_payment_record",
-			"can_payment_receipt_read"));
+			"can_payment_receipt_read", "can_payment_plan_read"));
+		// Le reste passe par une demande que la caisse ne peut pas valider elle-même.
+		expected.addAll(Set.of("can_payment_change_create", "can_payment_change_read"));
 		assertEquals(expected, permissions("CASHIER"));
 	}
 

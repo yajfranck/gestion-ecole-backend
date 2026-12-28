@@ -19,6 +19,7 @@ import com.galactique.gestionecole.establishments.application.EstablishmentVisib
 import com.galactique.gestionecole.establishments.domain.Establishment;
 import com.galactique.gestionecole.modules.domain.SchoolModuleRepository;
 import com.galactique.gestionecole.positions.domain.PositionRepository;
+import com.galactique.gestionecole.security.domain.DelegatedPermissionSource;
 import com.galactique.gestionecole.security.domain.Role;
 import com.galactique.gestionecole.security.domain.SecurityDirectoryRepository;
 import com.galactique.gestionecole.security.domain.UserAccount;
@@ -33,16 +34,19 @@ public class AuthorizationResolver {
 	private final PositionRepository positions;
 	private final EstablishmentVisibilityApplicationService visibility;
 	private final SchoolModuleRepository modules;
+	private final DelegatedPermissionSource delegations;
 
 	public AuthorizationResolver(CallerScopeService scope, EmployeeRepository employees,
 		SecurityDirectoryRepository directory, PositionRepository positions,
-		EstablishmentVisibilityApplicationService visibility, SchoolModuleRepository modules) {
+		EstablishmentVisibilityApplicationService visibility, SchoolModuleRepository modules,
+		DelegatedPermissionSource delegations) {
 		this.scope = scope;
 		this.employees = employees;
 		this.directory = directory;
 		this.positions = positions;
 		this.visibility = visibility;
 		this.modules = modules;
+		this.delegations = delegations;
 	}
 
 	/** Permissions du compte dans un établissement, hors modules coupés pour celui-ci, ou l'union de ses contextes si {@code establishmentId} est nul. */
@@ -77,6 +81,10 @@ public class AuthorizationResolver {
 
 	private Set<String> resolve(UserAccount account, UUID establishmentId, List<Employee> memberships) {
 		Set<String> permissions = granted(account, establishmentId, memberships);
+		// Hors de granted() : un droit confié nommément ne doit pas pouvoir être attribué à d'autres par son bénéficiaire.
+		permissions.addAll(delegations.findPermissions(memberships.stream()
+			.filter(employee -> employee.enabled() && (establishmentId == null || employee.establishmentId().equals(establishmentId)))
+			.map(Employee::id).toList()));
 		if (establishmentId != null) {
 			var disabled = modules.findDisabled(establishmentId);
 			permissions.removeIf(permission -> disabled.stream().anyMatch(module -> module.covers(permission)));
