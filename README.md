@@ -304,6 +304,35 @@ Les variables obligatoires du service `backend` utilisent la syntaxe `${VAR:?mes
 
 À savoir sur les variables manquantes : la liaison relâchée de Spring Boot n'échoue pas sur un placeholder non résolu, elle le laisse littéral. Si `POSTGRES_DB` manque, le démarrage échoue bien, mais sur une erreur de connexion citant une base nommée `${POSTGRES_DB}`. Vérifier le `.env` en premier.
 
+### Accès HTTPS
+
+`deploy/https/` place Caddy devant `gestion-ecole-front`. Caddy obtient et renouvelle le certificat ; le front relaie toujours `/api/` vers le backend, qui reste en HTTP sur le réseau Compose. Prérequis : Docker Compose 2.24.4 ou plus récent, ports 80 et 443 ouverts, `SITE_HOST` résolu vers le serveur.
+
+Sans nom de domaine, `77-216-209-118.sslip.io` désigne l'adresse IP du serveur. Ce nom dépend d'un service tiers : le réserver à la phase provisoire.
+
+Entrées du `.env` :
+
+```dotenv
+SITE_HOST=77-216-209-118.sslip.io
+INVITATION_SCHEME=https
+INVITATION_HOST=77-216-209-118.sslip.io
+INVITATION_PORT=443
+CORS_ALLOWED_ORIGINS=https://77-216-209-118.sslip.io
+```
+
+Copier `Caddyfile` et `docker-compose.override.yml` à côté du `docker-compose.yml` du serveur, puis :
+
+```sh
+docker compose config --quiet
+docker compose up -d backend gestion-ecole-front caddy
+docker compose logs --tail 50 caddy
+```
+
+- Compose fusionne `docker-compose.override.yml` automatiquement : les scripts de déploiement en tiennent compte. `SITE_HOST` doit donc rester dans le `.env`.
+- Le volume `caddy_data` contient les certificats : ne pas le supprimer.
+- Changement de domaine : modifier ces cinq lignes du `.env`, relancer la commande `up`, puis régénérer l'application mobile avec la nouvelle `API_BASE_URL`.
+- Retour en HTTP : `docker compose rm -sf caddy`, retirer `docker-compose.override.yml`, rétablir le `.env`, puis `docker compose up -d backend gestion-ecole-front`.
+
 ## 4. Périmètre fonctionnel
 
 ### 4.1 Gestion de l’établissement

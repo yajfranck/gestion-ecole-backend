@@ -1,0 +1,12 @@
+# Point d'entrée HTTPS. SITE_HOST vient du .env (voir README, « Accès HTTPS »).
+# Caddy obtient et renouvelle seul le certificat, et redirige HTTP vers HTTPS.
+{$SITE_HOST} {
+	encode gzip
+	reverse_proxy gestion-ecole-front:80
+}
+
+# Autres adresses en HTTP, dont l'IP du serveur. Redirection temporaire (302) :
+# une redirection permanente resterait en cache après un changement de domaine.
+http:// {
+	redir https://{$SITE_HOST}{uri}
+}
