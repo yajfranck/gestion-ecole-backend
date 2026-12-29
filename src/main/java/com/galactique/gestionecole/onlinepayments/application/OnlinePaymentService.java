@@ -4,9 +4,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -40,8 +38,8 @@ import com.galactique.gestionecole.tuition.application.TuitionValidationExceptio
 @Service
 public class OnlinePaymentService {
 	private static final Logger logger = LoggerFactory.getLogger(OnlinePaymentService.class);
-	/** Moyen de paiement de l'école, puis canal du prestataire. */
-	private static final Map<String, String> CHANNELS = new LinkedHashMap<>(Map.of("ORANGE_MONEY", "cm.orange", "MTN_MOBILE_MONEY", "cm.mtn"));
+	/** Moyens de paiement de l'école réglables en ligne, dans l'ordre d'affichage. */
+	private static final List<String> METHODS = List.of("ORANGE_MONEY", "MTN_MOBILE_MONEY");
 	private static final String CURRENCY = "XAF";
 	private static final BigDecimal MINIMUM = new BigDecimal(100);
 	private static final String ACTOR = "notchpay";
@@ -151,7 +149,7 @@ public class OnlinePaymentService {
 
 	public Options findOptions(UUID school, UUID year, UUID student, UUID charge) {
 		var terms = recorder.terms(school, student, year, charge);
-		var methods = CHANNELS.keySet().stream().flatMap(code -> terms.methods().stream().filter(method -> method.code().equals(code)))
+		var methods = METHODS.stream().flatMap(code -> terms.methods().stream().filter(method -> method.code().equals(code)))
 			.map(method -> new Method(method.code(), method.name())).toList();
 		boolean available = open(school) && CURRENCY.equals(terms.currency()) && terms.payable() && !methods.isEmpty() && terms.balance().compareTo(MINIMUM) >= 0;
 		return new Options(available, methods, terms.balance(), terms.expectedAmount(), terms.currency(), terms.partialAllowed(), payments.findPending(charge).orElse(null));
@@ -163,7 +161,7 @@ public class OnlinePaymentService {
 		if (!open(school)) {
 			throw new OnlinePaymentException(Reason.ONLINE_PAYMENT_UNAVAILABLE);
 		}
-		if (!CHANNELS.containsKey(method)) {
+		if (!METHODS.contains(method)) {
 			throw new OnlinePaymentException(Reason.METHOD_UNAVAILABLE);
 		}
 		String phone = PhoneNumbers.mobile(input).filter(value -> value.startsWith("+2376")).orElseThrow(() -> new OnlinePaymentException(Reason.INVALID_PHONE));
@@ -195,7 +193,7 @@ public class OnlinePaymentService {
 			return payment;
 		});
 		try {
-			var checkout = gateway.open(key(account), new OnlinePaymentGateway.Order(created.id().toString(), amount, CURRENCY, CHANNELS.get(method),
+			var checkout = gateway.open(key(account), new OnlinePaymentGateway.Order(created.id().toString(), amount, CURRENCY,
 				phone.substring(1), "Frais scolaires", clientUrl + "/payment-return"));
 			payments.attachCheckout(created.id(), checkout.reference(), checkout.url());
 		} catch (RuntimeException exception) {

@@ -6,7 +6,7 @@ import java.math.BigDecimal;
 public interface OnlinePaymentGateway {
 	enum State { PENDING, COMPLETE, FAILED, CANCELED, EXPIRED }
 
-	record Order(String id, BigDecimal amount, String currency, String channel, String phone, String description, String returnUrl) { }
+	record Order(String id, BigDecimal amount, String currency, String phone, String description, String returnUrl) { }
 
 	record Checkout(String reference, String url) { }
 

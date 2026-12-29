@@ -2382,7 +2382,7 @@ Préfixe : `.../guardians/me/children/{studentId}/school-years/{academicYearId}`
 
 `issue` d’un paiement à vérifier : `BALANCE_EXCEEDED`, `AMOUNT_MISMATCH`, `FEE_UNAVAILABLE`, `PAYMENT_ORDER_BLOCKED`, `PARTIAL_PAYMENT_REFUSED` ou `PAYMENT_DEROGATION_REQUIRED`.
 
-Le retour du navigateur ne valide jamais un paiement : le serveur lit l’état et le montant chez Notch Pay, à la consultation et par une tâche régulière. Notch Pay reçoit seulement le numéro à débiter, le montant et le libellé « Frais scolaires ».
+Le retour du navigateur ne valide jamais un paiement : le serveur lit l’état et le montant chez Notch Pay, à la consultation et par une tâche régulière. Notch Pay reçoit seulement le numéro à débiter, le montant et le libellé « Frais scolaires ». Sa page regroupe Orange Money et MTN MoMo : le parent y saisit le numéro à débiter. Le reçu porte le moyen choisi dans l’application (`methodCode`), même si le parent utilise l’autre opérateur sur cette page.
 
 Variables : `ONLINE_PAYMENT_ENCRYPTION_KEY` (32 octets en Base64) et `ONLINE_PAYMENT_TEST_KEYS_ALLOWED` (`false` par défaut).
 

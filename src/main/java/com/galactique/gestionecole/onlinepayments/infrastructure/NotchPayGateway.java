@@ -44,9 +44,10 @@ public class NotchPayGateway implements OnlinePaymentGateway {
 	@Override
 	public Checkout open(String key, Order order) {
 		// Aucun nom d'élève ni de parent n'est transmis au prestataire.
+		// Pas de « locked_channel » : la page regroupe Orange et MTN et devient inutilisable si un seul opérateur est imposé.
 		Map<?, ?> body = http.post().uri("/payments").header(HttpHeaders.AUTHORIZATION, key).contentType(MediaType.APPLICATION_JSON)
 			.body(Map.of("amount", order.amount().longValueExact(), "currency", order.currency(), "phone", order.phone(), "reference", order.id(),
-				"description", order.description(), "callback", order.returnUrl(), "locked_currency", order.currency(), "locked_country", "CM", "locked_channel", order.channel()))
+				"description", order.description(), "callback", order.returnUrl()))
 			.retrieve().body(Map.class);
 		String reference = text(transaction(body), "reference");
 		String url = text(body, "authorization_url");

@@ -137,7 +137,6 @@ class OnlinePaymentTests {
 		String id = id(start(2000, "ORANGE_MONEY").andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("PENDING"))
 			.andExpect(jsonPath("$.authorizationUrl").value(org.hamcrest.Matchers.startsWith("https://"))));
 		var order = gateway.orders.getLast();
-		assertEquals("cm.orange", order.channel());
 		assertEquals("237699112233", order.phone());
 		assertFalse(order.description().contains("Eleve"));
 		start(1000, "ORANGE_MONEY").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PAYMENT_IN_PROGRESS"));
