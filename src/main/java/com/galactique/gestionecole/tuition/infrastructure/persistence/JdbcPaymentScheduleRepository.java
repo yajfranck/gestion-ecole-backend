@@ -318,9 +318,9 @@ public class JdbcPaymentScheduleRepository implements PaymentScheduleRepository 
     @Override public void notification(Notification n) {
         update("INSERT INTO tuition_payment_notifications(id,installment_id,establishment_id,student_id,kind,notification_date,message,created_at) SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM tuition_payment_notifications WHERE installment_id=? AND kind=? AND notification_date=?)",n.id(),n.installmentId(),n.establishmentId(),n.studentId(),n.kind(),n.notificationDate(),n.message(),n.createdAt(),n.installmentId(),n.kind(),n.notificationDate());
     }
-    private final RowMapper<Notification> notificationMapper=(rs,row)->new Notification(uuid(rs,"id"),uuid(rs,"installment_id"),uuid(rs,"establishment_id"),uuid(rs,"student_id"),rs.getString("kind"),rs.getObject("notification_date",LocalDate.class),rs.getString("message"),instant(rs,"created_at"));
+    private final RowMapper<Notification> notificationMapper=(rs,row)->new Notification(uuid(rs,"id"),uuid(rs,"installment_id"),uuid(rs,"establishment_id"),uuid(rs,"student_id"),rs.getString("student_name"),rs.getString("kind"),rs.getObject("notification_date",LocalDate.class),rs.getString("message"),instant(rs,"created_at"));
     @Override public List<Notification> notifications(UUID school,int page,int size) {
-        return jdbc.query("SELECT * FROM tuition_payment_notifications WHERE establishment_id=? ORDER BY created_at DESC,id LIMIT ? OFFSET ?",notificationMapper,school,size,(long)page*size);
+        return jdbc.query("SELECT n.*,CONCAT(st.first_name,' ',st.last_name) AS student_name FROM tuition_payment_notifications n JOIN students st ON st.id=n.student_id WHERE n.establishment_id=? ORDER BY n.created_at DESC,n.id LIMIT ? OFFSET ?",notificationMapper,school,size,(long)page*size);
     }
     @Override public List<UUID> guardianSchools(String username) {
         return jdbc.queryForList("""
@@ -333,7 +333,7 @@ public class JdbcPaymentScheduleRepository implements PaymentScheduleRepository 
     @Override public List<Notification> guardianNotifications(String username,Collection<UUID> schools,int page,int size) {
         if (schools.isEmpty()) { return List.of(); }
         return named.query("""
-            SELECT n.* FROM tuition_payment_notifications n
+            SELECT n.*,CONCAT(st.first_name,' ',st.last_name) AS student_name FROM tuition_payment_notifications n JOIN students st ON st.id=n.student_id
             WHERE n.establishment_id IN (:schools) AND EXISTS(SELECT 1 FROM guardian_student_links l JOIN guardians g ON g.id=l.guardian_id
                 JOIN security_user_accounts u ON u.id=g.user_account_id JOIN students s ON s.id=l.student_id
                 JOIN establishments e ON e.id=s.establishment_id

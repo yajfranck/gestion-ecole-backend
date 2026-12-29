@@ -416,11 +416,15 @@ class PaymentScheduleControllerTests {
             .andExpect(status().isOk());
         reminders.generate(f.school());reminders.generate(f.school());
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM tuition_payment_notifications WHERE establishment_id=?",Integer.class,f.school()));
+        String name=jdbc.queryForObject("SELECT CONCAT(first_name,' ',last_name) FROM students WHERE id=?",String.class,f.student());
+        mvc.perform(get(f.base()+"/payment-notifications").with(financialAdmin())).andExpect(status().isOk())
+            .andExpect(jsonPath("$.notifications",hasSize(1))).andExpect(jsonPath("$.notifications[0].studentName").value(name));
         UUID guardian=UUID.randomUUID();UUID link=UUID.randomUUID();
         UUID account=jdbc.queryForObject("SELECT id FROM security_user_accounts WHERE username='admin-tech'",UUID.class);
         jdbc.update("INSERT INTO guardians(id,first_name,last_name,email,user_account_id,created_at) VALUES(?,?,?,?,?,CURRENT_TIMESTAMP)",guardian,"Parent","Test",guardian+"@example.org",account);
         jdbc.update("INSERT INTO guardian_student_links(id,guardian_id,student_id,created_at) VALUES(?,?,?,CURRENT_TIMESTAMP)",link,guardian,f.student());
-        mvc.perform(get("/api/v1/guardian/payment-notifications").with(financialAdmin())).andExpect(status().isOk()).andExpect(jsonPath("$.notifications",hasSize(1)));
+        mvc.perform(get("/api/v1/guardian/payment-notifications").with(financialAdmin())).andExpect(status().isOk()).andExpect(jsonPath("$.notifications",hasSize(1)))
+            .andExpect(jsonPath("$.notifications[0].studentName").value(name));
         jdbc.update("DELETE FROM guardian_student_links WHERE id=?",link);
         mvc.perform(get("/api/v1/guardian/payment-notifications").with(financialAdmin())).andExpect(status().isOk()).andExpect(jsonPath("$.notifications",hasSize(0)));
     }

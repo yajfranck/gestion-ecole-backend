@@ -17530,6 +17530,8 @@ components:
         studentId:
           type: string
           format: uuid
+        studentName:
+          type: string
         kind:
           type: string
           enum:
@@ -17548,6 +17550,7 @@ components:
       - installmentId
       - establishmentId
       - studentId
+      - studentName
       - kind
       - notificationDate
       - message

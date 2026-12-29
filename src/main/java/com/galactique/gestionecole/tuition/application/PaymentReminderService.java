@@ -52,7 +52,7 @@ public class PaymentReminderService {
                         kind="DUE_SOON";
                     }
                     String message=item.feeName()+" · "+item.label()+" : solde "+com.galactique.gestionecole.shared.DisplayMoney.format(item.balance(),item.currency())+", échéance le "+item.dueOn()+ (kind.equals("OVERDUE")?" (délai de grâce expiré)":"");
-                    repository.notification(new Notification(UUID.randomUUID(),item.id(),school,item.studentId(),kind,today,message,clock.instant()));
+                    repository.notification(new Notification(UUID.randomUUID(),item.id(),school,item.studentId(),item.studentName(),kind,today,message,clock.instant()));
                     events.publishEvent(new GuardianNotice(school,item.studentId(),GuardianNotice.Kind.PAYMENT_REMINDER,"{eleve} - "+message,item.id()+":"+today));
                     count++;
                 }

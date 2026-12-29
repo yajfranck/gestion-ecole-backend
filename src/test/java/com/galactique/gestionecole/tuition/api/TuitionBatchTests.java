@@ -312,7 +312,7 @@ class TuitionBatchTests {
 	private String remind(School school, UUID student, int installment, Instant at) {
 		UUID id = UUID.randomUUID();
 		schedules.notification(new PaymentScheduleRepository.Notification(id, installments(school, student).get(installment).id(), school.id(), student,
-			"DUE_SOON", LocalDate.of(2027, 1, 10), "Rappel", at));
+			"Élève Test", "DUE_SOON", LocalDate.of(2027, 1, 10), "Rappel", at));
 		return id.toString();
 	}
 

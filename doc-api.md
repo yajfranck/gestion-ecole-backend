@@ -3006,7 +3006,7 @@ Le traitement crée des notifications internes avant la date limite et après ex
 
 ### `GET /api/v1/establishments/{establishmentId}/payment-notifications`
 
-Permission `can_payment_schedule_read`. `page` (défaut 0) et `size` (défaut 50, 1–100). Réponse `200` : `notifications`, triées de la plus récente à la plus ancienne, avec identifiant, échéance/élève/établissement, type `DUE_SOON` ou `OVERDUE`, jour, message et horodatage. L’administration dispose ainsi des mêmes alertes de retard.
+Permission `can_payment_schedule_read`. `page` (défaut 0) et `size` (défaut 50, 1–100). Réponse `200` : `notifications`, triées de la plus récente à la plus ancienne, avec identifiant, échéance/élève/établissement, nom actuel de l’élève (`studentName`), type `DUE_SOON` ou `OVERDUE`, jour, message et horodatage. L’administration dispose ainsi des mêmes alertes de retard.
 
 ### `GET /api/v1/guardian/payment-notifications`
 

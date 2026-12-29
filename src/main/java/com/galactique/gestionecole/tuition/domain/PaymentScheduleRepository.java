@@ -61,7 +61,7 @@ public interface PaymentScheduleRepository {
         String kind, String receiptNumber, String reason, String createdBy, Instant createdAt) { }
     record ReminderSettings(UUID establishmentId, boolean enabled, int daysBefore, int repeatDays, String zoneId) { }
     record Notification(UUID id, UUID installmentId, UUID establishmentId, UUID studentId,
-        String kind, LocalDate notificationDate, String message, Instant createdAt) { }
+        String studentName, String kind, LocalDate notificationDate, String message, Instant createdAt) { }
     record Filter(UUID studentId, UUID schoolClassId, UUID feeTypeId, LocalDate from, LocalDate to,
         String status, boolean overdueOnly, LocalDate asOf, int page, int size) { }
     void lockStudent(UUID school, UUID student);
