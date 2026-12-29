@@ -7971,6 +7971,12 @@ paths:
         où PARENT_PORTAL et TUITION sont accessibles. Voir doc-api.md pour les règles et exemples.
       operationId: getConsulterLesAlertesDesEnfantsActuellementLis
       parameters:
+      - name: studentId
+        in: query
+        description: Limite la liste à un enfant ; vide s’il n’est pas lié au compte.
+        schema:
+          type: string
+          format: uuid
       - name: page
         in: query
         schema:
@@ -11055,6 +11061,22 @@ paths:
           content: {application/pdf: {schema: {type: string, format: binary}}}
         '403': {description: 'Permission, module ou licence insuffisants.'}
         '404': {description: 'Ressource introuvable dans ce contexte.'}
+  /api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/exams:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: ['Examens officiels']
+      summary: 'Consulter les dossiers d’examen officiel de mon enfant'
+      operationId: getChildExams
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/GuardianExamResponse'}}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
   /api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/report-cards:
     parameters:
     - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
@@ -11704,6 +11726,7 @@ components:
         name: {type: string, maxLength: 120}
         registrationDeadline: {type: [string, 'null'], format: date}
         startsOn: {type: [string, 'null'], format: date}
+        feeTypeId: {type: [string, 'null'], format: uuid, description: 'Type de frais actif suivi pour les candidats ; null = type système EXAMEN'}
         documents: {type: array, maxItems: 30, items: {type: object, required: [label], properties: {id: {type: [string, 'null'], format: uuid}, label: {type: string, maxLength: 120}}}}
     ExamSessionResponse:
       allOf:
@@ -11711,6 +11734,7 @@ components:
       - type: object
         properties:
           id: {type: string, format: uuid}
+          feeTypeName: {type: [string, 'null'], description: 'null quand feeTypeId est null'}
           candidates: {type: integer}
           submitted: {type: integer}
           admitted: {type: integer}
@@ -11749,6 +11773,24 @@ components:
           id: {type: string, format: uuid}
           student: {$ref: '#/components/schemas/ExamStudent'}
           fees: {type: [array, 'null'], items: {type: object, properties: {currency: {type: string}, billed: {type: number}, paid: {type: number}}}}
+    GuardianExamResponse:
+      type: object
+      required: [id, type, name, documents, missingInformation, result]
+      properties:
+        id: {type: string, format: uuid}
+        type: {type: string, enum: [CEP, BEPC, PROBATOIRE, BACCALAUREAT, GCE_ORDINARY, GCE_ADVANCED]}
+        name: {type: string}
+        registrationDeadline: {type: [string, 'null'], format: date}
+        startsOn: {type: [string, 'null'], format: date}
+        documents: {type: array, items: {type: object, required: [label, received], properties: {label: {type: string}, received: {type: boolean}}}}
+        missingInformation: {type: array, items: {type: string, enum: [DATE_OF_BIRTH, PLACE_OF_BIRTH, GENDER]}}
+        candidateNumber: {type: [string, 'null']}
+        center: {type: [string, 'null']}
+        series: {type: [string, 'null']}
+        submittedOn: {type: [string, 'null'], format: date}
+        result: {type: string, enum: [PENDING, ADMITTED, FAILED, ABSENT]}
+        mention: {type: [string, 'null']}
+        fees: {type: [array, 'null'], description: 'Null si l’école n’utilise pas la scolarité.', items: {type: object, properties: {currency: {type: string}, billed: {type: number}, paid: {type: number}}}}
     DocumentVerificationResponse:
       type: object
       properties:

@@ -450,13 +450,13 @@ public class PaymentScheduleApplicationService {
     @Transactional(readOnly=true) public List<Notification> notifications(UUID school,int page,int size,EmployeeActor actor) {
         requireSchool(school,actor);validatePage(page,size);return repository.notifications(school,page,size);
     }
-    @Transactional(readOnly=true) public List<Notification> guardianNotifications(int page,int size,EmployeeActor actor) {
+    @Transactional(readOnly=true) public List<Notification> guardianNotifications(UUID student,int page,int size,EmployeeActor actor) {
         validatePage(page,size);
         // Écoles filtrées avant la pagination : une page n'est jamais amputée par une école fermée au portail ou aux frais.
         var schools=repository.guardianSchools(actor.username()).stream()
             .filter(school->licenses.canAccessFeature(school,LicenseFeature.PARENT_PORTAL,clock.instant())
                 && licenses.canAccessFeature(school,LicenseFeature.TUITION,clock.instant())).toList();
-        return repository.guardianNotifications(actor.username(),schools,page,size);
+        return repository.guardianNotifications(actor.username(),schools,student,page,size);
     }
     private static void validatePage(int page,int size) { if(page<0 || size<1 || size>100) { invalid("page must be non-negative and size between 1 and 100"); } }
     public record EnrollmentCancellation(com.galactique.gestionecole.enrollments.domain.Enrollment enrollment,List<ScheduleView> schedules) { }

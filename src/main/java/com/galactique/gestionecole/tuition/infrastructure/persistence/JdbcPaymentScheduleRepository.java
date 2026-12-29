@@ -306,10 +306,12 @@ public class JdbcPaymentScheduleRepository implements PaymentScheduleRepository 
     }
     @Override public ReminderSettings reminderSettings(UUID school) {
         return first(jdbc.query("SELECT * FROM tuition_reminder_settings WHERE establishment_id=?",settingsMapper,school))
-            .orElse(new ReminderSettings(school,false,7,7,"UTC"));
+            .orElse(new ReminderSettings(school,true,7,7,"UTC"));
     }
     private final RowMapper<ReminderSettings> settingsMapper=(rs,row)->new ReminderSettings(uuid(rs,"establishment_id"),rs.getBoolean("enabled"),rs.getInt("days_before"),rs.getInt("repeat_days"),rs.getString("zone_id"));
-    @Override public List<ReminderSettings> enabledReminders() { return jdbc.query("SELECT * FROM tuition_reminder_settings WHERE enabled=TRUE",settingsMapper); }
+    @Override public List<UUID> schoolsToRemind() {
+        return jdbc.queryForList("SELECT e.id FROM establishments e LEFT JOIN tuition_reminder_settings s ON s.establishment_id=e.id WHERE e.enabled=TRUE AND COALESCE(s.enabled,TRUE)=TRUE",UUID.class);
+    }
     @Override public void saveReminderSettings(ReminderSettings s,String actor,Instant at) {
         if (jdbc.queryForObject("SELECT COUNT(*) FROM tuition_reminder_settings WHERE establishment_id=?",Integer.class,s.establishmentId())==0) {
             update("INSERT INTO tuition_reminder_settings(establishment_id,enabled,days_before,repeat_days,zone_id,updated_by,updated_at) VALUES(?,?,?,?,?,?,?)",s.establishmentId(),s.enabled(),s.daysBefore(),s.repeatDays(),s.zoneId(),actor,at);
@@ -330,16 +332,18 @@ public class JdbcPaymentScheduleRepository implements PaymentScheduleRepository 
             WHERE u.username=? AND g.enabled=TRUE AND s.enabled=TRUE AND e.enabled=TRUE
             """,UUID.class,username);
     }
-    @Override public List<Notification> guardianNotifications(String username,Collection<UUID> schools,int page,int size) {
+    @Override public List<Notification> guardianNotifications(String username,Collection<UUID> schools,UUID student,int page,int size) {
         if (schools.isEmpty()) { return List.of(); }
         return named.query("""
             SELECT n.*,CONCAT(st.first_name,' ',st.last_name) AS student_name FROM tuition_payment_notifications n JOIN students st ON st.id=n.student_id
-            WHERE n.establishment_id IN (:schools) AND EXISTS(SELECT 1 FROM guardian_student_links l JOIN guardians g ON g.id=l.guardian_id
+            WHERE n.establishment_id IN (:schools)
+            """+(student==null?"":" AND n.student_id=:student ")+"""
+             AND EXISTS(SELECT 1 FROM guardian_student_links l JOIN guardians g ON g.id=l.guardian_id
                 JOIN security_user_accounts u ON u.id=g.user_account_id JOIN students s ON s.id=l.student_id
                 JOIN establishments e ON e.id=s.establishment_id
                 WHERE l.student_id=n.student_id AND s.establishment_id=n.establishment_id
                 AND u.username=:username AND g.enabled=TRUE AND s.enabled=TRUE AND e.enabled=TRUE)
             ORDER BY n.created_at DESC,n.id LIMIT :size OFFSET :offset
-            """,new MapSqlParameterSource("schools",schools).addValue("username",username).addValue("size",size).addValue("offset",(long)page*size),notificationMapper);
+            """,new MapSqlParameterSource("schools",schools).addValue("username",username).addValue("student",student).addValue("size",size).addValue("offset",(long)page*size),notificationMapper);
     }
 }

@@ -113,11 +113,13 @@ public interface PaymentScheduleRepository {
     /** Parmi ces élèves inscrits pour l'année, ceux que {@link #renewal} considère comme anciens. */
     Set<UUID> renewedStudents(UUID school, UUID year, Collection<UUID> students);
     ReminderSettings reminderSettings(UUID school);
-    List<ReminderSettings> enabledReminders();
+    /** Écoles actives dont les rappels ne sont pas coupés ; ils sont actifs tant que l'école n'a rien réglé. */
+    List<UUID> schoolsToRemind();
     void saveReminderSettings(ReminderSettings settings, String actor, Instant at);
     void notification(Notification notification);
     List<Notification> notifications(UUID school, int page, int size);
     /** Écoles ouvertes des enfants actuellement liés au compte. */
     List<UUID> guardianSchools(String username);
-    List<Notification> guardianNotifications(String username, Collection<UUID> schools, int page, int size);
+    /** {@code student} null : tous les enfants liés au compte. */
+    List<Notification> guardianNotifications(String username, Collection<UUID> schools, UUID student, int page, int size);
 }

@@ -14,9 +14,9 @@ public class PaymentReminderScheduler {
     public PaymentReminderScheduler(PaymentScheduleRepository repository,PaymentReminderService service) { this.repository=repository;this.service=service; }
     @Scheduled(fixedDelayString="${app.tuition.reminders.interval-ms:3600000}",initialDelayString="${app.tuition.reminders.initial-delay-ms:60000}")
     public void generate() {
-        for(var settings:repository.enabledReminders()) {
-            try { service.generate(settings.establishmentId()); }
-            catch(RuntimeException exception) { logger.error("Payment reminders failed for establishment {}",settings.establishmentId(),exception); }
+        for(var school:repository.schoolsToRemind()) {
+            try { service.generate(school); }
+            catch(RuntimeException exception) { logger.error("Payment reminders failed for establishment {}",school,exception); }
         }
     }
 }

@@ -8,9 +8,21 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import com.galactique.gestionecole.exams.application.ExamException;
 import com.galactique.gestionecole.exams.application.ExamException.Reason;
 import com.galactique.gestionecole.exams.application.ExamNotFoundException;
+import com.galactique.gestionecole.guardians.application.GuardianAccessDeniedException;
+import com.galactique.gestionecole.guardians.application.GuardianNotFoundException;
 
 @RestControllerAdvice(basePackages = "com.galactique.gestionecole.exams.api.controller")
 public class ExamExceptionHandler {
+	@ExceptionHandler(GuardianNotFoundException.class)
+	ProblemDetail handleChildNotFound() {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, "Child or enrollment not found");
+	}
+
+	@ExceptionHandler(GuardianAccessDeniedException.class)
+	ProblemDetail handleAccessDenied() {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, "Access is outside the caller's scope");
+	}
+
 	@ExceptionHandler(ExamNotFoundException.class)
 	ProblemDetail handleNotFound(ExamNotFoundException exception) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, exception.getMessage());

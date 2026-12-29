@@ -3,6 +3,7 @@ package com.galactique.gestionecole.support;
 import java.util.List;
 
 import org.springframework.beans.factory.config.BeanPostProcessor;
+import org.springframework.boot.test.util.TestPropertyValues;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.context.ContextConfigurationAttributes;
@@ -28,6 +29,8 @@ public class FastPasswordEncoderCustomizerFactory implements ContextCustomizerFa
 	private record FastPasswordEncoderCustomizer() implements ContextCustomizer {
 		@Override
 		public void customizeContext(ConfigurableApplicationContext context, MergedContextConfiguration config) {
+			// Les rappels se testent par un appel direct : le traitement périodique ajouterait des lignes en cours de test.
+			TestPropertyValues.of("app.tuition.reminders.initial-delay-ms=86400000").applyTo(context);
 			context.getBeanFactory().addBeanPostProcessor(new BeanPostProcessor() {
 				@Override
 				public Object postProcessAfterInitialization(Object bean, String beanName) {

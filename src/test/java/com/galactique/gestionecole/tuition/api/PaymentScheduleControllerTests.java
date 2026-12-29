@@ -54,6 +54,7 @@ class PaymentScheduleControllerTests {
     @Autowired TuitionApplicationService tuition;
     @Autowired TuitionRepository fees;
     @Autowired PaymentReminderService reminders;
+    @Autowired com.galactique.gestionecole.tuition.domain.PaymentScheduleRepository repository;
     @TestConfiguration static class TimeConfiguration {
         @Bean @Primary Clock testFinancialClock() { return Clock.fixed(Instant.parse("2026-12-03T12:00:00Z"),ZoneOffset.UTC); }
     }
@@ -411,9 +412,15 @@ class PaymentScheduleControllerTests {
         mvc.perform(get(f.yearBase()+"/payment-installments").with(financialAdmin()).param("status","PARTIALLY_PAID").param("overdueOnly","true"))
             .andExpect(status().isOk()).andExpect(jsonPath("$",hasSize(1))).andExpect(jsonPath("$[0].status").value("PARTIALLY_PAID"))
             .andExpect(jsonPath("$[0].overdue").value(true)).andExpect(jsonPath("$[0].remaining").value(250));
-        mvc.perform(put(f.base()+"/payment-reminder-settings").with(financialAdmin()).contentType(MediaType.APPLICATION_JSON)
-            .content("{\"enabled\":true,\"daysBefore\":7,\"repeatDays\":1,\"zoneId\":\"UTC\"}"))
-            .andExpect(status().isOk());
+        // Sans réglage de l'école, un retard est annoncé ; une école qui coupe les rappels ne l'est plus.
+        assertTrue(repository.schoolsToRemind().contains(f.school()));
+        mvc.perform(get(f.base()+"/payment-reminder-settings").with(financialAdmin())).andExpect(jsonPath("$.settings.enabled").value(true));
+        for(boolean enabled:new boolean[]{false,true}) {
+            mvc.perform(put(f.base()+"/payment-reminder-settings").with(financialAdmin()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enabled\":"+enabled+",\"daysBefore\":7,\"repeatDays\":1,\"zoneId\":\"UTC\"}")).andExpect(status().isOk());
+            assertEquals(enabled,repository.schoolsToRemind().contains(f.school()));
+            if(!enabled) { assertEquals(0,reminders.generate(f.school())); }
+        }
         reminders.generate(f.school());reminders.generate(f.school());
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM tuition_payment_notifications WHERE establishment_id=?",Integer.class,f.school()));
         String name=jdbc.queryForObject("SELECT CONCAT(first_name,' ',last_name) FROM students WHERE id=?",String.class,f.student());

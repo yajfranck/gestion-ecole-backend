@@ -3,6 +3,7 @@ package com.galactique.gestionecole.tuition.application;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -17,6 +18,7 @@ import com.galactique.gestionecole.tuition.domain.PaymentScheduleRepository.*;
 
 @Service
 public class PaymentReminderService {
+    private static final DateTimeFormatter DATE=DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private final PaymentScheduleRepository repository;
     private final AcademicYearRepository years;
     private final EstablishmentRepository establishments;
@@ -51,7 +53,7 @@ public class PaymentReminderService {
                         if(days<0 || days>settings.daysBefore() || (settings.daysBefore()-days)%settings.repeatDays()!=0) { continue; }
                         kind="DUE_SOON";
                     }
-                    String message=item.feeName()+" · "+item.label()+" : solde "+com.galactique.gestionecole.shared.DisplayMoney.format(item.balance(),item.currency())+", échéance le "+item.dueOn()+ (kind.equals("OVERDUE")?" (délai de grâce expiré)":"");
+                    String message=item.feeName()+" · "+item.label()+" : solde "+com.galactique.gestionecole.shared.DisplayMoney.format(item.balance(),item.currency())+", échéance le "+item.dueOn().format(DATE)+(kind.equals("OVERDUE")?" (délai de grâce expiré)":"");
                     repository.notification(new Notification(UUID.randomUUID(),item.id(),school,item.studentId(),item.studentName(),kind,today,message,clock.instant()));
                     events.publishEvent(new GuardianNotice(school,item.studentId(),GuardianNotice.Kind.PAYMENT_REMINDER,"{eleve} - "+message,item.id()+":"+today));
                     count++;

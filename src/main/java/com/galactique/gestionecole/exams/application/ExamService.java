@@ -34,7 +34,11 @@ public class ExamService {
 	/** {@code finance} : l'appelant peut lire les frais de scolarité. */
 	public record Actor(String username, boolean finance) { }
 
-	public record SessionInput(ExamType type, String name, LocalDate registrationDeadline, LocalDate startsOn, List<ExamSession.Document> documents) { }
+	public record SessionInput(ExamType type, String name, LocalDate registrationDeadline, LocalDate startsOn, UUID feeTypeId,
+		List<ExamSession.Document> documents) { }
+
+	/** Dossier d'examen d'un seul élève. */
+	public record StudentExam(ExamSession session, ExamCandidate candidate, boolean feesVisible) { }
 
 	private final ExamRepository exams;
 	private final CallerScopeService callerScope;
@@ -59,6 +63,7 @@ public class ExamService {
 	@Transactional
 	public ExamSession create(UUID establishmentId, UUID academicYearId, SessionInput input, Actor actor) {
 		requireYear(establishmentId, academicYearId, actor);
+		requireFeeType(establishmentId, input.feeTypeId(), null);
 		var session = session(UUID.randomUUID(), academicYearId, input, Set.of());
 		exams.insertSession(establishmentId, academicYearId, session, actor.username(), clock.instant());
 		return requireSession(establishmentId, academicYearId, session.id());
@@ -68,7 +73,9 @@ public class ExamService {
 	public ExamSession update(UUID establishmentId, UUID academicYearId, UUID sessionId, SessionInput input, Actor actor) {
 		requireYear(establishmentId, academicYearId, actor);
 		exams.lockSession(sessionId);
-		var known = requireSession(establishmentId, academicYearId, sessionId).documents().stream().map(ExamSession.Document::id).collect(Collectors.toSet());
+		var current = requireSession(establishmentId, academicYearId, sessionId);
+		requireFeeType(establishmentId, input.feeTypeId(), current.feeType());
+		var known = current.documents().stream().map(ExamSession.Document::id).collect(Collectors.toSet());
 		var session = session(sessionId, academicYearId, input, known);
 		var removed = new HashSet<>(known);
 		session.documents().forEach(document -> removed.remove(document.id()));
@@ -100,6 +107,18 @@ public class ExamService {
 		Map<UUID, List<ExamCandidate.Fee>> fees = exams.findFees(establishmentId, academicYearId, sessionId);
 		return candidates.stream().map(item -> new ExamCandidate(item.id(), item.student(), item.receivedDocumentIds(), item.details(),
 			fees.getOrDefault(item.student().id(), List.of()))).toList();
+	}
+
+	/** L'appelant a déjà vérifié le lien du tuteur avec l'élève. Les frais suivent le module Scolarité de l'école. */
+	@Transactional(readOnly = true)
+	public List<StudentExam> findForGuardian(UUID establishmentId, UUID academicYearId, UUID studentId) {
+		requireModule(establishmentId);
+		boolean fees = licenses.canUseModule(establishmentId, SchoolModule.TUITION, clock.instant());
+		return exams.findSessionIds(establishmentId, academicYearId, studentId).stream().map(sessionId -> {
+			var item = exams.findCandidate(academicYearId, sessionId, studentId).orElseThrow(ExamNotFoundException::new);
+			return new StudentExam(requireSession(establishmentId, academicYearId, sessionId), new ExamCandidate(item.id(), item.student(),
+				item.receivedDocumentIds(), item.details(), fees ? exams.findStudentFees(establishmentId, academicYearId, sessionId, studentId) : List.of()), fees);
+		}).toList();
 	}
 
 	@Transactional(readOnly = true)
@@ -175,10 +194,21 @@ public class ExamService {
 
 	private void requireYear(UUID establishmentId, UUID academicYearId, Actor actor) {
 		callerScope.requireEstablishment(actor.username(), establishmentId);
+		requireModule(establishmentId);
+		years.findByIdAndEstablishmentId(academicYearId, establishmentId).filter(AcademicYear::enabled).orElseThrow(ExamNotFoundException::new);
+	}
+
+	private void requireModule(UUID establishmentId) {
 		if (!licenses.canUseModule(establishmentId, SchoolModule.EXAMS, clock.instant())) {
 			throw new AccessDeniedException("Exams module or license is not available");
 		}
-		years.findByIdAndEstablishmentId(academicYearId, establishmentId).filter(AcademicYear::enabled).orElseThrow(ExamNotFoundException::new);
+	}
+
+	/** Un type désactivé depuis reste accepté s'il était déjà choisi : modifier une date ne doit pas être refusé. */
+	private void requireFeeType(UUID establishmentId, UUID feeTypeId, ExamSession.FeeType current) {
+		if (feeTypeId != null && (current == null || !feeTypeId.equals(current.id())) && !exams.feeTypeAvailable(establishmentId, feeTypeId)) {
+			throw new ExamException(Reason.FEE_TYPE_UNAVAILABLE, "This fee type is not available in the school");
+		}
 	}
 
 	private ExamSession requireSession(UUID establishmentId, UUID academicYearId, UUID sessionId) {
@@ -204,7 +234,8 @@ public class ExamService {
 			|| documents.stream().map(item -> item.label().toLowerCase(java.util.Locale.ROOT)).distinct().count() != documents.size()) {
 			throw new ExamException(Reason.INVALID_REQUEST, "Unknown or duplicated document");
 		}
-		return new ExamSession(id, input.type(), name, input.registrationDeadline(), input.startsOn(), documents, null);
+		return new ExamSession(id, input.type(), name, input.registrationDeadline(), input.startsOn(),
+			input.feeTypeId() == null ? null : new ExamSession.FeeType(input.feeTypeId(), null), documents, null);
 	}
 
 	private static String label(ExamResult result) {

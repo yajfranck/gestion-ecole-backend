@@ -18,6 +18,9 @@ public interface ExamRepository {
 
 	boolean nameExists(UUID academicYearId, String name, UUID exceptId);
 
+	/** Type de frais actif de cet établissement. */
+	boolean feeTypeAvailable(UUID establishmentId, UUID feeTypeId);
+
 	void insertSession(UUID establishmentId, UUID academicYearId, ExamSession session, String username, Instant at);
 
 	void updateSession(ExamSession session, String username, Instant at);
@@ -28,6 +31,11 @@ public interface ExamRepository {
 
 	List<ExamCandidate> findCandidates(UUID academicYearId, UUID sessionId);
 
+	/** Sessions de l'année auxquelles cet élève est candidat, la plus proche d'abord. */
+	List<UUID> findSessionIds(UUID establishmentId, UUID academicYearId, UUID studentId);
+
+	Optional<ExamCandidate> findCandidate(UUID academicYearId, UUID sessionId, UUID studentId);
+
 	/** Élèves inscrits dans la classe et pas encore candidats à cette session. */
 	List<ExamCandidate.Student> findEligible(UUID establishmentId, UUID academicYearId, UUID sessionId, UUID schoolClassId);
 
@@ -35,6 +43,8 @@ public interface ExamRepository {
 	Set<UUID> findEnrolled(UUID establishmentId, UUID academicYearId, Collection<UUID> studentIds);
 
 	Map<UUID, List<ExamCandidate.Fee>> findFees(UUID establishmentId, UUID academicYearId, UUID sessionId);
+
+	List<ExamCandidate.Fee> findStudentFees(UUID establishmentId, UUID academicYearId, UUID sessionId, UUID studentId);
 
 	void insertCandidate(UUID sessionId, UUID studentId, String username, Instant at);
 

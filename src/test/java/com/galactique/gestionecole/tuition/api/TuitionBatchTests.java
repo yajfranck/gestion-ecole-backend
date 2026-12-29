@@ -289,6 +289,11 @@ class TuitionBatchTests {
 
 		reminders(parent, 0, 1).andExpect(jsonPath("$.notifications[0].studentId").value(second.toString()));
 		reminders(parent, 0, 50).andExpect(jsonPath("$.notifications", hasSize(4)));
+		for (var expected : java.util.Map.of(first, 2, second, 2, world.student(open), 0).entrySet()) {
+			world.send(get("/api/v1/guardian/payment-notifications").param("studentId", expected.getKey().toString()), parent.email(), null,
+				"can_guardian_read_children").andExpect(status().isOk()).andExpect(jsonPath("$.notifications", hasSize(expected.getValue())))
+				.andExpect(jsonPath("$.notifications[?(@.studentId != '" + expected.getKey() + "')]", hasSize(0)));
+		}
 		var modules = context.getBean(SchoolModuleRepository.class);
 		for (SchoolModule module : List.of(SchoolModule.PARENT_PORTAL, SchoolModule.TUITION)) {
 			modules.save(closed.id(), module, false, "admin-tech", at);

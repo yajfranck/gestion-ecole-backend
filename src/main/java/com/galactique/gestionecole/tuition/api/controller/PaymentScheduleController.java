@@ -110,8 +110,8 @@ public class PaymentScheduleController {
     }
     @GetMapping("/api/v1/guardian/payment-notifications")
     @PreAuthorize("hasAuthority('can_guardian_read_children')")
-    public NotificationsResponse guardianNotifications(@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="50") int size,Authentication auth) {
-        return new NotificationsResponse(service.guardianNotifications(page,size,actor(auth)));
+    public NotificationsResponse guardianNotifications(@RequestParam(required=false) UUID studentId,@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="50") int size,Authentication auth) {
+        return new NotificationsResponse(service.guardianNotifications(studentId,page,size,actor(auth)));
     }
     @PostMapping(SCHOOL+"/students/{studentId}/credit-refunds")
     @ResponseStatus(HttpStatus.CREATED)

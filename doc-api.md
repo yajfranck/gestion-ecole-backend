@@ -2334,13 +2334,26 @@ Parents (web et mobile) : `GET /api/v1/establishments/{establishmentId}/guardian
 
 ## Examens officiels (V60)
 
-Base : `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/exam-sessions`. Module `EXAMS`, licence `STUDENT_RECORDS`. Réservé au personnel : suivi interne, sans transmission à l’administration des examens.
+Base : `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/exam-sessions`. Module `EXAMS`, licence `STUDENT_RECORDS`. Gestion réservée au personnel : suivi interne, sans transmission à l’administration des examens. Le parent consulte le dossier de son enfant (voir plus bas).
 
-- `GET|POST /`, `PUT|DELETE /{sessionId}` — `{"type": "BEPC", "name": "BEPC 2027", "registrationDeadline": "2027-01-31", "startsOn": "2027-06-01", "documents": [{"id": null, "label": "Acte de naissance"}]}`. Types : `CEP`, `BEPC`, `PROBATOIRE`, `BACCALAUREAT`, `GCE_ORDINARY`, `GCE_ADVANCED`. Conserver l’`id` des pièces déjà connues. `409` : `NAME_TAKEN`, `DOCUMENT_RECEIVED`, `SESSION_HAS_CANDIDATES`.
+- `GET|POST /`, `PUT|DELETE /{sessionId}` — `{"type": "BEPC", "name": "BEPC 2027", "registrationDeadline": "2027-01-31", "startsOn": "2027-06-01", "feeTypeId": null, "documents": [{"id": null, "label": "Acte de naissance"}]}`. Types : `CEP`, `BEPC`, `PROBATOIRE`, `BACCALAUREAT`, `GCE_ORDINARY`, `GCE_ADVANCED`. Conserver l’`id` des pièces déjà connues. `feeTypeId` (V63, facultatif) : type de frais actif de l’école suivi pour les candidats ; `null` ou absent = type système « Frais d’examen ». La réponse ajoute `feeTypeName` (`null` dans ce cas). Un type désactivé reste accepté s’il était déjà choisi. `PUT` remplace la valeur : la renvoyer pour la conserver. `409` : `FEE_TYPE_UNAVAILABLE` (type inconnu, désactivé ou d’une autre école), `NAME_TAKEN`, `DOCUMENT_RECEIVED`, `SESSION_HAS_CANDIDATES`.
 - `GET /{sessionId}/eligible-students?schoolClassId=` puis `POST /{sessionId}/candidates` avec `{"studentIds": ["<uuid>"]}` — inscriptions actives seulement ; un élève déjà candidat est ignoré.
-- `GET /{sessionId}/candidates` — identité relue dans la fiche élève, pièces reçues, dépôt, numéro, centre, série, résultat et `fees` : total des frais du type « Frais d’examen » de l’année, par devise. `fees` vaut `null` sans `can_tuition_read`. Aucun montant n’est saisi ici : la facturation et l’encaissement restent dans les frais scolaires.
+- `GET /{sessionId}/candidates` — identité relue dans la fiche élève, pièces reçues, dépôt, numéro, centre, série, résultat et `fees` : total des frais de l’année du type choisi pour la session (« Frais d’examen » par défaut), par devise. Deux sessions qui suivent le même type affichent le même total. `fees` vaut `null` sans `can_tuition_read`. Aucun montant n’est saisi ici : la facturation et l’encaissement restent dans les frais scolaires.
 - `PUT|DELETE /{sessionId}/candidates/{candidateId}` — `result` : `PENDING`, `ADMITTED`, `FAILED`, `ABSENT` ; `mention` n’est gardée que pour un admis. `409` : `CANDIDATE_NUMBER_TAKEN`, `CANDIDATE_HAS_RESULT`.
 - `GET /{sessionId}/candidates/export` — CSV UTF-8 séparé par des points-virgules.
+
+Parents (web et mobile), en lecture seule : `GET /api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/exams` (`can_guardian_read_children`), module `EXAMS`. Une entrée par session de l’année dont l’enfant est candidat ; liste vide sinon. Le résultat est visible dès que l’école le saisit.
+
+```json
+[{"id": "<uuid>", "type": "BEPC", "name": "BEPC 2027", "registrationDeadline": "2027-01-31", "startsOn": "2027-06-01",
+  "documents": [{"label": "Acte de naissance", "received": true}, {"label": "Photos", "received": false}],
+  "missingInformation": ["PLACE_OF_BIRTH"], "candidateNumber": null, "center": null, "series": null, "submittedOn": null,
+  "result": "PENDING", "mention": null, "fees": [{"currency": "XAF", "billed": 5000, "paid": 0}]}]
+```
+
+- `missingInformation` : `DATE_OF_BIRTH`, `PLACE_OF_BIRTH`, `GENDER`, absents de la fiche élève.
+- `result` : `PENDING`, `ADMITTED`, `FAILED`, `ABSENT`. `fees` vaut `null` si le module ou la licence `TUITION` manque, et `[]` si rien n’est facturé.
+- Aucune donnée des autres candidats. `403` : permission, lien, portail, module ou licence insuffisants ; `404` : enfant, année ou inscription introuvable.
 
 ## SMS et connexion par téléphone (V61)
 
@@ -2465,6 +2478,7 @@ Ce tableau décrit le contrôle fonctionnel de chaque méthode. Les sections pr�
 | DELETE | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/grades/classrooms/{classroomId}/results/{scopeId}/publication` | `hasAuthority('can_grade_publish')` |
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/grades/classrooms/{classroomId}/results/{scopeId}/students/{studentId}/pdf` | `hasAuthority('can_grade_read')` |
 | GET | `/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/report-cards` | `hasAuthority('can_guardian_read_children')` |
+| GET | `/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/exams` | `hasAuthority('can_guardian_read_children')` |
 | GET | `/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/report-cards/{reportCardId}/pdf` | `hasAuthority('can_guardian_read_children')` |
 | PUT | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollments/{enrollmentId}/repeating` | `hasAuthority('can_enrollment_update')` |
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/attendance` | `hasAuthority('can_attendance_read')` |
@@ -2996,7 +3010,7 @@ Permission `can_payment_schedule_read`. Réponse `200` : `events`, triés par da
 
 ### `GET /api/v1/establishments/{establishmentId}/payment-reminder-settings`
 
-Permission `can_payment_schedule_read`. Réponse `200` : `settings` avec `establishmentId`, `enabled`, `daysBefore`, `repeatDays`, `zoneId`. Sans configuration : rappels désactivés, anticipation 7 jours, fréquence 7 jours, fuseau `UTC`.
+Permission `can_payment_schedule_read`. Réponse `200` : `settings` avec `establishmentId`, `enabled`, `daysBefore`, `repeatDays`, `zoneId`. Sans configuration : rappels actifs, anticipation 7 jours, fréquence 7 jours, fuseau `UTC`.
 
 ### `PUT /api/v1/establishments/{establishmentId}/payment-reminder-settings`
 
@@ -3010,7 +3024,7 @@ Permission `can_payment_schedule_read`. `page` (défaut 0) et `size` (défaut 50
 
 ### `GET /api/v1/guardian/payment-notifications`
 
-Permission `can_guardian_read_children`. Même pagination et même réponse. Chaque notification est limitée aux enfants actuellement liés au compte authentifié, aux établissements/élèves/tuteurs actifs et aux écoles où les fonctionnalités `PARENT_PORTAL` et `TUITION` sont toutes deux accessibles (licence active et module non coupé). Ce filtre s’applique avant la pagination ; tri du plus récent au plus ancien, puis par identifiant. Retirer le lien parent-enfant retire immédiatement la notification de cette liste. Cette route ne demande ni identifiant de parent ni droit de gestion financière.
+Permission `can_guardian_read_children`. Même pagination et même réponse. `studentId` (UUID, facultatif) limite la liste à un enfant ; un élève non lié au compte donne une liste vide. Chaque notification est limitée aux enfants actuellement liés au compte authentifié, aux établissements/élèves/tuteurs actifs et aux écoles où les fonctionnalités `PARENT_PORTAL` et `TUITION` sont toutes deux accessibles (licence active et module non coupé). Ce filtre s’applique avant la pagination ; tri du plus récent au plus ancien, puis par identifiant. Retirer le lien parent-enfant retire immédiatement la notification de cette liste. Cette route ne demande ni identifiant de parent ni droit de gestion financière.
 
 ### Migration et compatibilité V23
 
