@@ -3962,6 +3962,59 @@ paths:
         '409':
           description: Un frais de même nom existe déjà pour l'année.
       x-permission-expression: "hasAuthority('can_tuition_create') and (#request.paymentTerms() == null or hasAuthority('can_payment_plan_create')) and (#request.deferralApprovalReason() == null or hasAuthority('can_payment_schedule_override'))"
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/{feeId}/classes":
+    post:
+      tags:
+      - Frais et paiements
+      summary: Ajouter des classes à un frais
+      description: 'Autorisation fonctionnelle : hasAuthority(''can_tuition_create'').
+        Ajoute des classes à un frais qui en cible déjà et crée les créances de leurs
+        élèves inscrits. Les classes déjà ciblées sont ignorées ; aucune n''est retirée.'
+      operationId: addTuitionFeeClasses
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: establishmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: academicYearId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: feeId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/AddTuitionFeeClassesRequest"
+      responses:
+        '200':
+          description: Frais étendu et nombre de créances créées.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/FeeCreationResponse"
+        '400':
+          description: Liste vide, frais annuel ou individuel, ou report à approuver sans motif.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission fonctionnelle, habilitation de périmètre ou fonctionnalité
+            de licence manquante.
+        '404':
+          description: Frais, classe ou année absents ou hors périmètre.
+      x-permission-expression: "hasAuthority('can_tuition_create') and (#request.deferralApprovalReason() == null or hasAuthority('can_payment_schedule_override'))"
   "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/{feeId}/apply":
     post:
       tags:
@@ -7141,7 +7194,9 @@ paths:
       - Modalités et échéanciers
       summary: Créer une version de modalité
       description: Créer une version de modalité. Licence TUITION, périmètre établissement
-        et permissions vérifiés côté serveur. Voir doc-api.md pour les règles et exemples.
+        et permissions vérifiés côté serveur. Les classes que le frais lié (feeId) ne couvre pas
+        encore lui sont ajoutées et leurs élèves inscrits sont facturés ; can_tuition_create est
+        alors exigée en plus. Voir doc-api.md pour les règles et exemples.
       operationId: postCrerUneVersionDeModalit
       parameters:
       - name: establishmentId
@@ -13668,6 +13723,21 @@ components:
             type: array
             items:
               "$ref": "#/components/schemas/SchoolModule"
+    AddTuitionFeeClassesRequest:
+      type: object
+      required:
+      - schoolClassIds
+      properties:
+        schoolClassIds:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: string
+            format: uuid
+        deferralApprovalReason:
+          type: [string, 'null']
+          maxLength: 1000
     ApplyTuitionFeeRequest:
       type: object
       additionalProperties: false

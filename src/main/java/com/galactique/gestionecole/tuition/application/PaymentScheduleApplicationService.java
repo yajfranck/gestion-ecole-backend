@@ -29,6 +29,7 @@ public class PaymentScheduleApplicationService {
     private final PaymentOrderService paymentOrder;
     private final PaymentScheduleRepository repository;
     private final TuitionRepository tuition;
+    private final TuitionApplicationService fees;
     private final PaymentScheduleManager manager;
     private final TuitionPaymentRecorder recorder;
     private final EmployeeApplicationService employees;
@@ -41,12 +42,12 @@ public class PaymentScheduleApplicationService {
     private final Clock clock;
     private final com.galactique.gestionecole.enrollments.domain.EnrollmentRepository enrollments;
     private final com.galactique.gestionecole.students.application.StudentStatusService studentStatuses;
-    public PaymentScheduleApplicationService(PaymentScheduleRepository repository,TuitionRepository tuition,
+    public PaymentScheduleApplicationService(PaymentScheduleRepository repository,TuitionRepository tuition,TuitionApplicationService fees,
         PaymentScheduleManager manager,TuitionPaymentRecorder recorder,EmployeeApplicationService employees,
         LicenseApplicationService licenses,AcademicYearRepository years,SchoolClassRepository classes,
         StudentRepository students,EstablishmentRepository establishments,ObjectMapper json,Clock clock,com.galactique.gestionecole.enrollments.domain.EnrollmentRepository enrollments, PaymentOrderService paymentOrder,
         com.galactique.gestionecole.students.application.StudentStatusService studentStatuses) {
-        this.studentStatuses=studentStatuses;
+        this.studentStatuses=studentStatuses;this.fees=fees;
         this.repository=repository;this.tuition=tuition;this.manager=manager;this.recorder=recorder;this.employees=employees;
         this.licenses=licenses;this.years=years;this.classes=classes;this.students=students;this.establishments=establishments;
         this.json=json;this.clock=clock;this.enrollments=enrollments;this.paymentOrder=paymentOrder;
@@ -68,6 +69,13 @@ public class PaymentScheduleApplicationService {
         requireSchool(school,actor); return repository.plans(school);
     }
     @Transactional public Plan createPlan(UUID school,PaymentScheduleCommands.Plan command,EmployeeActor actor) {
+        return createPlan(school,command,true,actor);
+    }
+    /**
+     * Un modèle lié à un frais de classes étend ce frais aux classes qu'il désigne en plus, et facture leurs élèves inscrits.
+     * {@code mayExtendFee} : l'appelant a le droit de définir des frais ; sinon une telle extension est refusée.
+     */
+    @Transactional public Plan createPlan(UUID school,PaymentScheduleCommands.Plan command,boolean mayExtendFee,EmployeeActor actor) {
         requireSchool(school,actor);
         establishments.findByIdForUpdate(school).orElseThrow(TuitionNotFoundException::new);
         tuition.findFeeType(command.feeTypeId(),school).orElseThrow(TuitionNotFoundException::new);
@@ -99,7 +107,18 @@ public class PaymentScheduleApplicationService {
             && Objects.equals(p.enrollmentType(),command.enrollmentType()))) { throw new TuitionConflictException(); }
         var plan=new Plan(UUID.randomUUID(),school,command.feeTypeId(),command.feeId(),command.academicYearId(),classIds,studentIds,
             command.enrollmentType(),command.name().strip(),version,command.replacesPlanId(),command.defaultPlan(),true,command.terms(),clock.instant(),actor.username());
-        repository.savePlan(plan); return plan;
+        repository.savePlan(plan);
+        // Après l'enregistrement : les nouvelles créances suivent ce modèle.
+        if(command.feeId()!=null) { extendFee(school,command,classIds,mayExtendFee,actor); }
+        return plan;
+    }
+    private void extendFee(UUID school,PaymentScheduleCommands.Plan command,List<UUID> classIds,boolean allowed,EmployeeActor actor) {
+        var fee=tuition.findFee(command.feeId(),school,command.academicYearId()).orElseThrow(TuitionNotFoundException::new);
+        if(fee.studentId()!=null || fee.schoolClassIds().isEmpty()) { return; }
+        var added=classIds.stream().filter(id->!fee.schoolClassIds().contains(id)).toList();
+        if(added.isEmpty()) { return; }
+        if(!allowed) { throw new TuitionAccessDeniedException(); }
+        fees.addFeeClasses(school,command.academicYearId(),fee.id(),added,null,actor);
     }
     private static List<UUID> targets(List<UUID> ids,String field) {
         if(ids==null) { return List.of(); }

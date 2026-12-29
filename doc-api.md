@@ -1262,6 +1262,14 @@ Réponse `201 Created` avec `fee` (incluant `feeTypeId`, `feeTypeCode`, `feeType
 
 Erreurs : corps/UUID/montant/devise/échéance invalide, tableau vide ou contenant des doublons/valeurs nulles, combinaison de champs de portée incompatible : `400 Bad Request`. JWT absent, invalide ou expiré : `401 Unauthorized`. Permission, licence ou accès à l’établissement refusé : `403 Forbidden`. Type, classe, élève ou année absents, désactivés ou hors périmètre : `404 Not Found`. Nom déjà utilisé dans l’année, y compris pour une autre sélection de classes : `409 Conflict`.
 
+### `POST /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/{feeId}/classes`
+
+Requiert `can_tuition_create`. Ajoute des classes à un frais qui en cible déjà, puis crée dans la même transaction les créances de leurs élèves inscrits. Le montant, l’échéance, les classes et les créances existantes ne changent pas ; aucune classe ne peut être retirée.
+
+Corps : `{"schoolClassIds":["<uuid-classe>"],"deferralApprovalReason":null}`. `schoolClassIds` contient de 1 à 100 classes de l’établissement ; celles déjà ciblées sont ignorées, l’appel peut donc être répété. `deferralApprovalReason` est facultatif, avec les mêmes règles qu’à la création du frais (`can_payment_schedule_override` requis).
+
+Réponse `200 OK` : `fee` et `chargesCreated`, comme à la création. Erreurs : liste vide, frais annuel ou individuel, report à approuver sans motif : `400` ; droit, licence ou périmètre insuffisant : `403` ; frais, classe ou année absents, désactivés ou d’un autre établissement : `404`.
+
 ### `POST /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/{feeId}/apply`
 
 Requiert `can_tuition_apply`. Applique la définition aux inscriptions présentes de toutes les classes ciblées, utile après l’ajout de nouveaux élèves. La sélection de classes persistée est réutilisée ; un frais pour plusieurs classes ne devient jamais annuel lors de la réapplication. L’opération est idempotente : une créance existante n’est pas dupliquée. Réponse `200 OK` avec `chargesCreated`, total des nouvelles créances.
@@ -2779,6 +2787,8 @@ Permission `can_payment_plan_read`. Aucun corps ni filtre. Réponse `200` : tabl
 Permission `can_payment_plan_create`. Réponse `201` avec la version créée. `feeTypeId` est obligatoire et désigne un type actif. `name` est non vide, 120 caractères maximum. Les spécialisations facultatives `feeId`, `academicYearId`, `schoolClassIds` (200 maximum), `studentIds` (500 maximum) et `enrollmentType` (`NEW` ou `RENEWAL`) sont cumulatives. Classes et élèves forment une union : le modèle vaut pour un élève de l’une des classes ou nommé ; deux listes vides visent tous les élèves. L’ancien `schoolClassId` reste accepté sans `schoolClassIds`. Une classe ou un élève d’un autre établissement donne `404`. `academicYearId` est obligatoire avec `feeId`, et le type doit correspondre à ce frais. `defaultPlan` vaut `false` par défaut. Un seul défaut actif est autorisé pour une même combinaison de portées (`409` en cas de doublon).
 
 Une modification crée une version avec `replacesPlanId` : la version précédente doit être active, du même établissement, avec les mêmes type, frais, année et type d’inscription ; les classes et les élèves ciblés peuvent changer. Elle est désactivée pour les nouveaux choix dans la même transaction, sans modifier les échéanciers existants. Une nouvelle branche concurrente de version est refusée.
+
+Lorsque `feeId` désigne un frais de classes et que `schoolClassIds` contient des classes que ce frais ne couvre pas, l’enregistrement les ajoute au frais dans la même transaction et facture leurs élèves déjà inscrits, selon ce modèle. Cette extension exige aussi `can_tuition_create` (`403` sinon, rien n’est enregistré). Retirer une classe du modèle ne la retire pas du frais et n’annule aucune créance. La validation d’une demande de modification de modèle produit le même effet.
 
 Exemple d’acompte et de trois tranches, pour une grille à 300 000 :
 

@@ -173,14 +173,13 @@ public class EnrollmentApplicationService {
 	}
 
 	@Transactional
-	public EnrollmentCreationResult create(UUID establishmentId, UUID academicYearId, CreateEnrollmentCommand command,
+	public Enrollment create(UUID establishmentId, UUID academicYearId, CreateEnrollmentCommand command,
 		EmployeeActor actor) {
 		return create(establishmentId, academicYearId, command, false, null, actor);
 	}
 
 	/**
-	 * Inscription issue d’un import : les frais applicables deviennent des créances impayées.
-	 * Dérogation réservée à l’import, tracée par {@code advanceAccepted} et son auteur.
+	 * Inscription issue d’un import, reconnaissable à {@code advanceAccepted}.
 	 *
 	 * @param classroomId null pour inscrire l’élève dans sa classe sans salle, à affecter plus tard
 	 */
@@ -188,10 +187,10 @@ public class EnrollmentApplicationService {
 	public Enrollment createImported(UUID establishmentId, UUID academicYearId, UUID studentId, UUID schoolClassId,
 		UUID classroomId, String deferralApprovalReason, EmployeeActor actor) {
 		return create(establishmentId, academicYearId,
-			new CreateEnrollmentCommand(studentId, schoolClassId, classroomId, true, List.of()), true, deferralApprovalReason, actor).enrollment();
+			new CreateEnrollmentCommand(studentId, schoolClassId, classroomId, List.of()), true, deferralApprovalReason, actor);
 	}
 
-	private EnrollmentCreationResult create(UUID establishmentId, UUID academicYearId, CreateEnrollmentCommand command,
+	private Enrollment create(UUID establishmentId, UUID academicYearId, CreateEnrollmentCommand command,
 		boolean imported, String deferralApprovalReason, EmployeeActor actor) {
 		validateAcademicYear(establishmentId, academicYearId, actor);
 		Classroom classroom;
@@ -224,13 +223,9 @@ public class EnrollmentApplicationService {
 		}
 		try {
 			Enrollment enrollment = enrollmentRepository.save(establishmentId, command.studentId(), academicYearId,
-				command.schoolClassId(), classroom == null ? null : classroom.id(), command.acceptAdvance(), actor.username());
-			if (imported) {
-				enrollmentFeeChargeGateway.applyFeesLeavingBalanceDue(enrollment, deferralApprovalReason, actor);
-				return new EnrollmentCreationResult(enrollment, List.of());
-			}
-			var payments = enrollmentFeeChargeGateway.applyFeesAndRecordPayments(enrollment, command.payments(), command.financialSelections(), actor);
-			return new EnrollmentCreationResult(enrollment, payments);
+				command.schoolClassId(), classroom == null ? null : classroom.id(), imported, actor.username());
+			enrollmentFeeChargeGateway.applyFees(enrollment, command.financialSelections(), deferralApprovalReason, actor);
+			return enrollment;
 		} catch (DataIntegrityViolationException exception) {
 			throw new EnrollmentConflictException();
 		}

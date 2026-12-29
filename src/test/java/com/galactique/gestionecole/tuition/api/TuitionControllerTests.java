@@ -366,15 +366,11 @@ class TuitionControllerTests {
 			.andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1)))
 			.andExpect(jsonPath("$[0].schoolClassIds", containsInAnyOrder(firstClassId, secondClassId)));
 		String newStudentId = createStudent(base);
-		mockMvc.perform(put(base + "/payment-methods").with(admin("can_payment_method_update"))
-			.contentType(MediaType.APPLICATION_JSON).content("{\"methods\":[{\"code\":\"CASH\",\"name\":\"Cash\"}]}"))
-			.andExpect(status().isOk());
 		mockMvc.perform(post(base + "/school-years/" + yearId + "/enrollments")
 			.with(user("admin-tech").authorities(new SimpleGrantedAuthority("ADMIN_ACCESS"),
-				new SimpleGrantedAuthority("can_enrollment_create"), new SimpleGrantedAuthority("can_payment_record")))
+				new SimpleGrantedAuthority("can_enrollment_create")))
 			.contentType(MediaType.APPLICATION_JSON).content("{\"studentId\":\"" + newStudentId
-				+ "\",\"schoolClassId\":\"" + secondClassId + "\",\"acceptAdvance\":true,\"payments\":[{\"feeId\":\""
-				+ feeId + "\",\"amount\":10,\"paymentMethodCode\":\"CASH\"}]}"))
+				+ "\",\"schoolClassId\":\"" + secondClassId + "\"}"))
 			.andExpect(status().isCreated());
 		String newExcludedStudentId = createStudent(base);
 		createEnrollment(base, yearId, newExcludedStudentId, excludedClassId);
@@ -390,6 +386,54 @@ class TuitionControllerTests {
 		}
 		mockMvc.perform(post(feesUrl + "/" + feeId + "/apply").with(admin("can_tuition_apply")))
 			.andExpect(status().isOk()).andExpect(jsonPath("$.chargesCreated").value(0));
+	}
+
+	@Test
+	void addingClassesToAFeeChargesOnlyTheirStudentsAndKeepsTheExistingCharges() throws Exception {
+		Establishment school = createEstablishment();
+		String base = "/api/v1/establishments/" + school.id();
+		String yearId = createAcademicYear(base);
+		String firstClassId = createClass(base, yearId, "EXT-A");
+		String addedClassId = createClass(base, yearId, "EXT-B");
+		String firstStudentId = createStudent(base);
+		String addedStudentId = createStudent(base);
+		createEnrollment(base, yearId, firstStudentId, firstClassId);
+		createEnrollment(base, yearId, addedStudentId, addedClassId);
+		String feesUrl = base + "/school-years/" + yearId + "/tuition-fees";
+		String feeTypeId = createFeeType(base);
+		String feeId = JsonPath.read(mockMvc.perform(post(feesUrl).with(admin("can_tuition_create"))
+			.contentType(MediaType.APPLICATION_JSON).content(feeRequest(feeTypeId, "\"schoolClassIds\":[\"" + firstClassId + "\"]")))
+			.andExpect(status().isCreated()).andExpect(jsonPath("$.chargesCreated").value(1)).andReturn().getResponse().getContentAsString(), "$.fee.id");
+		String url = feesUrl + "/" + feeId + "/classes";
+		String request = "{\"schoolClassIds\":[\"" + firstClassId + "\",\"" + addedClassId + "\"]}";
+
+		mockMvc.perform(post(url).with(admin("can_tuition_read")).contentType(MediaType.APPLICATION_JSON).content(request))
+			.andExpect(status().isForbidden());
+		mockMvc.perform(post(url).with(admin("can_tuition_create")).contentType(MediaType.APPLICATION_JSON).content("{\"schoolClassIds\":[]}"))
+			.andExpect(status().isBadRequest());
+		String foreignBase = "/api/v1/establishments/" + createEstablishment().id();
+		String foreignClassId = createClass(foreignBase, createAcademicYear(foreignBase), "EXT-C");
+		mockMvc.perform(post(url).with(admin("can_tuition_create")).contentType(MediaType.APPLICATION_JSON)
+			.content("{\"schoolClassIds\":[\"" + foreignClassId + "\"]}")).andExpect(status().isNotFound());
+
+		mockMvc.perform(post(url).with(admin("can_tuition_create")).contentType(MediaType.APPLICATION_JSON).content(request))
+			.andExpect(status().isOk()).andExpect(jsonPath("$.chargesCreated").value(1))
+			.andExpect(jsonPath("$.fee.schoolClassIds", containsInAnyOrder(firstClassId, addedClassId)));
+		mockMvc.perform(post(url).with(admin("can_tuition_create")).contentType(MediaType.APPLICATION_JSON).content(request))
+			.andExpect(status().isOk()).andExpect(jsonPath("$.chargesCreated").value(0));
+		String laterStudentId = createStudent(base);
+		createEnrollment(base, yearId, laterStudentId, addedClassId);
+		for (String studentId : java.util.List.of(firstStudentId, addedStudentId, laterStudentId)) {
+			mockMvc.perform(get(base + "/school-years/" + yearId + "/students/" + studentId + "/tuition-fees").with(admin("can_tuition_read")))
+				.andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1))).andExpect(jsonPath("$[0].feeId").value(feeId));
+		}
+
+		String annualId = JsonPath.read(mockMvc.perform(post(feesUrl).with(admin("can_tuition_create"))
+			.contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Annual\",\"feeTypeId\":\"" + feeTypeId
+				+ "\",\"amount\":10,\"currency\":\"XAF\",\"dueDate\":\"2026-01-31\"}"))
+			.andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.fee.id");
+		mockMvc.perform(post(feesUrl + "/" + annualId + "/classes").with(admin("can_tuition_create"))
+			.contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isBadRequest());
 	}
 
 	@Test

@@ -437,20 +437,6 @@ public class PaymentScheduleManager {
         if(remaining.signum()!=0) { throw new TuitionConflictException(); }
         refreshDatesAndSettlement(payment.establishmentId(),payment.studentId(),payment.chargeId());
     }
-    public List<AllocationInput> enrollmentAllocations(UUID school,UUID student,UUID charge,BigDecimal requestedAmount) {
-        BigDecimal remaining=PaymentScheduleCalculator.money(requestedAmount);
-        var installments=schedules.installments(school,student,charge).stream().filter(item->item.lifecycle().equals("ACTIVE"))
-            .sorted(Comparator.comparing(Installment::requiredAtEnrollment).reversed()
-                .thenComparing(Installment::dueOn,Comparator.nullsLast(Comparator.naturalOrder())).thenComparingInt(Installment::order)).toList();
-        List<AllocationInput> result=new java.util.ArrayList<>();
-        for(var item:installments) {
-            BigDecimal part=remaining.min(item.balance());
-            if(part.signum()>0) { result.add(new AllocationInput(item.id(),part));remaining=remaining.subtract(part); }
-            if(remaining.signum()==0) { break; }
-        }
-        if(remaining.signum()!=0) { throw new TuitionConflictException(); }
-        return List.copyOf(result);
-    }
     private void saveAllocation(TuitionPayment payment, Installment installment, BigDecimal amount) {
         schedules.allocate(new Allocation(UUID.randomUUID(),payment.id(),installment.id(),payment.chargeId(),payment.establishmentId(),payment.studentId(),amount,BigDecimal.ZERO,clock.instant()));
     }

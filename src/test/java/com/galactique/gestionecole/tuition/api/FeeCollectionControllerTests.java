@@ -106,7 +106,7 @@ class FeeCollectionControllerTests {
         return send(base()+"/payment-plans",Map.of("feeTypeId",type,"name",name,"defaultPlan",true,"terms",terms,"schoolClassIds",classes,"studentIds",targets),MANAGER);
     }
     private ResultActions enroll(UUID id) throws Exception {
-        return send(yearBase()+"/enrollments",Map.of("studentId",id,"schoolClassId",classId,"acceptAdvance",true),MANAGER);
+        return send(yearBase()+"/enrollments",Map.of("studentId",id,"schoolClassId",classId),MANAGER);
     }
 
     @Test void aModelTargetsSeveralClassesOrNamedStudentsAndTheNamedStudentWins() throws Exception {
@@ -186,7 +186,7 @@ class FeeCollectionControllerTests {
         // Hors du recoupement, le défaut s'applique toujours seul.
         send(preview,Map.of("studentId",student,"schoolClassId",otherClass),MANAGER).andExpect(jsonPath("$.fees[0].selectionRequired").value(false));
         enroll(student).andExpect(status().isBadRequest());
-        send(yearBase()+"/enrollments",Map.of("studentId",student,"schoolClassId",classId,"acceptAdvance",true,
+        send(yearBase()+"/enrollments",Map.of("studentId",student,"schoolClassId",classId,
             "financialSelections",List.of(Map.of("feeId",fee,"paymentPlanId",narrow))),MANAGER).andExpect(status().isCreated());
         form(type,student).andExpect(jsonPath("$.options[0].selectedPlanId").value(narrow));
     }
@@ -202,6 +202,26 @@ class FeeCollectionControllerTests {
             .andExpect(jsonPath("$.options[0].allowedPlans",hasSize(2))).andReturn().getResponse().getContentAsString(),"$.options[0].allowedPlans[0].id");
         var request=collection(type,fee,"500");request.put("paymentPlanId",chosen);
         send(yearBase()+"/fee-collections",request,CASHIER).andExpect(status().isCreated()).andExpect(jsonPath("$.balance").value(500));
+    }
+
+    @Test void aModelLinkedToAFeeExtendsItToItsNewClassesAndChargesTheirStudents() throws Exception {
+        UUID type=type(DefaultTuitionFeeType.REGISTRATION);
+        UUID sixth=student,fifth=students.save(school,"Koffi","Mensah").id();
+        catalog.createClassroom(school,year,otherClass,"A","Cinquième A",40,ACTOR);
+        enroll(sixth).andExpect(status().isCreated());
+        send(yearBase()+"/enrollments",Map.of("studentId",fifth,"schoolClassId",otherClass),MANAGER).andExpect(status().isCreated());
+        UUID fee=tuition.createFee(school,year,new CreateTuitionFeeCommand("Inscription",new BigDecimal("1000"),"XAF",LocalDate.of(2027,6,30),type,otherClass,null,null),ACTOR).fee().id();
+        form(type,sixth).andExpect(jsonPath("$.options",hasSize(0)));
+        Map<String,Object> request=new LinkedHashMap<>(Map.of("feeTypeId",type,"feeId",fee,"academicYearId",year,"name","Inscription","defaultPlan",true,
+            "terms",tranches(PartialPaymentPolicy.ALLOWED,null),"schoolClassIds",List.of(otherClass,classId)));
+        send(base()+"/payment-plans",request,"can_payment_plan_create").andExpect(status().isForbidden());
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM student_fee_charges WHERE fee_id=?",Integer.class,fee));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM tuition_payment_plans WHERE fee_id=?",Integer.class,fee));
+
+        send(base()+"/payment-plans",request,"can_payment_plan_create","can_tuition_create").andExpect(status().isCreated());
+        form(type,sixth).andExpect(jsonPath("$.options[0].chargeId").value(notNullValue())).andExpect(jsonPath("$.options[0].balance").value(1000))
+            .andExpect(jsonPath("$.options[0].installments",hasSize(2)));
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM student_fee_charges WHERE fee_id=?",Integer.class,fee));
     }
 
     @Test void aModelCannotTargetAStudentOfAnotherSchool() throws Exception {

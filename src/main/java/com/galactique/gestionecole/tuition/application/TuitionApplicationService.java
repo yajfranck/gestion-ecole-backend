@@ -157,6 +157,34 @@ public class TuitionApplicationService {
 		return new FeeCreationResult(fee, createdCharges);
 	}
 
+	/**
+	 * Ajoute des classes à un frais qui en cible déjà ; montant, échéance et créances existantes ne changent pas.
+	 * Aucune classe ne se retire : ses élèves sont peut-être déjà facturés.
+	 */
+	@Transactional
+	public FeeCreationResult addFeeClasses(UUID establishmentId, UUID academicYearId, UUID feeId, List<UUID> schoolClassIds,
+		String deferralApprovalReason, EmployeeActor actor) {
+		validateYear(establishmentId, academicYearId, actor);
+		try {
+			// Même verrou que l'inscription : un élève inscrit au même moment ne peut pas échapper au frais.
+			schoolCalendarApplicationService.lockYearForEnrollment(establishmentId, academicYearId, actor);
+			if (!findClassIds(establishmentId, actor).containsAll(schoolClassIds)) { throw new TuitionNotFoundException(); }
+		} catch (AcademicCalendarNotFoundException | SchoolCatalogNotFoundException exception) {
+			throw new TuitionNotFoundException();
+		} catch (AcademicCalendarAccessDeniedException | SchoolCatalogAccessDeniedException exception) {
+			throw new TuitionAccessDeniedException();
+		}
+		TuitionFee fee = tuitionRepository.findFee(feeId, establishmentId, academicYearId)
+			.filter(TuitionFee::enabled).orElseThrow(TuitionNotFoundException::new);
+		if (fee.studentId() != null || fee.schoolClassIds().isEmpty()) {
+			throw new TuitionValidationException("Classes can only be added to a fee that already targets classes");
+		}
+		List<UUID> added = schoolClassIds.stream().distinct().filter(id -> !fee.schoolClassIds().contains(id)).toList();
+		TuitionFee extended = added.isEmpty() ? fee
+			: tuitionRepository.extendFeeClasses(feeId, establishmentId, academicYearId, added);
+		return new FeeCreationResult(extended, applyFeeToCurrentEnrollments(extended, deferralApprovalReason, actor));
+	}
+
 	@Transactional
 	public int applyFee(UUID establishmentId, UUID academicYearId, UUID feeId, String deferralApprovalReason,
 		EmployeeActor actor) {

@@ -1,6 +1,5 @@
 package com.galactique.gestionecole.enrollments.api;
 
-import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -23,6 +22,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import com.galactique.gestionecole.employees.application.EmployeeActor;
@@ -56,111 +56,60 @@ class EnrollmentPaymentControllerTests {
 	@Autowired TuitionRepository fees;
 
 	@Test
-	void requiresFullPaymentByDefaultAndRollsBackInsufficientPaymentBeforeAllowingACompleteSettlement() throws Exception {
+	void enrollsWithoutPaymentAndLeavesEveryApplicableFeeDueForTheCashDesk() throws Exception {
 		var fixture = fixture();
 		UUID annualFee = fee(fixture, "Annual", "100", "USD", null);
-		UUID classFee = fee(fixture, "Class", "50", "USD", fixture.classId());
-		UUID euroFee = fee(fixture, "EUR fee", "30", "EUR", fixture.classId());
-		mvc.perform(post(fixture.url()).with(admin("can_enrollment_create"))
-			.contentType(MediaType.APPLICATION_JSON).content(request(fixture, false).replace(",\"acceptAdvance\":false", "")))
-			.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ENROLLMENT_PAYMENT_REQUIRED"));
-		assertNothingSaved(fixture);
-		mvc.perform(post(fixture.url()).with(admin("can_enrollment_create", "can_payment_record"))
-			.contentType(MediaType.APPLICATION_JSON).content(request(fixture, false, payment(annualFee, "25", "CASH"))))
-			.andExpect(status().isConflict());
-		assertNothingSaved(fixture);
-		String response = mvc.perform(post(fixture.url()).with(admin("can_enrollment_create", "can_payment_record"))
-			.contentType(MediaType.APPLICATION_JSON).content(request(fixture, false, payment(annualFee, "100", "CASH"),
-				payment(classFee, "50", "CASH"), payment(euroFee, "30", "CASH"))))
-			.andExpect(status().isCreated()).andExpect(jsonPath("$.advanceAccepted").value(false))
-			.andExpect(jsonPath("$.paymentDecisionBy").value("admin-tech"))
-			.andExpect(jsonPath("$.payments", hasSize(3))).andExpect(jsonPath("$.payments[0].balance").value(0))
-			.andExpect(jsonPath("$.payments[2].currency").value("EUR"))
-			.andReturn().getResponse().getContentAsString();
-		String paymentId = JsonPath.read(response, "$.payments[0].id");
-		mvc.perform(get(fixture.base() + "/school-years/" + fixture.yearId() + "/payments/" + paymentId + "/receipt").with(admin("can_payment_receipt_read")))
-			.andExpect(status().isOk()).andExpect(jsonPath("$.receiptNumber").isNotEmpty())
-			.andExpect(jsonPath("$.balanceAfterPayment").value(0));
-		mvc.perform(post(fixture.url()).with(admin("can_enrollment_create", "can_payment_record"))
-			.contentType(MediaType.APPLICATION_JSON).content(request(fixture, false, payment(annualFee, "100", "CASH"))))
-			.andExpect(status().isConflict());
-		assertEquals(3, count("tuition_payments", fixture.studentId()));
-	}
+		fee(fixture, "Class", "50", "USD", fixture.classId());
+		fee(fixture, "EUR fee", "30", "EUR", fixture.classId());
+		String response = enroll(fixture).andExpect(status().isCreated())
+			.andExpect(jsonPath("$.status").value("ACTIVE")).andExpect(jsonPath("$.classroomId").isNotEmpty())
+			.andExpect(jsonPath("$.advanceAccepted").value(false)).andExpect(jsonPath("$.paymentDecisionBy").value("admin-tech"))
+			.andExpect(jsonPath("$.payments").doesNotExist()).andReturn().getResponse().getContentAsString();
+		assertEquals(3, count("student_fee_charges", fixture.studentId()));
+		assertEquals(3, count("student_payment_schedules", fixture.studentId()));
+		assertEquals(0, count("tuition_payments", fixture.studentId()));
+		assertPaymentStatus(fixture, "UNPAID");
 
-	@Test
-	void acceptsAnExplicitAdvanceRetainsItsAuthorAndAllowsLaterPaymentOfTheBalance() throws Exception {
-		var fixture = fixture();
-		UUID fee = fee(fixture, "Tuition", "100", "USD", fixture.classId());
-		fee(fixture, "Annual", "50", "USD", null);
-		mvc.perform(post(fixture.url()).with(admin("can_enrollment_create"))
-			.contentType(MediaType.APPLICATION_JSON).content(request(fixture, true)))
-			.andExpect(status().isConflict());
-		assertNothingSaved(fixture);
-		String response = mvc.perform(post(fixture.url()).with(admin("can_enrollment_create", "can_payment_record"))
-			.contentType(MediaType.APPLICATION_JSON).content(request(fixture, true, payment(fee, "25", "CASH"))))
-			.andExpect(status().isCreated()).andExpect(jsonPath("$.advanceAccepted").value(true))
-			.andExpect(jsonPath("$.payments[0].amount").value(25)).andExpect(jsonPath("$.payments[0].balance").value(75))
-			.andReturn().getResponse().getContentAsString();
-		String enrollmentId = JsonPath.read(response, "$.id");
-		String chargeId = JsonPath.read(response, "$.payments[0].chargeId");
-		mvc.perform(get(fixture.url()).with(admin("can_enrollment_read")))
-			.andExpect(status().isOk()).andExpect(jsonPath("$[0].advanceAccepted").value(true))
-			.andExpect(jsonPath("$[0].paymentDecisionBy").value("admin-tech"));
-		mvc.perform(post(fixture.base() + "/school-years/" + fixture.yearId() + "/students/" + fixture.studentId() + "/tuition-fees/" + chargeId + "/payments")
-			.with(admin("can_payment_record")).contentType(MediaType.APPLICATION_JSON)
-			.content("{\"amount\":75,\"paymentMethodCode\":\"CASH\"}"))
-			.andExpect(status().isCreated());
+		collect(fixture, annualFee, "25").andExpect(status().isCreated()).andExpect(jsonPath("$.balance").value(75));
+		assertPaymentStatus(fixture, "PARTIALLY_PAID");
+		assertEquals(1, count("tuition_payments", fixture.studentId()));
+		enroll(fixture).andExpect(status().isConflict());
+
 		var room = catalog.createClassroom(fixture.schoolId(), fixture.yearId(), fixture.classId(), "B", "Room B", 40, ACTOR);
-		mvc.perform(patch(fixture.url() + "/" + enrollmentId).with(admin("can_enrollment_update"))
+		mvc.perform(patch(fixture.url() + "/" + JsonPath.read(response, "$.id")).with(admin("can_enrollment_update"))
 			.contentType(MediaType.APPLICATION_JSON).content("{\"classroomId\":\"" + room.id() + "\"}"))
-			.andExpect(status().isOk()).andExpect(jsonPath("$.advanceAccepted").value(true))
-			.andExpect(jsonPath("$.paymentDecisionBy").value("admin-tech"));
-		assertEquals(2, count("student_fee_charges", fixture.studentId()));
-		assertEquals(2, count("tuition_payments", fixture.studentId()));
+			.andExpect(status().isOk()).andExpect(jsonPath("$.paymentDecisionBy").value("admin-tech"));
+		assertEquals(1, count("tuition_payments", fixture.studentId()));
 	}
 
 	@Test
-	void allowsEnrollmentWithoutPaymentOnlyWhenNoEnabledFeeApplies() throws Exception {
+	void refusesAnyPaymentSentWithTheEnrollmentWithoutSavingAnything() throws Exception {
+		var fixture = fixture();
+		UUID fee = fee(fixture, "Annual", "100", "USD", null);
+		for (String payments : List.of("[{\"feeId\":\"" + fee + "\",\"amount\":100,\"paymentMethodCode\":\"CASH\"}]", "[{}]")) {
+			mvc.perform(post(fixture.url()).with(admin("can_enrollment_create", "can_payment_record"))
+				.contentType(MediaType.APPLICATION_JSON).content(request(fixture).replace("}", ",\"acceptAdvance\":true,\"payments\":" + payments + "}")))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ENROLLMENT_PAYMENT_NOT_ALLOWED"));
+			assertNothingSaved(fixture);
+		}
+	}
+
+	@Test
+	void createsNoChargeWhenNoEnabledFeeApplies() throws Exception {
 		var fixture = fixture();
 		var otherClass = catalog.createClass(fixture.schoolId(),
 			new CreateSchoolClassCommand("OTHER", "Other", null), ACTOR);
 		fee(fixture, "Other class fee", "100", "USD", otherClass.id());
 		UUID disabled = fee(fixture, "Disabled", "100", "USD", null);
 		jdbc.update("UPDATE tuition_fee_definitions SET enabled = FALSE WHERE id = ?", disabled);
-		mvc.perform(post(fixture.url()).with(admin("can_enrollment_create"))
-			.contentType(MediaType.APPLICATION_JSON).content(request(fixture, false)))
-			.andExpect(status().isCreated()).andExpect(jsonPath("$.payments", hasSize(0)));
+		enroll(fixture).andExpect(status().isCreated());
 		assertEquals(0, count("student_fee_charges", fixture.studentId()));
 	}
 
 	@Test
-	void rejectsInvalidPaymentsAndRollsBackAllWritesEvenAfterTheFirstValidPayment() throws Exception {
+	void refusesTermsOfFeesFromAnotherSchoolClassYearOrStudentAndRequiresTheTuitionEntitlement() throws Exception {
 		var fixture = fixture();
-		UUID first = fee(fixture, "First", "100", "USD", null);
-		UUID second = fee(fixture, "Second", "50", "USD", fixture.classId());
-		for (String[] inputs : List.of(new String[] {payment(first, "10", "CASH"), payment(second, "10", "UNKNOWN")},
-			new String[] {payment(first, "10", "CASH"), payment(first, "10", "CASH")},
-			new String[] {payment(first, "0", "CASH")}, new String[] {payment(first, "0.001", "CASH")},
-			new String[] {payment(first, "10", " ")})) {
-			mvc.perform(post(fixture.url()).with(admin("can_enrollment_create", "can_payment_record"))
-				.contentType(MediaType.APPLICATION_JSON).content(request(fixture, true, inputs)))
-				.andExpect(status().isBadRequest());
-			assertNothingSaved(fixture);
-		}
-		mvc.perform(post(fixture.url()).with(admin("can_enrollment_create", "can_payment_record"))
-			.contentType(MediaType.APPLICATION_JSON).content(request(fixture, true, payment(first, "101", "CASH"))))
-			.andExpect(status().isConflict());
-		assertNothingSaved(fixture);
-		mvc.perform(post(fixture.url()).with(admin("can_enrollment_create"))
-			.contentType(MediaType.APPLICATION_JSON).content(request(fixture, true, payment(first, "10", "CASH"))))
-			.andExpect(status().isForbidden());
-		assertNothingSaved(fixture);
-	}
-
-	@Test
-	void refusesFeesFromAnotherSchoolClassYearOrStudentAndRequiresTheTuitionEntitlement() throws Exception {
-		var fixture = fixture();
-		UUID validFee = fee(fixture, "Valid", "100", "USD", null);
+		fee(fixture, "Valid", "100", "USD", null);
 		var foreign = fixture();
 		UUID foreignFee = fee(foreign, "Foreign", "100", "USD", null);
 		var otherClass = catalog.createClass(fixture.schoolId(),
@@ -174,17 +123,15 @@ class EnrollmentPaymentControllerTests {
 		UUID individualFee = fees.saveFee(new TuitionFeeDraft(fixture.schoolId(), fixture.yearId(), type.id(), type.code(), type.name(),
 			"Individual fee", new BigDecimal("100"), "USD", LocalDate.of(2026, 10, 1), List.of(), otherStudent)).id();
 		for (UUID invalid : List.of(foreignFee, otherClassFee, oldFee, individualFee)) {
-			mvc.perform(post(fixture.url()).with(admin("can_enrollment_create", "can_payment_record"))
-				.contentType(MediaType.APPLICATION_JSON).content(request(fixture, true, payment(invalid, "10", "CASH"))))
+			mvc.perform(post(fixture.url()).with(admin("can_enrollment_create"))
+				.contentType(MediaType.APPLICATION_JSON).content(request(fixture).replace("}", ",\"financialSelections\":[{\"feeId\":\"" + invalid + "\"}]}")))
 				.andExpect(status().isNotFound());
 			assertNothingSaved(fixture);
 		}
 		var offer = licenses.createOffer("NO-TUITION-" + UUID.randomUUID().toString().substring(0, 8), "School only",
 			Set.of(LicenseFeature.SCHOOL_MANAGEMENT, LicenseFeature.STUDENT_RECORDS));
 		jdbc.update("UPDATE platform_licenses SET offer_id = ? WHERE establishment_id = ?", offer.id(), fixture.schoolId());
-		mvc.perform(post(fixture.url()).with(admin("can_enrollment_create", "can_payment_record"))
-			.contentType(MediaType.APPLICATION_JSON).content(request(fixture, false, payment(validFee, "100", "CASH"))))
-			.andExpect(status().isForbidden());
+		enroll(fixture).andExpect(status().isForbidden());
 		assertEquals(0, count("enrollments", fixture.studentId()));
 		assertEquals(0, count("student_fee_charges", fixture.studentId()));
 		assertEquals(0, count("tuition_payments", fixture.studentId()));
@@ -198,9 +145,7 @@ class EnrollmentPaymentControllerTests {
 		var student = students.findByIdAndEstablishmentId(fixture.studentId(), fixture.schoolId()).orElseThrow();
 		var charge = fees.saveCharge(definition, student);
 		tuition.recordPayment(fixture.schoolId(), fixture.yearId(), student.id(), charge.id(), new BigDecimal("100"), "CASH", null, ACTOR);
-		mvc.perform(post(fixture.url()).with(admin("can_enrollment_create"))
-			.contentType(MediaType.APPLICATION_JSON).content(request(fixture, false)))
-			.andExpect(status().isCreated()).andExpect(jsonPath("$.payments", hasSize(0)));
+		enroll(fixture).andExpect(status().isCreated());
 		assertEquals(1, count("student_fee_charges", fixture.studentId()));
 		assertEquals(1, count("tuition_payments", fixture.studentId()));
 	}
@@ -222,12 +167,22 @@ class EnrollmentPaymentControllerTests {
 		return tuition.createFee(fixture.schoolId(), fixture.yearId(), new CreateTuitionFeeCommand(name,
 			new BigDecimal(amount), currency, LocalDate.of(2026, 10, 1), type.id(), classId, null, null), ACTOR).fee().id();
 	}
-	private String request(Fixture fixture, boolean acceptAdvance, String... payments) {
-		return "{\"studentId\":\"" + fixture.studentId() + "\",\"schoolClassId\":\"" + fixture.classId()
-			+ "\",\"acceptAdvance\":" + acceptAdvance + ",\"payments\":[" + String.join(",", payments) + "]}";
+	private String request(Fixture fixture) {
+		return "{\"studentId\":\"" + fixture.studentId() + "\",\"schoolClassId\":\"" + fixture.classId() + "\"}";
 	}
-	private String payment(UUID fee, String amount, String method) {
-		return "{\"feeId\":\"" + fee + "\",\"amount\":" + amount + ",\"paymentMethodCode\":\"" + method + "\"}";
+	private ResultActions enroll(Fixture fixture) throws Exception {
+		return mvc.perform(post(fixture.url()).with(admin("can_enrollment_create"))
+			.contentType(MediaType.APPLICATION_JSON).content(request(fixture)));
+	}
+	private ResultActions collect(Fixture fixture, UUID fee, String amount) throws Exception {
+		return mvc.perform(post(fixture.base() + "/school-years/" + fixture.yearId() + "/fee-collections").with(admin("can_payment_record"))
+			.header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON)
+			.content("{\"studentId\":\"" + fixture.studentId() + "\",\"feeTypeId\":\"" + fees.findFeeTypes(fixture.schoolId()).getFirst().id()
+				+ "\",\"feeId\":\"" + fee + "\",\"amount\":" + amount + ",\"paymentMethodCode\":\"CASH\"}"));
+	}
+	private void assertPaymentStatus(Fixture fixture, String expected) throws Exception {
+		mvc.perform(get(fixture.url()).with(admin("can_enrollment_read", "can_tuition_read")))
+			.andExpect(status().isOk()).andExpect(jsonPath("$[0].paymentStatus").value(expected));
 	}
 	private void assertNothingSaved(Fixture fixture) {
 		for (String table : List.of("enrollments", "student_fee_charges", "tuition_payments")) {

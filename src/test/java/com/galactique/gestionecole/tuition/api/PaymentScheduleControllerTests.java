@@ -98,15 +98,19 @@ class PaymentScheduleControllerTests {
         return id(mvc.perform(post(f.base()+"/payment-plans").with(financialAdmin()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request)))
             .andExpect(status().isCreated()).andReturn(),"$.id");
     }
-    private Map<String,Object> enrollment(Fixture f,String plan,String payment) {
+    private Map<String,Object> enrollment(Fixture f,String plan) {
         Map<String,Object> request=new LinkedHashMap<>();request.put("studentId",f.student());request.put("schoolClassId",f.classId());
         request.put("financialSelections",List.of(Map.of("feeId",f.fee(),"paymentPlanId",plan)));
-        request.put("payments",payment==null?List.of():List.of(Map.of("feeId",f.fee(),"amount",new BigDecimal(payment),"paymentMethodCode","CASH")));
         return request;
     }
-    private MvcResult enroll(Fixture f,String plan,String payment) throws Exception {
-        return mvc.perform(post(f.yearBase()+"/enrollments").with(financialAdmin()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(enrollment(f,plan,payment))))
+    private MvcResult enroll(Fixture f,String plan) throws Exception {
+        return mvc.perform(post(f.yearBase()+"/enrollments").with(financialAdmin()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(enrollment(f,plan))))
             .andExpect(status().isCreated()).andReturn();
+    }
+    /** Inscrit puis encaisse, comme au guichet. @return l'identifiant du versement */
+    private String enrollAndPay(Fixture f,String plan,String amount) throws Exception {
+        enroll(f,plan);
+        return id(batch(f,amount,"first-"+UUID.randomUUID()),"$.payments[0].id");
     }
     private MvcResult summary(Fixture f) throws Exception {
         return mvc.perform(get(f.studentBase()+"/financial-summary").with(financialAdmin())).andExpect(status().isOk()).andReturn();
@@ -132,7 +136,7 @@ class PaymentScheduleControllerTests {
             .andExpect(status().isOk()).andExpect(jsonPath("$.fees[0].calculation.requiredAtEnrollment").value(75))
             .andExpect(jsonPath("$.fees[0].calculation.installments",hasSize(4)));
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM student_payment_schedules WHERE establishment_id=?",Integer.class,f.school()));
-        enroll(f,plan,"75");
+        enrollAndPay(f,plan,"75");
         mvc.perform(get(f.studentBase()+"/financial-summary").with(financialAdmin())).andExpect(status().isOk())
             .andExpect(jsonPath("$.totals[0].net").value(300)).andExpect(jsonPath("$.totals[0].paid").value(75)).andExpect(jsonPath("$.totals[0].remaining").value(225));
         var first=batch(f,"225","settle");var replay=batch(f,"225","settle");
@@ -143,17 +147,16 @@ class PaymentScheduleControllerTests {
             .andExpect(jsonPath("$.totals[0].remaining").value(0)).andExpect(jsonPath("$.schedules[0].installments[*].status",everyItem(is("PAID"))));
         assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM tuition_payments WHERE student_id=?",Integer.class,f.student()));
     }
-    @Test void insufficientDepositRollsBackEnrollmentChargesSchedulesAndPayments() throws Exception {
-        var f=fixture();var plan=plan(f,depositPlan());
-        mvc.perform(post(f.yearBase()+"/enrollments").with(financialAdmin()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(enrollment(f,plan,"50"))))
-            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ENROLLMENT_PAYMENT_REQUIRED"));
-        for(String table:List.of("enrollments","student_fee_charges","student_payment_schedules","tuition_payments","student_payment_installments")) {
-            assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE student_id=?",Integer.class,f.student()),table);
-        }
+    @Test void anUnpaidDepositStaysDueWithoutBlockingTheEnrollment() throws Exception {
+        var f=fixture();enroll(f,plan(f,depositPlan()));
+        mvc.perform(get(f.studentBase()+"/financial-summary").with(financialAdmin())).andExpect(status().isOk())
+            .andExpect(jsonPath("$.totals[0].paid").value(0)).andExpect(jsonPath("$.totals[0].remaining").value(300))
+            .andExpect(jsonPath("$.schedules[0].installments[?(@.installment.deposit == true)].status",contains("PENDING")));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM tuition_payments WHERE student_id=?",Integer.class,f.student()));
     }
     @Test void deferralAllowsEnrollmentWithoutImmediatePaymentButApprovalRequiresAuthority() throws Exception {
         var f=fixture();var plan=plan(f,deferred(true));
-        var request=enrollment(f,plan,null);
+        var request=enrollment(f,plan);
         mvc.perform(post(f.yearBase()+"/enrollments").with(financialAdmin()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request))).andExpect(status().isBadRequest());
         request.put("financialSelections",List.of(Map.of("feeId",f.fee(),"paymentPlanId",plan,"approveDeferral",true,"reason","Accord de la direction")));
         mvc.perform(post(f.yearBase()+"/enrollments").with(admin("can_enrollment_create")).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request))).andExpect(status().isForbidden());
@@ -185,7 +188,7 @@ class PaymentScheduleControllerTests {
         assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM student_payment_schedules WHERE student_id=?",Integer.class,f.student()));
     }
     @Test void fullScholarshipWaivesTheDepositAndIsAudited() throws Exception {
-        var f=fixture();var plan=plan(f,depositPlan());var request=enrollment(f,plan,null);
+        var f=fixture();var plan=plan(f,depositPlan());var request=enrollment(f,plan);
         request.put("financialSelections",List.of(Map.of("feeId",f.fee(),"paymentPlanId",plan,"discountAmount",new BigDecimal("300"),"reason","Bourse complète")));
         mvc.perform(post(f.yearBase()+"/enrollments").with(financialAdmin()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request))).andExpect(status().isCreated());
         mvc.perform(get(f.studentBase()+"/financial-summary").with(financialAdmin())).andExpect(status().isOk())
@@ -193,7 +196,7 @@ class PaymentScheduleControllerTests {
         assertEquals("Bourse complète",jdbc.queryForObject("SELECT reason FROM tuition_financial_events WHERE student_id=?",String.class,f.student()));
     }
     @Test void manualAllocationCanPayAFutureInstallmentAndRequiresItsOwnPermission() throws Exception {
-        var f=fixture();var plan=plan(f,depositPlan());enroll(f,plan,"75");
+        var f=fixture();var plan=plan(f,depositPlan());enroll(f,plan);
         String target=id(summary(f),"$.schedules[0].installments[3].installment.id");
         var request=Map.of("amount",new BigDecimal("25"),"currency","USD","paymentMethodCode","CASH","allocations",List.of(Map.of("installmentId",target,"amount",new BigDecimal("25"))));
         mvc.perform(post(f.studentBase()+"/payment-batches").with(admin("can_payment_record")).header("Idempotency-Key","manual").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request))).andExpect(status().isForbidden());
@@ -204,7 +207,7 @@ class PaymentScheduleControllerTests {
             .andExpect(jsonPath("$.schedules[0].installments[3].status").value("PARTIALLY_PAID"));
     }
     @Test void reschedulesOnlyTheBalanceAndARefundReopensTheCorrectAmount() throws Exception {
-        var f=fixture();var plan=plan(f,deferred(false));enroll(f,plan,null);
+        var f=fixture();var plan=plan(f,deferred(false));enroll(f,plan);
         String payment=id(batch(f,"100","first"),"$.payments[0].id");String charge=charge(f);
         adjustment(f,charge,"reschedule",Map.of("kind","RESCHEDULE","reason","Accord individuel","installments",List.of(
             Map.of("label","N1","amount",100,"dueOn","2027-02-01","graceDays",0),Map.of("label","N2","amount",100,"dueOn","2027-03-01","graceDays",0))))
@@ -217,7 +220,7 @@ class PaymentScheduleControllerTests {
         reverse(f,payment,"51","too-much").andExpect(status().isConflict());
     }
     @Test void cancellingEnrollmentPreservesPaymentsReleasesCapacityAndAllowsRefundWithoutReopeningDebt() throws Exception {
-        var f=fixture();var plan=plan(f,deferred(false));var enrollment=enroll(f,plan,null);
+        var f=fixture();var plan=plan(f,deferred(false));var enrollment=enroll(f,plan);
         String payment=id(batch(f,"100","first"),"$.payments[0].id");
         String enrollmentId=id(enrollment,"$.id");
         mvc.perform(post(f.yearBase()+"/enrollments/"+enrollmentId+"/cancellation").with(financialAdmin()).header("Idempotency-Key","cancel")
@@ -243,12 +246,12 @@ class PaymentScheduleControllerTests {
     }
     @Test void enrollingAgainAfterACancellationReopensTheDebtAndKeepsPreviousPaymentsAndHistory() throws Exception {
         var f=fixture();var plan=plan(f,depositPlan());
-        String first=id(enroll(f,plan,"100"),"$.id");
+        String first=id(enroll(f,plan),"$.id");batch(f,"100","first");
         cancel(f,first,"cancel-1");
         charges(f).andExpect(jsonPath("$[0].amount").value(100)).andExpect(jsonPath("$[0].balance").value(0)).andExpect(jsonPath("$[0].closedByCancellation").value(true));
         preview(f).andExpect(jsonPath("$.fees[0].locked").value(false)).andExpect(jsonPath("$.fees[0].calculation.net").value(300));
 
-        String second=id(enroll(f,plan,null),"$.id");
+        String second=id(enroll(f,plan),"$.id");
         assertNotEquals(first,second);
         mvc.perform(get(f.studentBase()+"/financial-summary").with(financialAdmin())).andExpect(status().isOk())
             .andExpect(jsonPath("$.totals[0].net").value(300)).andExpect(jsonPath("$.totals[0].paid").value(100)).andExpect(jsonPath("$.totals[0].remaining").value(200))
@@ -261,33 +264,31 @@ class PaymentScheduleControllerTests {
             .andExpect(jsonPath("$",hasSize(2))).andExpect(jsonPath("$[0].status").value("CANCELLED")).andExpect(jsonPath("$[0].paymentStatus").isEmpty())
             .andExpect(jsonPath("$[1].status").value("ACTIVE")).andExpect(jsonPath("$[1].paymentStatus").value("PARTIALLY_PAID"));
         mvc.perform(get(f.yearBase()+"/enrollments").with(admin("can_enrollment_read"))).andExpect(jsonPath("$[1].paymentStatus").isEmpty());
-        mvc.perform(post(f.yearBase()+"/enrollments").with(financialAdmin()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(enrollment(f,plan,null))))
+        mvc.perform(post(f.yearBase()+"/enrollments").with(financialAdmin()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(enrollment(f,plan))))
             .andExpect(status().isConflict());
 
         // Une seconde annulation suivie d'une réinscription reste cohérente, et le solde se règle normalement.
-        cancel(f,second,"cancel-2");enroll(f,plan,null);batch(f,"200","solde");
+        cancel(f,second,"cancel-2");enroll(f,plan);batch(f,"200","solde");
         mvc.perform(get(f.studentBase()+"/financial-summary").with(financialAdmin())).andExpect(jsonPath("$.totals[0].net").value(300)).andExpect(jsonPath("$.totals[0].remaining").value(0));
         assertEquals(3,jdbc.queryForObject("SELECT COUNT(*) FROM enrollments WHERE student_id=?",Integer.class,f.student()));
     }
-    @Test void enrollingAgainStillRequiresTheMinimumThatPreviousPaymentsDoNotCover() throws Exception {
+    @Test void enrollingAgainAfterARefundLeavesTheMissingMinimumDue() throws Exception {
         var f=fixture();var plan=plan(f,depositPlan());
-        var enrollment=enroll(f,plan,"75");String payment=id(enrollment,"$.payments[0].id");
-        cancel(f,id(enrollment,"$.id"),"cancel");
+        String enrollment=id(enroll(f,plan),"$.id"),payment=id(batch(f,"75","deposit"),"$.payments[0].id");
+        cancel(f,enrollment,"cancel");
         reverse(f,payment,"50","refund").andExpect(status().isCreated());
-        mvc.perform(post(f.yearBase()+"/enrollments").with(financialAdmin()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(enrollment(f,plan,null))))
-            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ENROLLMENT_PAYMENT_REQUIRED"));
-        enroll(f,plan,"50");
+        enroll(f,plan);batch(f,"50","again");
         mvc.perform(get(f.studentBase()+"/financial-summary").with(financialAdmin())).andExpect(jsonPath("$.totals[0].net").value(300))
             .andExpect(jsonPath("$.totals[0].paid").value(75)).andExpect(jsonPath("$.totals[0].remaining").value(225));
     }
     @Test void aChargeCancelledByHandStaysClosedWhenTheStudentEnrollsAgain() throws Exception {
-        var f=fixture();var plan=plan(f,deferred(false));String enrollment=id(enroll(f,plan,null),"$.id");
+        var f=fixture();var plan=plan(f,deferred(false));String enrollment=id(enroll(f,plan),"$.id");
         adjustment(f,charge(f),"manual",Map.of("kind","CANCEL","reason","Bourse complète")).andExpect(status().isOk());
-        cancel(f,enrollment,"cancel");enroll(f,plan,null);
+        cancel(f,enrollment,"cancel");enroll(f,plan);
         charges(f).andExpect(jsonPath("$[0].amount").value(0)).andExpect(jsonPath("$[0].closedByCancellation").value(false));
     }
     @Test void overdueAmountNextDueDateAndReversalsAreExposedPerCharge() throws Exception {
-        var f=fixture();var plan=plan(f,depositPlan());String payment=id(enroll(f,plan,"75"),"$.payments[0].id");String charge=charge(f);
+        var f=fixture();var plan=plan(f,depositPlan());String payment=enrollAndPay(f,plan,"75");String charge=charge(f);
         adjustment(f,charge,"plan",Map.of("kind","RESCHEDULE","reason","Accord","installments",List.of(
             Map.of("label","Passée","amount",25,"dueOn","2026-11-01","graceDays",0),Map.of("label","Future","amount",200,"dueOn","2027-03-01","graceDays",0)))).andExpect(status().isOk());
         charges(f).andExpect(jsonPath("$[0].overdue").value(true)).andExpect(jsonPath("$[0].overdueBalance").value(25)).andExpect(jsonPath("$[0].balance").value(225))
@@ -303,7 +304,7 @@ class PaymentScheduleControllerTests {
         return mvc.perform(get(f.yearBase()+"/payments?"+query).with(admin("can_tuition_read")));
     }
     @Test void paymentHistoryIsFilteredTotalledAndPagedByTheServer() throws Exception {
-        var f=fixture();var plan=plan(f,depositPlan());String payment=id(enroll(f,plan,"75"),"$.payments[0].id");
+        var f=fixture();var plan=plan(f,depositPlan());String payment=enrollAndPay(f,plan,"75");
         batch(f,"25","a");batch(f,"50","b");reverse(f,payment,"30","part").andExpect(status().isCreated());
         String number=students.findByIdAndEstablishmentId(f.student(),f.school()).orElseThrow().studentNumber();
         LocalDate day=LocalDate.now(ZoneOffset.UTC);
@@ -319,7 +320,7 @@ class PaymentScheduleControllerTests {
         payments(f,"search=sched").andExpect(jsonPath("$.content[0].schoolClassName").value("Sixième")).andExpect(jsonPath("$.content[0].feeName").value("Annual tuition"))
             .andExpect(jsonPath("$.content[0].paymentMethodName").value("Espèces"));
         // Deux inscriptions la même année ne dupliquent pas les versements.
-        cancel(f,jdbc.queryForObject("SELECT id FROM enrollments WHERE student_id=?",UUID.class,f.student()).toString(),"cancel");enroll(f,plan,null);
+        cancel(f,jdbc.queryForObject("SELECT id FROM enrollments WHERE student_id=?",UUID.class,f.student()).toString(),"cancel");enroll(f,plan);
         payments(f,"schoolClassId="+f.classId()).andExpect(jsonPath("$.totalElements").value(3));
         for(String invalid:List.of("size=0","size=101","page=-1","from=x","from=2026-12-04&to=2026-12-01","search="+"a".repeat(101))) { payments(f,invalid).andExpect(status().isBadRequest()); }
         mvc.perform(get(f.yearBase()+"/payments").with(admin("can_payment_receipt_read"))).andExpect(status().isForbidden());
@@ -328,7 +329,7 @@ class PaymentScheduleControllerTests {
         mvc.perform(get(other.yearBase()+"/payments").with(admin("can_tuition_read"))).andExpect(jsonPath("$.totalElements").value(0));
     }
     @Test void overpaymentCreatesCreditWhichCanBeUsedAndRefundedWithoutDoubleCollection() throws Exception {
-        var f=fixture();var plan=plan(f,deferred(false));enroll(f,plan,null);
+        var f=fixture();var plan=plan(f,deferred(false));enroll(f,plan);
         Map<String,Object> request=new LinkedHashMap<>(batchRequest("350"));request.put("acceptOverpayment",true);
         mvc.perform(post(f.studentBase()+"/payment-batches").with(financialAdmin()).header("Idempotency-Key","overpay").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request)))
             .andExpect(status().isCreated()).andExpect(jsonPath("$.appliedAmount").value(300)).andExpect(jsonPath("$.creditedAmount").value(50));
@@ -343,7 +344,7 @@ class PaymentScheduleControllerTests {
             .andExpect(jsonPath("$.totals[0].credit").value(0)).andExpect(jsonPath("$.totals[0].remaining").value(0));
     }
     @Test void newerPlanVersionDoesNotChangeAnExistingStudentSchedule() throws Exception {
-        var f=fixture();String original=plan(f,depositPlan());enroll(f,original,"75");String replacement=plan(f,deferred(false),original);
+        var f=fixture();String original=plan(f,depositPlan());enrollAndPay(f,original,"75");String replacement=plan(f,deferred(false),original);
         assertNotEquals(original,replacement);
         mvc.perform(get(f.studentBase()+"/financial-summary").with(financialAdmin())).andExpect(status().isOk())
             .andExpect(jsonPath("$.schedules[0].schedule.planId").value(original)).andExpect(jsonPath("$.schedules[0].installments",hasSize(4)));
@@ -353,7 +354,7 @@ class PaymentScheduleControllerTests {
             .andExpect(status().isOk()).andExpect(jsonPath("$.fees[0].selectedPlanId").value(replacement));
     }
     @Test void simultaneousPaymentsCannotPayTheSameBalanceTwice() throws Exception {
-        var f=fixture();var plan=plan(f,deferred(false));enroll(f,plan,null);
+        var f=fixture();var plan=plan(f,deferred(false));enroll(f,plan);
         String body=json.writeValueAsString(batchRequest("200"));
         var start=new CountDownLatch(1);
         try(var executor=Executors.newFixedThreadPool(2)) {
@@ -370,7 +371,7 @@ class PaymentScheduleControllerTests {
         mvc.perform(get(f.studentBase()+"/financial-summary").with(financialAdmin())).andExpect(status().isOk()).andExpect(jsonPath("$.totals[0].remaining").value(100));
     }
     @Test void tenantScopeAndPermissionsProtectPlansSummariesAndReversals() throws Exception {
-        var f=fixture();var other=fixture();var plan=plan(f,deferred(false));enroll(f,plan,null);
+        var f=fixture();var other=fixture();var plan=plan(f,deferred(false));enroll(f,plan);
         String payment=id(batch(f,"100","p"),"$.payments[0].id");
         mvc.perform(get(other.yearBase()+"/students/"+f.student()+"/financial-summary").with(financialAdmin())).andExpect(status().isNotFound());
         mvc.perform(post(other.yearBase()+"/payments/"+payment+"/reversals").with(financialAdmin()).header("Idempotency-Key","foreign").contentType(MediaType.APPLICATION_JSON)
@@ -379,7 +380,7 @@ class PaymentScheduleControllerTests {
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM tuition_payment_reversals WHERE establishment_id=?",Integer.class,other.school()));
     }
     @Test void receiptRemainsIdenticalAfterDiscountCancellationAndRefund() throws Exception {
-        var f=fixture();var plan=plan(f,deferred(false));enroll(f,plan,null);
+        var f=fixture();var plan=plan(f,deferred(false));enroll(f,plan);
         String payment=id(batch(f,"100","first"),"$.payments[0].id");
         String url=f.yearBase()+"/payments/"+payment+"/receipt";
         String original=mvc.perform(get(url).with(financialAdmin())).andExpect(status().isOk()).andExpect(jsonPath("$.chargeAmount").value(300))
@@ -392,7 +393,7 @@ class PaymentScheduleControllerTests {
         assertEquals(original.replaceAll("\"reversedAmount\":[0-9.]+",""),after.replaceAll("\"reversedAmount\":[0-9.]+",""));
     }
     @Test void legacyPaymentRouteSupportsAnOptionalIdempotencyKey() throws Exception {
-        var f=fixture();var plan=plan(f,deferred(false));enroll(f,plan,null);
+        var f=fixture();var plan=plan(f,deferred(false));enroll(f,plan);
         String url=f.studentBase()+"/tuition-fees/"+charge(f)+"/payments";
         String body="{\"amount\":100,\"paymentMethodCode\":\"CASH\"}";
         String original=mvc.perform(post(url).with(financialAdmin()).header("Idempotency-Key","single").contentType(MediaType.APPLICATION_JSON).content(body))
@@ -406,7 +407,7 @@ class PaymentScheduleControllerTests {
         var f=fixture();
         var terms=new PaymentPlanTerms(Mode.DEFERRED,ChargeMode.ANNUAL,null,null,false,null,null,false,false,
             List.of(new Item("Solde",null,fixed("2026-11-25"),false,5)),null,null,null,null,null,5);
-        var plan=plan(f,terms);enroll(f,plan,null);batch(f,"50","part");
+        var plan=plan(f,terms);enroll(f,plan);batch(f,"50","part");
         mvc.perform(get(f.yearBase()+"/payment-installments").with(financialAdmin()).param("status","PARTIALLY_PAID").param("overdueOnly","true"))
             .andExpect(status().isOk()).andExpect(jsonPath("$",hasSize(1))).andExpect(jsonPath("$[0].status").value("PARTIALLY_PAID"))
             .andExpect(jsonPath("$[0].overdue").value(true)).andExpect(jsonPath("$[0].remaining").value(250));
@@ -426,7 +427,7 @@ class PaymentScheduleControllerTests {
     @Test void gracePreventsPrematureOverdueStatusAndDeferralIsAudited() throws Exception {
         var f=fixture();var terms=new PaymentPlanTerms(Mode.DEFERRED,ChargeMode.ANNUAL,null,null,false,null,null,false,false,
             List.of(new Item("Solde",null,fixed("2026-12-01"),false,5)),null,null,null,null,null,5);
-        var plan=plan(f,terms);enroll(f,plan,null);
+        var plan=plan(f,terms);enroll(f,plan);
         mvc.perform(get(f.yearBase()+"/payment-installments").with(financialAdmin()).param("overdueOnly","true"))
             .andExpect(status().isOk()).andExpect(jsonPath("$",hasSize(0)));
         String charge=charge(f);String installment=id(summary(f),"$.schedules[0].installments[0].installment.id");
@@ -435,16 +436,6 @@ class PaymentScheduleControllerTests {
             .andExpect(jsonPath("$.installments[0].installment.graceEndsOn").value("2027-01-30"));
         mvc.perform(get(f.studentBase()+"/payment-schedules/"+charge+"/events").with(financialAdmin())).andExpect(status().isOk())
             .andExpect(jsonPath("$.events[?(@.kind == 'DEFER')].reason",contains("Délai supplémentaire")));
-    }
-
-    @Test void enrollmentPaymentSettlesMandatoryDepositEvenWhenItsDateFollowsOtherInstallments() throws Exception {
-        var f=fixture();var original=depositPlan();
-        var terms=new PaymentPlanTerms(original.mode(),original.chargeMode(),original.deposit(),fixed("2027-05-01"),true,
-            original.minimumAtEnrollment(),original.maximumDeferred(),false,false,original.installments(),null,null,null,null,null,0);
-        String plan=plan(f,terms);enroll(f,plan,"75");
-        mvc.perform(get(f.studentBase()+"/financial-summary").with(financialAdmin())).andExpect(status().isOk())
-            .andExpect(jsonPath("$.schedules[0].installments[?(@.installment.deposit == true)].status",contains("PAID")))
-            .andExpect(jsonPath("$.schedules[0].installments[?(@.installment.deposit == false)].installment.paid",everyItem(is(0))));
     }
 
     @Test void previewPreservesAnExistingPrepaidScheduleAndRejectsReplacingItsRules() throws Exception {
@@ -457,7 +448,7 @@ class PaymentScheduleControllerTests {
             .content(json.writeValueAsString(Map.of("studentId",f.student(),"schoolClassId",f.classId()))))
             .andExpect(status().isOk()).andExpect(jsonPath("$.fees[0].locked").value(true))
             .andExpect(jsonPath("$.fees[0].calculation.requiredAtEnrollment").value(300));
-        mvc.perform(post(f.yearBase()+"/enrollments").with(financialAdmin()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(enrollment(f,plan,null))))
+        mvc.perform(post(f.yearBase()+"/enrollments").with(financialAdmin()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(enrollment(f,plan))))
             .andExpect(status().isConflict());
         assertEquals(new BigDecimal("100.00"),fees.sumPayments(charge.id()));
     }

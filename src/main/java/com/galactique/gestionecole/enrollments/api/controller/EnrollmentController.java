@@ -24,7 +24,7 @@ import com.galactique.gestionecole.enrollments.api.dto.EnrollmentCreationRespons
 import com.galactique.gestionecole.enrollments.api.dto.EnrollmentResponse;
 import com.galactique.gestionecole.enrollments.application.CreateEnrollmentCommand;
 import com.galactique.gestionecole.enrollments.application.EnrollmentApplicationService;
-import com.galactique.gestionecole.enrollments.application.EnrollmentPaymentInput;
+import com.galactique.gestionecole.enrollments.application.EnrollmentPaymentNotAllowedException;
 import com.galactique.gestionecole.enrollments.application.EnrollmentPaymentStatus;
 
 import jakarta.validation.Valid;
@@ -53,17 +53,15 @@ public class EnrollmentController {
 	/** Inscrit un élève dans une classe pour l’année scolaire indiquée. */
 	@PostMapping
 	@PreAuthorize("hasAuthority('can_enrollment_create') and "
-		+ "(#request.payments() == null or #request.payments().isEmpty() or hasAuthority('can_payment_record')) and "
 		+ "(!#request.requiresFinancialOverride() or hasAuthority('can_payment_schedule_override'))")
 	@ResponseStatus(HttpStatus.CREATED)
 	public EnrollmentCreationResponse createEnrollment(@PathVariable UUID establishmentId,
 		@PathVariable UUID academicYearId, @Valid @RequestBody CreateEnrollmentRequest request,
 		Authentication authentication) {
-		List<EnrollmentPaymentInput> payments = request.payments() == null ? List.of() : request.payments().stream()
-			.map(payment -> new EnrollmentPaymentInput(payment.feeId(), payment.amount(), payment.paymentMethodCode(), payment.reference(), payment.description())).toList();
+		if (request.payments() != null && !request.payments().isEmpty()) { throw new EnrollmentPaymentNotAllowedException(); }
 		return EnrollmentCreationResponse.from(enrollmentApplicationService.create(establishmentId, academicYearId,
 			new CreateEnrollmentCommand(request.studentId(), request.schoolClassId(), request.classroomId(),
-				Boolean.TRUE.equals(request.acceptAdvance()), payments, request.financialSelections() == null ? List.of() :
+				request.financialSelections() == null ? List.of() :
 				request.financialSelections().stream().map(com.galactique.gestionecole.enrollments.api.dto.EnrollmentFinancialSelectionRequest::toCommand).toList()), toActor(authentication)));
 	}
 

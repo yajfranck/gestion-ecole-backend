@@ -325,10 +325,11 @@ class AdmissionTests {
 	}
 
 	@Test
-	void aRegistrationFeeIsPaidByEnrollingTheStudentBeforeTheParentJoins() throws Exception {
+	void aRegistrationFeeIsCollectedOnceTheStudentIsEnrolledBeforeTheParentJoins() throws Exception {
 		School school = openSchool();
 		String staff = staff(school);
-		UUID fee = fee(school, feeType(school, DefaultTuitionFeeType.REGISTRATION), "Inscription", "50000", null);
+		UUID type = feeType(school, DefaultTuitionFeeType.REGISTRATION);
+		UUID fee = fee(school, type, "Inscription", "50000", null);
 		// Un frais d'une autre classe ne concerne pas l'enfant.
 		fee(school, feeType(school, DefaultTuitionFeeType.PRE_REGISTRATION), "Préinscription", "1000", world.schoolClass(school, "OTHER"));
 		String request = submitted(school, parent());
@@ -336,8 +337,10 @@ class AdmissionTests {
 			.andExpect(jsonPath("$.request.status").value("AWAITING_PAYMENT")).andExpect(jsonPath("$.requiredFees[0].name").value("Inscription"))
 			.andExpect(jsonPath("$.requiredFees[0].enrollmentRequired").value(true)));
 		String student = JsonPath.read(accepted, "$.request.studentId");
-		send(post(school.yearUrl() + "/enrollments"), staff, "{\"studentId\":\"" + student + "\",\"schoolClassId\":\"" + school.classId()
-			+ "\",\"payments\":[{\"feeId\":\"" + fee + "\",\"amount\":50000,\"paymentMethodCode\":\"CASH\"}]}").andExpect(status().isCreated());
+		send(post(school.yearUrl() + "/enrollments"), staff, "{\"studentId\":\"" + student + "\",\"schoolClassId\":\"" + school.classId() + "\"}")
+			.andExpect(status().isCreated());
+		awaitStatus(request, "AWAITING_PAYMENT");
+		pay(school, UUID.fromString(student), type, fee, "50000", staff).andExpect(status().isCreated()).andExpect(jsonPath("$.balance").value(0));
 		awaitStatus(request, "INVITED");
 	}
 

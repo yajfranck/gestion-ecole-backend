@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.galactique.gestionecole.employees.application.EmployeeActor;
+import com.galactique.gestionecole.tuition.api.dto.AddTuitionFeeClassesRequest;
 import com.galactique.gestionecole.tuition.api.dto.ApplyTuitionFeeRequest;
 import com.galactique.gestionecole.tuition.api.dto.ApplyTuitionFeeResponse;
 import com.galactique.gestionecole.tuition.api.dto.CreateTuitionFeeRequest;
@@ -110,6 +111,16 @@ public class TuitionController {
 			new CreateTuitionFeeCommand(request.name(), request.amount(), request.currency(), request.dueDate(),
 				request.feeTypeId(), request.schoolClassId(), request.studentId(), request.schoolClassIds(), request.paymentTerms(), request.description(),
 				request.deferralApprovalReason()), toActor(authentication)));
+	}
+
+	/** Étend un frais de classes à d’autres classes et facture aussitôt leurs élèves inscrits. */
+	@PostMapping("/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/{feeId}/classes")
+	@PreAuthorize("hasAuthority('can_tuition_create') and (#request.deferralApprovalReason() == null"
+		+ " or hasAuthority('can_payment_schedule_override'))")
+	public FeeCreationResponse addFeeClasses(@PathVariable UUID establishmentId, @PathVariable UUID academicYearId,
+		@PathVariable UUID feeId, @Valid @RequestBody AddTuitionFeeClassesRequest request, Authentication authentication) {
+		return FeeCreationResponse.from(tuitionApplicationService.addFeeClasses(establishmentId, academicYearId, feeId,
+			request.schoolClassIds(), request.deferralApprovalReason(), toActor(authentication)));
 	}
 
 	@PostMapping("/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/{feeId}/apply")

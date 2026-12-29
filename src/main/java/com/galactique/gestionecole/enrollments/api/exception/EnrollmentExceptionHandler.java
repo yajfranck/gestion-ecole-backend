@@ -14,7 +14,7 @@ import com.galactique.gestionecole.enrollments.application.EnrollmentClassroomCa
 import com.galactique.gestionecole.enrollments.application.EnrollmentConflictException;
 import com.galactique.gestionecole.enrollments.application.EnrollmentNotFoundException;
 import com.galactique.gestionecole.enrollments.application.EnrollmentPaymentConflictException;
-import com.galactique.gestionecole.enrollments.application.EnrollmentPaymentRequiredException;
+import com.galactique.gestionecole.enrollments.application.EnrollmentPaymentNotAllowedException;
 import com.galactique.gestionecole.enrollments.application.EnrollmentPaymentValidationException;
 import com.galactique.gestionecole.students.application.StudentReintegrationRequiredException;
 
@@ -56,17 +56,16 @@ public class EnrollmentExceptionHandler {
 		return problem(HttpStatus.BAD_REQUEST, "Invalid enrollment data; select classroomId when the class has multiple or no active classrooms");
 	}
 
-	@ExceptionHandler(EnrollmentPaymentRequiredException.class)
-	ResponseEntity<ProblemDetail> handlePaymentRequired(EnrollmentPaymentRequiredException exception) {
-		var detail = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
-		detail.setProperty("code", "ENROLLMENT_PAYMENT_REQUIRED");
-		detail.setProperty("unpaidFeeIds", exception.feeIds());
-		return ResponseEntity.status(HttpStatus.CONFLICT).body(detail);
+	@ExceptionHandler(EnrollmentPaymentNotAllowedException.class)
+	ResponseEntity<ProblemDetail> handlePaymentNotAllowed(EnrollmentPaymentNotAllowedException exception) {
+		var detail = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, exception.getMessage());
+		detail.setProperty("code", "ENROLLMENT_PAYMENT_NOT_ALLOWED");
+		return ResponseEntity.badRequest().body(detail);
 	}
 
 	@ExceptionHandler(EnrollmentPaymentConflictException.class)
 	ResponseEntity<ProblemDetail> handlePaymentConflict() {
-		return problem(HttpStatus.CONFLICT, "Payment exceeds the outstanding balance or conflicts with an existing payment");
+		return problem(HttpStatus.CONFLICT, "The payment terms conflict with an existing payment or schedule");
 	}
 
 	@ExceptionHandler(EnrollmentPaymentValidationException.class)

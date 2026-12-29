@@ -36,7 +36,8 @@ public class PaymentScheduleController {
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAuthority('can_payment_plan_create')")
     public PaymentPlanResponse create(@PathVariable UUID establishmentId,@Valid @RequestBody CreatePaymentPlanRequest r,Authentication auth) {
-        return PaymentPlanResponse.from(service.createPlan(establishmentId,r.toCommand(),actor(auth)));
+        boolean mayExtendFee=auth.getAuthorities().stream().anyMatch(a->"can_tuition_create".equals(a.getAuthority()));
+        return PaymentPlanResponse.from(service.createPlan(establishmentId,r.toCommand(),mayExtendFee,actor(auth)));
     }
     @DeleteMapping(SCHOOL+"/payment-plans/{planId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)

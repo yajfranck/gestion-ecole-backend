@@ -112,9 +112,7 @@ class SchoolYearRolloverControllerTests {
 		assertEquals(before, ledger(f.school()));
 		assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM school_year_rollover_classrooms WHERE source_id=?", Integer.class, unselected.id()));
 		var newStudent = students.save(f.school(), "Next", "Student");
-		enroll(f, newStudent.id(), existingClass.id(), existingRoom.id(), "").andExpect(status().isConflict());
-		enroll(f, newStudent.id(), existingClass.id(), existingRoom.id(), ",\"acceptAdvance\":true,\"payments\":[{\"feeId\":\""
-			+ copiedClassFee.id() + "\",\"amount\":10,\"paymentMethodCode\":\"CASH\"}]").andExpect(status().isCreated());
+		enroll(f, newStudent.id(), existingClass.id(), existingRoom.id(), "").andExpect(status().isCreated());
 		assertEquals(2, tuition.findChargesForStudentAndYear(f.school(), newStudent.id(), f.targetYear()).size());
 		assertEquals(1, tuition.findChargesForStudentAndYear(f.school(), formerStudent.id(), f.sourceYear()).size());
 		assertEquals(0, tuition.findChargesForStudentAndYear(f.school(), existingStudent.id(), f.targetYear()).size());

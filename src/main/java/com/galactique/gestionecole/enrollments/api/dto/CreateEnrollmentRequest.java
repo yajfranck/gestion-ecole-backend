@@ -7,8 +7,9 @@ import jakarta.validation.constraints.Size;
 
 import jakarta.validation.constraints.NotNull;
 
+/** @param payments conservé pour refuser explicitement un client qui croirait encore encaisser à l'inscription */
 public record CreateEnrollmentRequest(@NotNull UUID studentId, @NotNull UUID schoolClassId, UUID classroomId,
-	Boolean acceptAdvance, @Size(max = 100) List<@NotNull @Valid EnrollmentPaymentRequest> payments,
+	List<Object> payments,
 	@Size(max = 100) List<@NotNull @Valid EnrollmentFinancialSelectionRequest> financialSelections) {
 	public boolean requiresFinancialOverride() {
 		return financialSelections != null && financialSelections.stream().anyMatch(EnrollmentFinancialSelectionRequest::requiresOverride);

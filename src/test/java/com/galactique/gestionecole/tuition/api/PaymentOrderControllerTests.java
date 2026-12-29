@@ -168,20 +168,16 @@ class PaymentOrderControllerTests {
         mvc.perform(post(other.studentBase()+"/tuition-fees/"+f.first().id()+"/payments").with(admin()).contentType(MediaType.APPLICATION_JSON).content("{\"amount\":10,\"paymentMethodCode\":\"CASH\"}")).andExpect(status().isNotFound());
         mvc.perform(get(f.studentBase().replace(f.year().toString(),other.year().toString())+"/tuition-fees").with(admin())).andExpect(status().isNotFound());
     }
-    @Test void enrollmentSortsItsPaymentsAndRollsBackWhenPrerequisitesRemainPartiallyPaid() throws Exception {
+    @Test void enrollmentIgnoresTheOrderWhichOnlyAppliesAtCollection() throws Exception {
         var f=fixture();configure(f,true,"FULL_PAYMENT",true);
         var schoolClass=catalog.createClass(f.school(),new com.galactique.gestionecole.schoolclasses.application.CreateSchoolClassCommand("6","Sixième",null),ACTOR);
-        var room=catalog.createClassroom(f.school(),f.year(),schoolClass.id(),"A","Sixième A",40,ACTOR);
-        var body=new HashMap<String,Object>();body.put("studentId",f.student());body.put("schoolClassId",schoolClass.id());body.put("classroomId",room.id());body.put("acceptAdvance",true);
-        body.put("payments",List.of(Map.of("feeId",f.last().feeId(),"amount",10,"paymentMethodCode","CASH"),Map.of("feeId",f.first().feeId(),"amount",10,"paymentMethodCode","CASH")));
-        var url=f.base()+"/school-years/"+f.year()+"/enrollments";
-        mvc.perform(post(url).with(admin()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body)))
-            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PAYMENT_ORDER_BLOCKED"));
-        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM enrollments WHERE student_id=?",Integer.class,f.student()));
+        catalog.createClassroom(f.school(),f.year(),schoolClass.id(),"A","Sixième A",40,ACTOR);
+        mvc.perform(post(f.base()+"/school-years/"+f.year()+"/enrollments").with(admin()).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsString(Map.of("studentId",f.student(),"schoolClassId",schoolClass.id())))).andExpect(status().isCreated());
         assertEquals(0,fees.sumPayments(f.first().id()).signum());
-        body.put("payments",List.of(Map.of("feeId",f.last().feeId(),"amount",100,"paymentMethodCode","CASH"),Map.of("feeId",f.first().feeId(),"amount",100,"paymentMethodCode","CASH")));
-        mvc.perform(post(url).with(admin()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body))).andExpect(status().isCreated());
-        assertEquals(new BigDecimal("100.00"),fees.sumPayments(f.first().id()));assertEquals(new BigDecimal("100.00"),fees.sumPayments(f.last().id()));
+        pay(f,f.last(),"10",null).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PAYMENT_ORDER_BLOCKED"));
+        pay(f,f.first(),"100",null).andExpect(status().isCreated());
+        pay(f,f.last(),"100",null).andExpect(status().isCreated());
     }
     @Test void otherYearsAndUnassignedIndividualFeesNeverBlockThisStudent() throws Exception {
         var f=fixture();configure(f,true,"FULL_PAYMENT",true);pay(f,f.first(),"100",null).andExpect(status().isCreated());
@@ -193,16 +189,4 @@ class PaymentOrderControllerTests {
         var individualCharge=fees.saveCharge(individual,otherStudent);schedules.ensureLegacy(individualCharge,ACTOR.username());
         pay(f,f.last(),"10",null).andExpect(status().isCreated());
     }
-
-    @Test void disabledEnrollmentPreservesTheSubmittedPaymentAndReceiptOrder() throws Exception {
-        var f=fixture();
-        var schoolClass=catalog.createClass(f.school(),new com.galactique.gestionecole.schoolclasses.application.CreateSchoolClassCommand("6","Sixième",null),ACTOR);
-        var room=catalog.createClassroom(f.school(),f.year(),schoolClass.id(),"A","Sixième A",40,ACTOR);
-        var body=Map.of("studentId",f.student(),"schoolClassId",schoolClass.id(),"classroomId",room.id(),"payments",List.of(
-            Map.of("feeId",f.last().feeId(),"amount",100,"paymentMethodCode","CASH"),Map.of("feeId",f.first().feeId(),"amount",100,"paymentMethodCode","CASH")));
-        mvc.perform(post(f.base()+"/school-years/"+f.year()+"/enrollments").with(admin()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body)))
-            .andExpect(status().isCreated()).andExpect(jsonPath("$.payments[0].feeId").value(f.last().feeId().toString()))
-            .andExpect(jsonPath("$.payments[1].feeId").value(f.first().feeId().toString()));
-    }
-
 }

@@ -133,14 +133,12 @@ class StudentDetailsAndReportsTests {
         mvc.perform(put(first.guardians()+"/"+id).with(admin()).contentType(MediaType.APPLICATION_JSON).content("{\"relationship\":\"UNKNOWN\"}"))
             .andExpect(status().isBadRequest());
     }
-    @Test void otherRequiresDescriptionOnSingleIdempotentBatchAndEnrollmentChannels() throws Exception {
+    @Test void otherRequiresDescriptionOnSingleIdempotentAndBatchChannels() throws Exception {
         var f=fixture();
         pay(f,"OTHER",null,null).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PAYMENT_DESCRIPTION_REQUIRED"));
         pay(f,"OTHER","   ","key").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PAYMENT_DESCRIPTION_REQUIRED"));
         mvc.perform(post(f.studentBase()+"/payment-batches").with(admin()).header("Idempotency-Key","batch").contentType(MediaType.APPLICATION_JSON)
             .content("{\"amount\":10,\"currency\":\"USD\",\"paymentMethodCode\":\"OTHER\"}"))
-            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PAYMENT_DESCRIPTION_REQUIRED"));
-        mvc.perform(post(f.yearBase()+"/enrollments").with(admin()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("studentId",f.student().id(),"schoolClassId",f.classId(),"classroomId",f.room(),"acceptAdvance",true,"payments",List.of(Map.of("feeId",f.charge().feeId(),"amount",10,"paymentMethodCode","OTHER"))))))
             .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PAYMENT_DESCRIPTION_REQUIRED"));
         assertEquals(0,fees.sumPayments(f.charge().id()).signum());
         var paid=pay(f,"OTHER"," Chèque banque X ","valid").andExpect(status().isCreated()).andExpect(jsonPath("$.description").value("Chèque banque X")).andReturn();
@@ -151,7 +149,8 @@ class StudentDetailsAndReportsTests {
         mvc.perform(post(f.studentBase()+"/payment-batches").with(admin()).header("Idempotency-Key","valid-batch").contentType(MediaType.APPLICATION_JSON)
             .content("{\"amount\":10,\"currency\":\"USD\",\"paymentMethodCode\":\"OTHER\",\"description\":\"Compensation\"}"))
             .andExpect(status().isCreated()).andExpect(jsonPath("$.payments[0].description").value("Compensation"));
-        mvc.perform(post(f.yearBase()+"/enrollments").with(admin()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("studentId",f.student().id(),"schoolClassId",f.classId(),"classroomId",f.room(),"payments",List.of(Map.of("feeId",f.charge().feeId(),"amount",30,"paymentMethodCode","OTHER","description","Chèque numéro 2"))))))
+        mvc.perform(post(f.studentBase()+"/payment-batches").with(admin()).header("Idempotency-Key","second-batch").contentType(MediaType.APPLICATION_JSON)
+            .content("{\"amount\":30,\"currency\":\"USD\",\"paymentMethodCode\":\"OTHER\",\"description\":\"Chèque numéro 2\"}"))
             .andExpect(status().isCreated()).andExpect(jsonPath("$.payments[0].description").value("Chèque numéro 2"));
         assertEquals(new BigDecimal("100.00"),fees.sumPayments(f.charge().id()));
     }

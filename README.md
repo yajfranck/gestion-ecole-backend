@@ -344,7 +344,7 @@ docker compose logs --tail 50 caddy
 
 - Compose fusionne `docker-compose.override.yml` automatiquement : les scripts de déploiement en tiennent compte. `SITE_HOST` doit donc rester dans le `.env`.
 - Le volume `caddy_data` contient les certificats : ne pas le supprimer.
-- Changement de domaine : modifier ces cinq lignes du `.env`, relancer la commande `up`, puis régénérer l'application mobile avec la nouvelle `API_BASE_URL`.
+- Changement de domaine : modifier ces cinq lignes du `.env`, relancer la commande `up`, puis régénérer l'application mobile avec la nouvelle `API_BASE_URL` et `DOCUMENT_SITE_URLS` contenant la nouvelle et l'ancienne adresse du site, pour que les documents déjà imprimés restent vérifiables.
 - Retour en HTTP : `docker compose rm -sf caddy`, retirer `docker-compose.override.yml`, rétablir le `.env`, puis `docker compose up -d backend gestion-ecole-front`.
 
 ## 4. Périmètre fonctionnel
@@ -384,7 +384,7 @@ L’API des emplois du temps est exposée sous `/api/v1/establishments/{establis
 ### 4.3 Frais scolaires et encaissements
 
 - Catalogue de types de frais par établissement : chaque création d’année scolaire garantit, dans la même transaction, les six types système Préinscription, Inscription, Scolarité, Frais d’examen, Frais de dossier et Autres, sans les dupliquer entre années. Ces types ne sont ni modifiables ni supprimables. Les types personnalisés restent créables et renommables ; leur suppression logique est autorisée uniquement si aucune définition de frais ne les utilise, y compris dans une année archivée. Chaque frais est associé à un type actif.
-- Définition des frais par année, pour une ou plusieurs classes simultanément, ou pour un élève. Un même frais peut cibler plusieurs classes avec un montant et une échéance communs.
+- Définition des frais par année, pour une ou plusieurs classes simultanément, ou pour un élève. Un même frais peut cibler plusieurs classes avec un montant et une échéance communs. Des classes peuvent être ajoutées ensuite à un frais de classes, directement ou en les cochant dans le modèle de paiement lié à ce frais : leurs élèves inscrits sont facturés aussitôt, sans modifier les créances existantes.
 - Création intégrée d’un frais et de ses règles de règlement via `paymentTerms` : tarif, périmètre, version par défaut et échéanciers des inscrits sont enregistrés atomiquement. Le droit `can_payment_plan_create` est requis en plus de `can_tuition_create` lorsque des règles sont fournies.
 - Modalités de paiement versionnées par type de frais, avec spécialisations par grille, année, classe et nouvelle inscription/réinscription. Paiement intégral, acompte, tranches fixes/pourcentages, report et périodicité ; prévisualisation puis échéancier individuel figé à l’inscription.
 - Modèles de paiement : nombre de tranches et délais, versement inférieur au montant attendu accepté, soumis à dérogation ou refusé, remise proposée, classes et élèves concernés. Le plus précis s’applique : élève nommé, frais, année, classe, type d’inscription.

@@ -132,7 +132,7 @@ class TuitionBatchTests {
 		create(school, type, "Scolarité", List.of(), depositTerms());
 		UUID enrolledLater = world.student(school);
 		var enrollment = enrollments.findByEstablishmentIdAndAcademicYearIdAndStudentId(school.id(), school.yearId(), enrolledLater).orElseThrow();
-		enrollmentFees.applyFeesLeavingBalanceDue(enrollment, null, SchoolWorld.PLATFORM);
+		enrollmentFees.applyFees(enrollment, List.of(), null, SchoolWorld.PLATFORM);
 
 		assertEquals(row(enrolledLater, "legacy, gross_amount, discount_amount, minimum_at_enrollment, terms_snapshot, lifecycle, plan_id, created_by", "student_payment_schedules"),
 			row(grouped, "legacy, gross_amount, discount_amount, minimum_at_enrollment, terms_snapshot, lifecycle, plan_id, created_by", "student_payment_schedules"));
