@@ -23,7 +23,7 @@ Ce document décrit la cible. Une fonctionnalité citée plus bas n'est donc pas
 | Justification d'absence, clôture de caisse, QR code de vérification des documents | Implémenté |
 | SMS (Orange) et connexion des parents par SMS | Implémenté ; inactif sans compte Orange SMS |
 | Paiement des frais par Orange Money et MTN MoMo (Notch Pay, un compte par école) | Implémenté ; inactif sans `ONLINE_PAYMENT_ENCRYPTION_KEY` et la clé de l'école |
-| Appel et saisie des notes hors ligne (web) | Implémenté ; la page doit avoir été ouverte avant la coupure |
+| Appel et saisie des notes hors ligne (web et mobile) | Implémenté ; la page ou la salle doit avoir été ouverte avant la coupure |
 | Interface en anglais (web et mobile) | Implémenté ; PDF, SMS et messages du serveur en français |
 
 ## 1. Vision du produit
@@ -555,7 +555,7 @@ flowchart TB
 |---|---|---|
 | API backend | Java 21 + Spring Boot 4.1.x | API REST, règles métier, sécurité, traitements |
 | Interface équipe | Angular | Administration, direction, secrétariat, comptabilité, enseignants |
-| Application mobile | Flutter | Parents et élèves ; notifications et consultation mobile |
+| Application mobile | Flutter | Parents et élèves ; notifications et consultation mobile ; appel et notes pour le personnel autorisé |
 | Base relationnelle | PostgreSQL | Données métier, transactions et isolation des tenants |
 | Migrations | Flyway | Évolution versionnée du schéma |
 | Authentification | OIDC / OAuth 2.0, fournisseur compatible | Connexion, émission et validation des jetons |
