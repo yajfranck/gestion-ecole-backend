@@ -50,6 +50,15 @@ public class JpaEnrollmentRepositoryAdapter implements EnrollmentRepository {
 
 	@Override
 	@Transactional
+	public Enrollment updateRepeating(Enrollment enrollment, Boolean repeating) {
+		var entity = jpaRepository.findByIdAndEstablishmentIdAndAcademicYearId(enrollment.id(),
+			enrollment.establishmentId(), enrollment.academicYearId()).orElseThrow();
+		entity.changeRepeating(repeating);
+		return jpaRepository.saveAndFlush(entity).toDomain();
+	}
+
+	@Override
+	@Transactional
 	public List<Enrollment> findActiveForUpdateByStudentIds(UUID establishmentId, UUID academicYearId,
 		List<UUID> studentIds) {
 		if (studentIds.isEmpty()) {

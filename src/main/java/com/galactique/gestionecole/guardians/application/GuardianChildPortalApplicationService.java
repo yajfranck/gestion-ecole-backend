@@ -36,6 +36,12 @@ import com.galactique.gestionecole.schoolclasses.application.SchoolCatalogNotFou
 import com.galactique.gestionecole.schoolclasses.domain.AcademicYear;
 import com.galactique.gestionecole.schoolclasses.domain.SchoolClass;
 import com.galactique.gestionecole.students.domain.Student;
+import com.galactique.gestionecole.timetables.application.GuardianTimetable;
+import com.galactique.gestionecole.timetables.application.TimetableAccessDeniedException;
+import com.galactique.gestionecole.timetables.application.TimetableApplicationService;
+import com.galactique.gestionecole.timetables.application.TimetableNotFoundException;
+import com.galactique.gestionecole.timetables.application.TimetableValidationException;
+import com.galactique.gestionecole.tuition.application.PaymentReceiptPdfService;
 import com.galactique.gestionecole.tuition.application.TuitionApplicationService.ChargeBalance;
 import com.galactique.gestionecole.tuition.application.TuitionApplicationService;
 import com.galactique.gestionecole.tuition.application.TuitionNotFoundException;
@@ -53,6 +59,8 @@ public class GuardianChildPortalApplicationService {
 	private final AttendanceApplicationService attendanceApplicationService;
 	private final LearningContentApplicationService learningContentApplicationService;
 	private final LicenseApplicationService licenseApplicationService;
+	private final TimetableApplicationService timetableApplicationService;
+	private final PaymentReceiptPdfService paymentReceiptPdfService;
 
 	public GuardianChildPortalApplicationService(GuardianApplicationService guardianApplicationService,
 		EstablishmentRepository establishmentRepository,
@@ -62,7 +70,8 @@ public class GuardianChildPortalApplicationService {
 		TuitionApplicationService tuitionApplicationService,
 		AttendanceApplicationService attendanceApplicationService,
 		LearningContentApplicationService learningContentApplicationService,
-		LicenseApplicationService licenseApplicationService) {
+		LicenseApplicationService licenseApplicationService, TimetableApplicationService timetableApplicationService,
+		PaymentReceiptPdfService paymentReceiptPdfService) {
 		this.guardianApplicationService = guardianApplicationService;
 		this.establishmentRepository = establishmentRepository;
 		this.schoolCalendarApplicationService = schoolCalendarApplicationService;
@@ -72,6 +81,8 @@ public class GuardianChildPortalApplicationService {
 		this.attendanceApplicationService = attendanceApplicationService;
 		this.learningContentApplicationService = learningContentApplicationService;
 		this.licenseApplicationService = licenseApplicationService;
+		this.timetableApplicationService = timetableApplicationService;
+		this.paymentReceiptPdfService = paymentReceiptPdfService;
 	}
 	@Transactional(readOnly = true)
 	public ChildSummary findSummary(String username, UUID establishmentId, UUID studentId, UUID academicYearId) {
@@ -209,6 +220,43 @@ public class GuardianChildPortalApplicationService {
 		var enrollment = findActiveEnrollment(student.establishmentId(), academicYearId, studentId);
 		return learningContentApplicationService.downloadForGuardian(student.establishmentId(),
 			academicYearId, enrollment.schoolClassId(), contentId, attachmentId);
+	}
+
+	/** Inscription de l'enfant pour l'année, après contrôle du lien tuteur et de l'accès au portail. */
+	@Transactional(readOnly = true)
+	public Enrollment requireEnrollment(String username, UUID establishmentId, UUID studentId, UUID academicYearId) {
+		findLinkedChild(username, establishmentId, studentId);
+		findYear(establishmentId, academicYearId);
+		return findEnrollment(establishmentId, academicYearId, studentId);
+	}
+
+	/** Semaine de cours de l'enfant ; {@code date} null désigne la semaine en cours. */
+	@Transactional(readOnly = true)
+	public GuardianTimetable findTimetable(String username, UUID establishmentId, UUID studentId, UUID academicYearId,
+		LocalDate date) {
+		findLinkedChild(username, establishmentId, studentId);
+		findYear(establishmentId, academicYearId);
+		Enrollment enrollment = findActiveEnrollment(establishmentId, academicYearId, studentId);
+		try {
+			return timetableApplicationService.weekForGuardian(establishmentId, academicYearId, enrollment.classroomId(), date);
+		} catch (TimetableNotFoundException exception) {
+			throw new GuardianNotFoundException();
+		} catch (TimetableAccessDeniedException exception) {
+			throw new GuardianAccessDeniedException();
+		} catch (TimetableValidationException exception) {
+			throw new GuardianPortalValidationException(exception.getMessage());
+		}
+	}
+
+	@Transactional(readOnly = true)
+	public PaymentReceiptPdfService.PdfReceipt downloadReceipt(String username, UUID establishmentId, UUID studentId,
+		UUID academicYearId, UUID paymentId) {
+		requireEnrollment(username, establishmentId, studentId, academicYearId);
+		try {
+			return paymentReceiptPdfService.generateForGuardian(establishmentId, studentId, academicYearId, paymentId);
+		} catch (TuitionNotFoundException exception) {
+			throw new GuardianNotFoundException();
+		}
 	}
 
 	private Student findLinkedChild(String username, UUID establishmentId, UUID studentId) {

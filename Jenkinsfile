@@ -76,8 +76,9 @@ pipeline {
                     fi
                     "$java_command" -version
                 '''
-                // Les tests sont exécutés séparément dans l’étape test.
-                sh 'sh mvnw --batch-mode --no-transfer-progress clean package -DskipTests'
+                // Les tests sont compilés et exécutés dans l’étape test : maven.test.skip évite
+                // de les compiler aussi ici, contrairement à skipTests. Le workspace est déjà vide.
+                sh 'sh mvnw --batch-mode --no-transfer-progress package -Dmaven.test.skip=true'
                 sh 'test -f target/gestion-ecole-*.jar'
                 stash name: 'backend', includes: 'Dockerfile,target/gestion-ecole-*.jar'
             }

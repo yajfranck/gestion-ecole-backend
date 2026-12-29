@@ -4,6 +4,8 @@ import java.time.Instant;
 import java.util.UUID;
 
 import jakarta.persistence.Column;
+import com.galactique.gestionecole.students.domain.StudentCivilStatus;
+import com.galactique.gestionecole.students.domain.StudentGender;
 import com.galactique.gestionecole.students.domain.StudentStatus;
 
 import jakarta.persistence.Entity;
@@ -49,6 +51,16 @@ public class StudentEntity {
     public String getHealthNotes() { return healthNotes; }
     public void setHealthNotes(String notes) { this.healthNotes=notes; }
 
+	@Enumerated(EnumType.STRING)
+	@Column(length = 10)
+	private StudentGender gender;
+
+	@Column(length = 150)
+	private String placeOfBirth;
+
+	@Column(length = 30)
+	private String nationalStudentNumber;
+
 	@Column(nullable = false, updatable = false)
 	private Instant createdAt;
 
@@ -92,6 +104,16 @@ public class StudentEntity {
 	public void updateProfile(String firstName, String lastName) {
 		this.firstName = firstName;
 		this.lastName = lastName;
+	}
+
+	public StudentCivilStatus getCivilStatus() {
+		return new StudentCivilStatus(gender, placeOfBirth, nationalStudentNumber);
+	}
+
+	public void setCivilStatus(StudentCivilStatus civilStatus) {
+		this.gender = civilStatus.gender();
+		this.placeOfBirth = civilStatus.placeOfBirth();
+		this.nationalStudentNumber = civilStatus.nationalStudentNumber();
 	}
 
 	public void archive() {

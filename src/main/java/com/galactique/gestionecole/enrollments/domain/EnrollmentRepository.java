@@ -12,6 +12,8 @@ public interface EnrollmentRepository {
 	java.util.Optional<Enrollment> findActiveForUpdate(UUID establishmentId, UUID academicYearId, UUID enrollmentId);
 	Enrollment updateClassroom(Enrollment enrollment, UUID classroomId);
 
+	Enrollment updateRepeating(Enrollment enrollment, Boolean repeating);
+
 	/** Verrouille, dans l'ordre des identifiants, les inscriptions actives de l'année pour ces élèves. */
 	List<Enrollment> findActiveForUpdateByStudentIds(UUID establishmentId, UUID academicYearId, List<UUID> studentIds);
 	Enrollment cancel(Enrollment enrollment, java.time.Instant at, String actor, String reason);

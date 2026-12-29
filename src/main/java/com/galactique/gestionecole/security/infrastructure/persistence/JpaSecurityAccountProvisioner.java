@@ -86,7 +86,8 @@ public class JpaSecurityAccountProvisioner implements SecurityAccountProvisioner
 			.orElseThrow(() -> new IllegalStateException("Required security role is missing: PARENT"));
 		UserAccountEntity account = new UserAccountEntity(
 			username.strip().toLowerCase(Locale.ROOT), passwordEncoder.encode(rawPassword), Set.of(parentRole));
-		return userAccountJpaRepository.save(account).getId();
+		// Écrit tout de suite : le numéro de connexion, inséré en JDBC, y fait référence.
+		return userAccountJpaRepository.saveAndFlush(account).getId();
 	}
 
 	@Override

@@ -18,8 +18,10 @@ class JasperEnrollmentCertificatePdfRendererTests {
 	private static EnrollmentCertificateDocument document(String name, LocalDate dateOfBirth, String classroom,
 		LocalDate issuedOn, String city, boolean issueMentionShown) {
 		return new EnrollmentCertificateDocument("École Démonstration", "DEMO", city, "2026-2027", LocalDate.of(2026, 9, 1),
-			LocalDate.of(2027, 6, 30), "Élodie", name, "STU-00000001", dateOfBirth, "Terminale C", classroom, issuedOn,
-			issueMentionShown, issueMentionShown ? "J.M.N." : null);
+			LocalDate.of(2027, 6, 30), "Élodie", name, "STU-00000001", dateOfBirth,
+			com.galactique.gestionecole.students.domain.StudentCivilStatus.UNKNOWN, "Terminale C", null, classroom, issuedOn,
+			issueMentionShown, issueMentionShown ? "J.M.N." : null,
+			com.galactique.gestionecole.documents.application.DocumentBranding.NONE);
 	}
 
 	private static String render(EnrollmentCertificateDocument document, String fileName) throws Exception {

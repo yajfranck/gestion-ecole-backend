@@ -27,7 +27,8 @@ class JasperPaymentReceiptPdfRendererTests {
             longText ? "N'DJAM ".repeat(14) : "N'DJAM", longText ? "Scolarité ".repeat(12) : "Scolarité - Trimestre 1",
             new BigDecimal("999999.00"), "XAF", LocalDate.of(2027, 1, 16), receivedAt);
         return new PaymentReceiptDocument(longText ? "École Démonstration ".repeat(10) : "École Démonstration", "DEMO", "2026-2027", ZoneId.of("Africa/Douala"),
-            new Receipt(payment, charge, payment.balanceAfterPayment(), new BigDecimal(reversed)));
+            new Receipt(payment, charge, payment.balanceAfterPayment(), new BigDecimal(reversed)),
+            com.galactique.gestionecole.documents.application.DocumentBranding.NONE);
     }
 
     @Test void rendersAnAccentedReceiptWithPersistedBalancesAndSchoolTimeZone() throws Exception {

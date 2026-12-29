@@ -60,13 +60,13 @@ class EstablishmentOnboardingControllerTests {
 		mockMvc.perform(post("/api/v1/establishments")
 			.with(platformAdmin())
 			.contentType(MediaType.APPLICATION_JSON)
-			.content("{\"code\":\"ONB-" + suffix + "\",\"name\":\"Onboarding School\",\"types\":[\"COLLEGE\",\"LYCEE\"],"
+			.content("{\"code\":\"ONB-" + suffix + "\",\"name\":\"Onboarding School\",\"types\":[\"PRIMAIRE\",\"COLLEGE\"],"
 				+ "\"administrator\":{\"employeeNumber\":\"ADMIN-" + suffix
 				+ "\",\"firstName\":\"School\",\"lastName\":\"Admin\","
 				+ "\"email\":\"school-admin-" + suffix + "@example.org\"}}"))
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.establishment.code").value(("ONB-" + suffix).toUpperCase()))
-			.andExpect(jsonPath("$.establishment.types", contains("COLLEGE", "LYCEE")))
+			.andExpect(jsonPath("$.establishment.types", contains("PRIMAIRE", "COLLEGE")))
 			.andExpect(jsonPath("$.administratorInvitation.status").value("INVITATION_SENT"));
 
 		mockMvc.perform(get("/api/v1/establishments").with(establishmentReader()))
@@ -128,10 +128,10 @@ class EstablishmentOnboardingControllerTests {
 
 		// La lecture par l'API exigerait une licence, attribuée séparément : on vérifie l'amorçage en base.
 		var seededClasses = schoolClasses.findAllByEstablishmentId(establishmentId);
-		assertEquals(List.of("3EME", "4EME", "5EME", "6EME"),
+		assertEquals(List.of("1ERE", "2NDE", "3EME", "4EME", "5EME", "6EME", "TLE"),
 			seededClasses.stream().map(SchoolClass::code).sorted().toList());
 		assertTrue(seededClasses.stream().anyMatch(c -> c.name().equals("Sixième")));
-		assertEquals(10, subjects.findAllByEstablishmentId(establishmentId).size());
+		assertEquals(13, subjects.findAllByEstablishmentId(establishmentId).size());
         assertEquals(java.util.Map.of("CASH", "ESPECE", "ORANGE_MONEY", "ORANGE MONEY",
             "MTN_MOBILE_MONEY", "MTN MOBILE MONEY", "BANK_TRANSFER", "VIREMENT BANCAIRE", "OTHER", "AUTRE"),
             tuition.findPaymentMethods(establishmentId).stream().collect(java.util.stream.Collectors.toMap(
@@ -144,7 +144,8 @@ class EstablishmentOnboardingControllerTests {
 	@Test
 	void onboardingRequiresAtLeastOneValidCycle() throws Exception {
 		String suffix = UUID.randomUUID().toString().substring(0, 8);
-		for (String types : new String[] {"", ",\"types\":[]", ",\"types\":null", ",\"types\":[\"UNIVERSITE\"]"}) {
+		for (String types : new String[] {"", ",\"types\":[]", ",\"types\":null", ",\"types\":[\"UNIVERSITE\"]",
+			",\"types\":[\"COLLEGE\",\"LYCEE\"]"}) {
 			mockMvc.perform(post("/api/v1/establishments")
 				.with(platformAdmin())
 				.contentType(MediaType.APPLICATION_JSON)

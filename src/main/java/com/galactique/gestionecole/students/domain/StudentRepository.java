@@ -11,6 +11,14 @@ public interface StudentRepository {
 	Student save(UUID establishmentId, String firstName, String lastName, java.time.LocalDate dateOfBirth);
 	Student updateProfile(UUID studentId, UUID establishmentId, String firstName, String lastName, java.time.LocalDate dateOfBirth);
 
+	Student save(UUID establishmentId, String firstName, String lastName, java.time.LocalDate dateOfBirth,
+		String healthNotes, StudentCivilStatus civilStatus);
+	Student updateProfile(UUID studentId, UUID establishmentId, String firstName, String lastName,
+		java.time.LocalDate dateOfBirth, String healthNotes, StudentCivilStatus civilStatus);
+
+	/** Fiche de l'école, même archivée, qui porte ce matricule national normalisé. */
+	Optional<UUID> findIdByNationalStudentNumber(UUID establishmentId, String nationalStudentNumber);
+
 	List<Student> findAllByEstablishmentId(UUID establishmentId);
 
 	StudentPage findPageByEstablishmentId(UUID establishmentId, int page, int size);

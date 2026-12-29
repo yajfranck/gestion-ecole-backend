@@ -35,6 +35,10 @@ public class BrandedMailSender {
 	}
 
 	public void send(String from, String to, MailContent content, Attachment attachment) {
+		if (to == null) {
+			// Parent connecté par téléphone, sans e-mail : l'information reste visible dans l'application.
+			return;
+		}
 		var message = sender.createMimeMessage();
 		try {
 			var helper = new MimeMessageHelper(message, attachment == null ? MimeMessageHelper.MULTIPART_MODE_RELATED

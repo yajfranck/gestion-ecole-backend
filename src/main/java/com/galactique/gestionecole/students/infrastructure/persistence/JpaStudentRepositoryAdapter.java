@@ -12,6 +12,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.galactique.gestionecole.students.domain.Student;
+import com.galactique.gestionecole.students.domain.StudentCivilStatus;
 import com.galactique.gestionecole.students.domain.StudentPage;
 import com.galactique.gestionecole.students.domain.StudentRepository;
 import com.galactique.gestionecole.students.domain.StudentStatus;
@@ -174,10 +175,39 @@ public class JpaStudentRepositoryAdapter implements StudentRepository {
 		return jpaRepository.countOpenYearEnrollments(studentId, establishmentId, today) > 0;
 	}
 
+	@Override
+	@Transactional
+	public Student save(UUID establishmentId, String firstName, String lastName, java.time.LocalDate dateOfBirth,
+		String healthNotes, StudentCivilStatus civilStatus) {
+		var entity = new StudentEntity(establishmentId, nextStudentNumber(establishmentId), firstName, lastName);
+		entity.setDateOfBirth(dateOfBirth);
+		entity.setHealthNotes(healthNotes);
+		entity.setCivilStatus(civilStatus);
+		return toDomain(jpaRepository.saveAndFlush(entity));
+	}
+
+	@Override
+	@Transactional
+	public Student updateProfile(UUID studentId, UUID establishmentId, String firstName, String lastName,
+		java.time.LocalDate dateOfBirth, String healthNotes, StudentCivilStatus civilStatus) {
+		var entity = jpaRepository.findByIdAndEstablishmentIdAndEnabledTrue(studentId, establishmentId).orElseThrow();
+		entity.updateProfile(firstName, lastName);
+		entity.setDateOfBirth(dateOfBirth);
+		entity.setHealthNotes(healthNotes);
+		entity.setCivilStatus(civilStatus);
+		return toDomain(jpaRepository.saveAndFlush(entity));
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public Optional<UUID> findIdByNationalStudentNumber(UUID establishmentId, String nationalStudentNumber) {
+		return jpaRepository.findIdByNationalStudentNumber(establishmentId, nationalStudentNumber);
+	}
+
 	private Student toDomain(StudentEntity entity) {
 		return new Student(entity.getId(), entity.getEstablishmentId(), entity.getStudentNumber(),
 			entity.getFirstName(), entity.getLastName(), entity.getDateOfBirth(), entity.isEnabled(), entity.getCreatedAt(), entity.getUpdatedAt(), entity.getHealthNotes(),
-			entity.getStatus());
+			entity.getStatus(), entity.getCivilStatus());
 	}
 
 	private String nextStudentNumber(UUID establishmentId) {

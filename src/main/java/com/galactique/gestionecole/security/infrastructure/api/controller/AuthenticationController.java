@@ -21,7 +21,6 @@ import com.galactique.gestionecole.security.infrastructure.api.dto.RefreshTokenR
 import com.galactique.gestionecole.security.infrastructure.api.dto.TokenResponse;
 import com.galactique.gestionecole.security.infrastructure.jwt.InvalidRefreshTokenException;
 import com.galactique.gestionecole.security.infrastructure.jwt.IssuedTokenPair;
-import com.galactique.gestionecole.security.infrastructure.jwt.JwtToken;
 import com.galactique.gestionecole.security.infrastructure.jwt.RefreshTokenService;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -97,13 +96,6 @@ public class AuthenticationController {
 	}
 
 	private TokenResponse toResponse(IssuedTokenPair tokenPair) {
-		JwtToken accessToken = tokenPair.accessToken();
-		return new TokenResponse(
-			accessToken.value(),
-			"Bearer",
-			accessToken.expiresInSeconds(),
-			tokenPair.refreshToken(),
-			tokenPair.refreshExpiresInSeconds(),
-			authorizations.snapshot(tokenPair.username()));
+		return TokenResponse.from(tokenPair, authorizations.snapshot(tokenPair.username()));
 	}
 }

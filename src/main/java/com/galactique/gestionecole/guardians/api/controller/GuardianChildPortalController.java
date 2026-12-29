@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -24,6 +25,7 @@ import com.galactique.gestionecole.shared.api.dto.PageResponse;
 import com.galactique.gestionecole.guardians.api.dto.GuardianAttendanceHistoryResponse;
 import com.galactique.gestionecole.guardians.api.dto.GuardianChildSummaryResponse;
 import com.galactique.gestionecole.guardians.api.dto.GuardianPaymentResponse;
+import com.galactique.gestionecole.guardians.api.dto.GuardianTimetableResponse;
 import com.galactique.gestionecole.guardians.api.dto.GuardianTuitionFeeResponse;
 import com.galactique.gestionecole.guardians.application.GuardianChildPortalApplicationService;
 import com.galactique.gestionecole.learning.api.dto.LearningAttachmentResponse;
@@ -99,6 +101,30 @@ public class GuardianChildPortalController {
 		@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "10") int size, Authentication authentication) {
 		return PageResponse.of(guardianChildPortalApplicationService.searchAttendance(authentication.getName(), establishmentId,
 			studentId, academicYearId, from, to, page, size).map(GuardianAttendanceEntryResponse::from));
+	}
+
+	/** Reçu PDF d'un paiement de l'enfant, identique à celui remis par l'école. */
+	@GetMapping(value = "/payments/{paymentId}/receipt/pdf", produces = MediaType.APPLICATION_PDF_VALUE)
+	@PreAuthorize("hasAuthority('can_guardian_read_children')")
+	public ResponseEntity<byte[]> downloadChildReceipt(@PathVariable UUID establishmentId, @PathVariable UUID studentId,
+		@PathVariable UUID academicYearId, @PathVariable UUID paymentId, Authentication authentication) {
+		var pdf = guardianChildPortalApplicationService.downloadReceipt(authentication.getName(), establishmentId, studentId,
+			academicYearId, paymentId);
+		return ResponseEntity.ok().contentType(MediaType.APPLICATION_PDF).cacheControl(CacheControl.noStore())
+			.header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+				.filename(pdf.fileName(), StandardCharsets.UTF_8).build().toString())
+			.contentLength(pdf.content().length).body(pdf.content());
+	}
+
+	/** Semaine de cours de l'enfant ; sans date, la semaine en cours. */
+	@GetMapping("/timetable")
+	@PreAuthorize("hasAuthority('can_guardian_read_children')")
+	public GuardianTimetableResponse getChildTimetable(@PathVariable UUID establishmentId, @PathVariable UUID studentId,
+		@PathVariable UUID academicYearId,
+		@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+		Authentication authentication) {
+		return GuardianTimetableResponse.from(guardianChildPortalApplicationService.findTimetable(authentication.getName(),
+			establishmentId, studentId, academicYearId, date));
 	}
 
 	@GetMapping("/learning-content")

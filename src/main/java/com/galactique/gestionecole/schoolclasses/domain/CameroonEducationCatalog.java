@@ -13,52 +13,18 @@ import com.galactique.gestionecole.establishments.domain.EstablishmentType;
  * <p>Les deux sous-systèmes gardent leurs propres codes de matières : un établissement bilingue
  * reçoit {@code FRANCAIS} et {@code ENGLISH} côte à côte plutôt qu’une matière fusionnée, car les
  * programmes diffèrent.</p>
+ *
+ * <p>Collège et lycée proposent les mêmes classes, de la Sixième à la Terminale : le collège relève
+ * du secteur privé, le lycée du secteur public. Les matières, elles, suivent le niveau de la classe.</p>
  */
 public final class CameroonEducationCatalog {
 	/** Une entrée de référence : un code stable et son libellé. */
 	public record CatalogEntry(String code, String name) {
 	}
 
-	private static final Map<EstablishmentType, List<CatalogEntry>> CLASSES = Map.of(
-		EstablishmentType.MATERNELLE, List.of(
-			new CatalogEntry("PS", "Petite Section"),
-			new CatalogEntry("MS", "Moyenne Section"),
-			new CatalogEntry("GS", "Grande Section")),
-		EstablishmentType.PRIMAIRE, List.of(
-			new CatalogEntry("SIL", "SIL"),
-			new CatalogEntry("CP", "Cours Préparatoire"),
-			new CatalogEntry("CE1", "Cours Élémentaire 1"),
-			new CatalogEntry("CE2", "Cours Élémentaire 2"),
-			new CatalogEntry("CM1", "Cours Moyen 1"),
-			new CatalogEntry("CM2", "Cours Moyen 2")),
-		EstablishmentType.COLLEGE, List.of(
-			new CatalogEntry("6EME", "Sixième"),
-			new CatalogEntry("5EME", "Cinquième"),
-			new CatalogEntry("4EME", "Quatrième"),
-			new CatalogEntry("3EME", "Troisième")),
-		EstablishmentType.LYCEE, List.of(
-			new CatalogEntry("2NDE", "Seconde"),
-			new CatalogEntry("1ERE", "Première"),
-			new CatalogEntry("TLE", "Terminale")),
-		EstablishmentType.NURSERY, List.of(
-			new CatalogEntry("NUR1", "Nursery 1"),
-			new CatalogEntry("NUR2", "Nursery 2")),
-		EstablishmentType.PRIMARY, List.of(
-			new CatalogEntry("CLASS1", "Class 1"),
-			new CatalogEntry("CLASS2", "Class 2"),
-			new CatalogEntry("CLASS3", "Class 3"),
-			new CatalogEntry("CLASS4", "Class 4"),
-			new CatalogEntry("CLASS5", "Class 5"),
-			new CatalogEntry("CLASS6", "Class 6")),
-		EstablishmentType.SECONDARY, List.of(
-			new CatalogEntry("FORM1", "Form 1"),
-			new CatalogEntry("FORM2", "Form 2"),
-			new CatalogEntry("FORM3", "Form 3"),
-			new CatalogEntry("FORM4", "Form 4"),
-			new CatalogEntry("FORM5", "Form 5")),
-		EstablishmentType.HIGH_SCHOOL, List.of(
-			new CatalogEntry("LSIXTH", "Lower Sixth"),
-			new CatalogEntry("USIXTH", "Upper Sixth")));
+	/** Des classes de même niveau, qui partagent les mêmes matières. */
+	public record ClassGroup(List<CatalogEntry> classes, List<CatalogEntry> subjects) {
+	}
 
 	private static final CatalogEntry FRANCAIS = new CatalogEntry("FRANCAIS", "Français");
 	private static final CatalogEntry ANGLAIS = new CatalogEntry("ANGLAIS", "Anglais");
@@ -84,56 +50,106 @@ public final class CameroonEducationCatalog {
 	private static final CatalogEntry CHEMISTRY = new CatalogEntry("CHEMISTRY", "Chemistry");
 	private static final CatalogEntry LITERATURE = new CatalogEntry("LITERATURE", "Literature in English");
 
-	private static final Map<EstablishmentType, List<CatalogEntry>> SUBJECTS = Map.of(
-		EstablishmentType.MATERNELLE, List.of(
-			new CatalogEntry("LANGAGE", "Langage"),
-			new CatalogEntry("GRAPHISME", "Graphisme et Écriture"),
-			new CatalogEntry("MATH-INIT", "Initiation Mathématique"),
-			new CatalogEntry("EVEIL", "Éveil Scientifique"),
-			ARTS, EPS),
-		EstablishmentType.PRIMAIRE, List.of(
-			FRANCAIS, ANGLAIS, MATHS,
-			new CatalogEntry("SCIENCES", "Sciences d’Observation"),
-			HG, ECM, EPS, ARTS,
-			new CatalogEntry("TIC", "Technologies de l’Information et de la Communication")),
-		EstablishmentType.COLLEGE, List.of(
+	private static final ClassGroup LOWER_SECONDARY = new ClassGroup(
+		List.of(
+			new CatalogEntry("6EME", "Sixième"),
+			new CatalogEntry("5EME", "Cinquième"),
+			new CatalogEntry("4EME", "Quatrième"),
+			new CatalogEntry("3EME", "Troisième")),
+		List.of(
 			FRANCAIS, ANGLAIS, MATHS, SVT,
 			new CatalogEntry("PCT", "Physique-Chimie-Technologie"),
-			HG, ECM, EPS, INFO, LV2),
-		EstablishmentType.LYCEE, List.of(
+			HG, ECM, EPS, INFO, LV2));
+
+	private static final ClassGroup UPPER_SECONDARY = new ClassGroup(
+		List.of(
+			new CatalogEntry("2NDE", "Seconde"),
+			new CatalogEntry("1ERE", "Première"),
+			new CatalogEntry("TLE", "Terminale")),
+		List.of(
 			FRANCAIS, ANGLAIS, MATHS, SVT,
 			new CatalogEntry("PHYSIQUE", "Physique"),
 			new CatalogEntry("CHIMIE", "Chimie"),
 			new CatalogEntry("PHILO", "Philosophie"),
-			HG, ECM, EPS, INFO, LV2),
-		EstablishmentType.NURSERY, List.of(
-			new CatalogEntry("LANGUAGE", "Language"),
-			new CatalogEntry("NUMBERS", "Numbers"),
-			new CatalogEntry("ENVIRONMENT", "Environmental Studies"),
-			new CatalogEntry("ARTS-CRAFTS", "Arts and Crafts"),
-			PE),
-		EstablishmentType.PRIMARY, List.of(
-			ENGLISH, FRENCH, MATHEMATICS,
-			new CatalogEntry("SCIENCE", "Science"),
-			HISTORY, GEOGRAPHY, CITIZENSHIP, PE, ICT,
-			new CatalogEntry("ARTS-CRAFTS", "Arts and Crafts")),
-		EstablishmentType.SECONDARY, List.of(
-			ENGLISH, FRENCH, MATHEMATICS, BIOLOGY, PHYSICS, CHEMISTRY,
-			HISTORY, GEOGRAPHY, CITIZENSHIP, PE, ICT, LITERATURE),
-		EstablishmentType.HIGH_SCHOOL, List.of(
-			ENGLISH, FRENCH, MATHEMATICS, BIOLOGY, PHYSICS, CHEMISTRY,
-			HISTORY, GEOGRAPHY, ICT, LITERATURE,
-			new CatalogEntry("PHILOSOPHY", "Philosophy"),
-			new CatalogEntry("ECONOMICS", "Economics")));
+			HG, ECM, EPS, INFO, LV2));
+
+	/** Commun au collège (privé) et au lycée (public). */
+	private static final List<ClassGroup> FRANCOPHONE_SECONDARY = List.of(LOWER_SECONDARY, UPPER_SECONDARY);
+
+	private static final Map<EstablishmentType, List<ClassGroup>> GROUPS = Map.of(
+		EstablishmentType.MATERNELLE, List.of(new ClassGroup(
+			List.of(
+				new CatalogEntry("PS", "Petite Section"),
+				new CatalogEntry("MS", "Moyenne Section"),
+				new CatalogEntry("GS", "Grande Section")),
+			List.of(
+				new CatalogEntry("LANGAGE", "Langage"),
+				new CatalogEntry("GRAPHISME", "Graphisme et Écriture"),
+				new CatalogEntry("MATH-INIT", "Initiation Mathématique"),
+				new CatalogEntry("EVEIL", "Éveil Scientifique"),
+				ARTS, EPS))),
+		EstablishmentType.PRIMAIRE, List.of(new ClassGroup(
+			List.of(
+				new CatalogEntry("SIL", "SIL"),
+				new CatalogEntry("CP", "Cours Préparatoire"),
+				new CatalogEntry("CE1", "Cours Élémentaire 1"),
+				new CatalogEntry("CE2", "Cours Élémentaire 2"),
+				new CatalogEntry("CM1", "Cours Moyen 1"),
+				new CatalogEntry("CM2", "Cours Moyen 2")),
+			List.of(
+				FRANCAIS, ANGLAIS, MATHS,
+				new CatalogEntry("SCIENCES", "Sciences d’Observation"),
+				HG, ECM, EPS, ARTS,
+				new CatalogEntry("TIC", "Technologies de l’Information et de la Communication")))),
+		EstablishmentType.COLLEGE, FRANCOPHONE_SECONDARY,
+		EstablishmentType.LYCEE, FRANCOPHONE_SECONDARY,
+		EstablishmentType.NURSERY, List.of(new ClassGroup(
+			List.of(
+				new CatalogEntry("NUR1", "Nursery 1"),
+				new CatalogEntry("NUR2", "Nursery 2")),
+			List.of(
+				new CatalogEntry("LANGUAGE", "Language"),
+				new CatalogEntry("NUMBERS", "Numbers"),
+				new CatalogEntry("ENVIRONMENT", "Environmental Studies"),
+				new CatalogEntry("ARTS-CRAFTS", "Arts and Crafts"),
+				PE))),
+		EstablishmentType.PRIMARY, List.of(new ClassGroup(
+			List.of(
+				new CatalogEntry("CLASS1", "Class 1"),
+				new CatalogEntry("CLASS2", "Class 2"),
+				new CatalogEntry("CLASS3", "Class 3"),
+				new CatalogEntry("CLASS4", "Class 4"),
+				new CatalogEntry("CLASS5", "Class 5"),
+				new CatalogEntry("CLASS6", "Class 6")),
+			List.of(
+				ENGLISH, FRENCH, MATHEMATICS,
+				new CatalogEntry("SCIENCE", "Science"),
+				HISTORY, GEOGRAPHY, CITIZENSHIP, PE, ICT,
+				new CatalogEntry("ARTS-CRAFTS", "Arts and Crafts")))),
+		EstablishmentType.SECONDARY, List.of(new ClassGroup(
+			List.of(
+				new CatalogEntry("FORM1", "Form 1"),
+				new CatalogEntry("FORM2", "Form 2"),
+				new CatalogEntry("FORM3", "Form 3"),
+				new CatalogEntry("FORM4", "Form 4"),
+				new CatalogEntry("FORM5", "Form 5")),
+			List.of(
+				ENGLISH, FRENCH, MATHEMATICS, BIOLOGY, PHYSICS, CHEMISTRY,
+				HISTORY, GEOGRAPHY, CITIZENSHIP, PE, ICT, LITERATURE))),
+		EstablishmentType.HIGH_SCHOOL, List.of(new ClassGroup(
+			List.of(
+				new CatalogEntry("LSIXTH", "Lower Sixth"),
+				new CatalogEntry("USIXTH", "Upper Sixth")),
+			List.of(
+				ENGLISH, FRENCH, MATHEMATICS, BIOLOGY, PHYSICS, CHEMISTRY,
+				HISTORY, GEOGRAPHY, ICT, LITERATURE,
+				new CatalogEntry("PHILOSOPHY", "Philosophy"),
+				new CatalogEntry("ECONOMICS", "Economics")))));
 
 	private CameroonEducationCatalog() {
 	}
 
-	public static List<CatalogEntry> classesFor(EstablishmentType type) {
-		return CLASSES.getOrDefault(type, List.of());
-	}
-
-	public static List<CatalogEntry> subjectsFor(EstablishmentType type) {
-		return SUBJECTS.getOrDefault(type, List.of());
+	public static List<ClassGroup> classGroupsFor(EstablishmentType type) {
+		return GROUPS.getOrDefault(type, List.of());
 	}
 }

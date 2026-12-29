@@ -78,6 +78,14 @@ public class GuardianController {
 			toActor(authentication)));
 	}
 
+	/** Ouvre l'accès parent avec le téléphone du tuteur, sans e-mail. */
+	@PostMapping("/api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}/phone-access")
+	@PreAuthorize("hasAuthority('can_guardian_link')")
+	public GuardianResponse openGuardianPhoneAccess(@PathVariable UUID establishmentId, @PathVariable UUID studentId,
+		@PathVariable UUID guardianId, Authentication authentication) {
+		return GuardianResponse.from(guardianApplicationService.openPhoneAccess(establishmentId, studentId, guardianId, toActor(authentication)));
+	}
+
 	@DeleteMapping("/api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}")
 	@PreAuthorize("hasAuthority('can_guardian_unlink')")
 	@ResponseStatus(HttpStatus.NO_CONTENT)

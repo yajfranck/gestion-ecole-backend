@@ -12,10 +12,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.galactique.gestionecole.notifications.application.GuardianNotice;
+import com.galactique.gestionecole.security.application.PhoneAccessService;
+import com.galactique.gestionecole.shared.PhoneNumbers;
 import com.galactique.gestionecole.employees.application.EmployeeAccessDeniedException;
 import com.galactique.gestionecole.employees.application.EmployeeActor;
 import com.galactique.gestionecole.employees.application.EmployeeApplicationService;
@@ -52,13 +56,18 @@ public class GuardianApplicationService {
 	private final LicenseApplicationService licenseApplicationService;
 	private final AfterCommitMail mail;
 	private final EstablishmentRepository establishmentRepository;
+	private final PhoneAccessService phoneAccess;
+	private final ApplicationEventPublisher events;
 
 	public GuardianApplicationService(GuardianRepository guardianRepository,
 		GuardianInvitationRepository invitationRepository, StudentRepository studentRepository,
 		EmployeeApplicationService employeeApplicationService,
 		SecurityAccountProvisioner securityAccountProvisioner, UserAccountRepository userAccountRepository,
 		GuardianInvitationMailer invitationMailer, LicenseApplicationService licenseApplicationService,
-		AfterCommitMail mail, EstablishmentRepository establishmentRepository) {
+		AfterCommitMail mail, EstablishmentRepository establishmentRepository, PhoneAccessService phoneAccess,
+		ApplicationEventPublisher events) {
+		this.phoneAccess = phoneAccess;
+		this.events = events;
 		this.establishmentRepository = establishmentRepository;
 		this.mail = mail;
 		this.guardianRepository = guardianRepository;
@@ -222,10 +231,55 @@ public class GuardianApplicationService {
     }
     private GuardianLinkResult linkWithContact(UUID school,UUID student,String firstName,String lastName,String email,
         String phone,String postalAddress,com.galactique.gestionecole.guardians.domain.GuardianRelationship relationship,EmployeeActor actor) {
-        var result=linkToStudent(school,student,firstName,lastName,email,actor);
+        var result=email==null || email.isBlank()?linkByPhone(school,student,firstName,lastName,phone,actor):linkToStudent(school,student,firstName,lastName,email,actor);
         guardianRepository.updateLink(result.guardian().id(),student,contact(phone,40),contact(postalAddress,254),relationship);
         return new GuardianLinkResult(result.guardian().withContact(contact(phone,40),contact(postalAddress,254),relationship),result.status());
     }
+	/** Sans e-mail : un numéro qui ouvre déjà un compte désigne le même parent, sinon une fiche sans accès est créée. */
+	private GuardianLinkResult linkByPhone(UUID establishmentId, UUID studentId, String firstName, String lastName, String phone, EmployeeActor actor) {
+		requireAccessibleStudent(establishmentId, studentId, actor);
+		var known = PhoneNumbers.mobile(phone).flatMap(phoneAccess::findAccount).flatMap(guardianRepository::findByUserAccountId);
+		Guardian guardian = known.orElseGet(() -> guardianRepository.save(firstName.strip(), lastName.strip(), null));
+		if (!guardian.enabled()) {
+			throw new GuardianNotFoundException();
+		}
+		if (guardianRepository.existsLink(guardian.id(), studentId)) {
+			throw new GuardianConflictException();
+		}
+		guardianRepository.link(guardian.id(), studentId);
+		return new GuardianLinkResult(guardian, known.isPresent() ? "ACCESS_ALREADY_ACTIVE" : NO_PORTAL_ACCESS);
+	}
+
+	/**
+	 * Ouvre un compte parent avec le numéro connu de l'école, ou remplace ce numéro si le compte n'a pas d'e-mail.
+	 * Refusé pour un parent partagé avec une autre école : changer son numéro donnerait accès aux enfants de celle-ci.
+	 */
+	@Transactional
+	public Guardian openPhoneAccess(UUID establishmentId, UUID studentId, UUID guardianId, EmployeeActor actor) {
+		requireAccessibleStudent(establishmentId, studentId, actor);
+		phoneAccess.requireAvailable();
+		Guardian linked = findLinkedGuardian(guardianId, studentId);
+		Guardian guardian = guardianRepository.findByIdForUpdate(guardianId).filter(Guardian::enabled).orElseThrow(GuardianNotFoundException::new);
+		String phone = PhoneNumbers.mobile(linked.phone()).orElseThrow(() ->
+			new GuardianIdentityConflictException(GuardianIdentityConflictException.Reason.GUARDIAN_PHONE_MISSING));
+		if (guardianRepository.hasStudentOutside(guardianId, establishmentId)) {
+			throw new GuardianIdentityConflictException(GuardianIdentityConflictException.Reason.GUARDIAN_SHARED);
+		}
+		UUID account = guardian.userAccountId();
+		if (account == null) {
+			account = securityAccountProvisioner.createGuardianAccount(PhoneAccessService.PHONE_ONLY_PREFIX + guardianId, generateToken());
+			guardianRepository.attachUserAccount(guardianId, account);
+			invitationRepository.revokePending(guardianId);
+		} else if (userAccountRepository.findById(account).filter(PhoneAccessService::passwordless).isEmpty()) {
+			throw new GuardianIdentityConflictException(GuardianIdentityConflictException.Reason.GUARDIAN_ACCESS_ACTIVE);
+		}
+		phoneAccess.grant(account, phone);
+		events.publishEvent(new GuardianNotice(establishmentId, studentId, GuardianNotice.Kind.PHONE_ACCESS,
+			establishmentName(establishmentId) + " : votre acces parent est ouvert. Connectez-vous avec ce numero dans l'application Gestion Ecole.",
+			guardianId + ":" + phone, guardianId));
+		return findLinkedGuardian(guardianId, studentId);
+	}
+
     @Transactional
     public Guardian updateContact(UUID school,UUID student,UUID guardian,String phone,String postalAddress,
         com.galactique.gestionecole.guardians.domain.GuardianRelationship relationship,EmployeeActor actor) {

@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -62,6 +63,9 @@ class GuardianChildPortalControllerTests {
 	private final PositionApplicationService positionApplicationService;
 	private final EmployeeApplicationService employeeApplicationService;
 	private final LicenseApplicationService licenseApplicationService;
+
+	@Autowired
+	private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
 	@Autowired
 	private org.springframework.context.ApplicationContext context;
@@ -175,6 +179,79 @@ class GuardianChildPortalControllerTests {
 			+ "/school-years/" + academicYearId + "/attendance?from=2026-02-01&to=2026-02-28")
 			.header("Authorization", bearer(parentToken)))
 			.andExpect(status().isNotFound());
+	}
+
+	@Test
+	void aGuardianDownloadsTheReceiptAndCertificateAndReadsTheTimetableOfTheirChildOnly() throws Exception {
+		Establishment establishment = createEstablishment();
+		String base = "/api/v1/establishments/" + establishment.id();
+		String studentId = createStudent(base, "Ada");
+		String otherId = createStudent(base, "Other");
+		String yearId = createAcademicYear(base);
+		String classId = createClass(base, yearId);
+		createEnrollment(base, yearId, studentId, classId);
+		createEnrollment(base, yearId, otherId, classId);
+		String email = "parent-" + UUID.randomUUID() + "@example.org";
+		linkGuardian(establishment, studentId, email);
+		String token = bearer(acceptGuardianInvitationAndLogin(email));
+		configureCashPayment(base);
+		createTuitionFee(base, yearId, createFeeType(base), classId, "Tuition", "100", "XAF");
+		String payment = pay(base, yearId, studentId);
+		String otherPayment = pay(base, yearId, otherId);
+		String child = base + "/guardians/me/children/" + studentId + "/school-years/" + yearId;
+		String other = base + "/guardians/me/children/" + otherId + "/school-years/" + yearId;
+
+		mockMvc.perform(get(child + "/payments/" + payment + "/receipt/pdf").header("Authorization", token))
+			.andExpect(status().isOk()).andExpect(content().contentType(MediaType.APPLICATION_PDF));
+		mockMvc.perform(get(child + "/payments/" + otherPayment + "/receipt/pdf").header("Authorization", token))
+			.andExpect(status().isNotFound());
+		mockMvc.perform(get(other + "/payments/" + otherPayment + "/receipt/pdf").header("Authorization", token))
+			.andExpect(status().isNotFound());
+
+		mockMvc.perform(get(child + "/enrollment-certificate").header("Authorization", token))
+			.andExpect(status().isOk()).andExpect(jsonPath("$.available").value(true));
+		mockMvc.perform(get(child + "/enrollment-certificate/pdf").header("Authorization", token))
+			.andExpect(status().isOk()).andExpect(content().contentType(MediaType.APPLICATION_PDF));
+		mockMvc.perform(get(other + "/enrollment-certificate/pdf").header("Authorization", token))
+			.andExpect(status().isNotFound());
+
+		String subject = JsonPath.read(mockMvc.perform(post(base + "/subjects").with(admin("can_subject_create"))
+			.contentType(MediaType.APPLICATION_JSON).content("{\"subjects\":[{\"code\":\"MATHS-P\",\"name\":\"Mathématiques\"}]}"))
+			.andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$[0].id");
+		String classroom = jdbc.queryForObject("SELECT CAST(classroom_id AS VARCHAR) FROM enrollments WHERE student_id = ?",
+			String.class, UUID.fromString(studentId));
+		jdbc.update("""
+			INSERT INTO school_class_subjects (id, establishment_id, school_class_id, subject_id, created_at, updated_at)
+			VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)""", UUID.randomUUID(), establishment.id(),
+			UUID.fromString(classId), UUID.fromString(subject));
+		jdbc.update("""
+			INSERT INTO timetable_entries (id, establishment_id, academic_year_id, school_class_id, classroom_id, subject_id,
+				day_of_week, start_time, end_time, valid_from, valid_until, enabled, created_by, updated_by, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, 'MONDAY', '08:00', '09:00', '2026-01-01', '2026-12-31', TRUE, 'test', 'test',
+				CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)""", UUID.randomUUID(), establishment.id(), UUID.fromString(yearId),
+			UUID.fromString(classId), UUID.fromString(classroom), UUID.fromString(subject));
+		mockMvc.perform(get(child + "/timetable?date=2026-02-12").header("Authorization", token))
+			.andExpect(status().isOk()).andExpect(jsonPath("$.startsOn").value("2026-02-09"))
+			.andExpect(jsonPath("$.classroomName").value("Portal Class A")).andExpect(jsonPath("$.days", hasSize(7)))
+			.andExpect(jsonPath("$.days[0].lessons[0].subjectName").value("Mathématiques"))
+			.andExpect(jsonPath("$.days[0].lessons[0].startTime").value("08:00:00"));
+		mockMvc.perform(get(child + "/timetable").header("Authorization", token)).andExpect(status().isOk());
+		mockMvc.perform(get(child + "/timetable?date=2030-02-12").header("Authorization", token)).andExpect(status().isBadRequest());
+		mockMvc.perform(get(other + "/timetable").header("Authorization", token)).andExpect(status().isNotFound());
+		mockMvc.perform(get(child + "/timetable")).andExpect(status().isUnauthorized());
+
+		jdbc.update("INSERT INTO establishment_modules (establishment_id, module, enabled, updated_by, updated_at) "
+			+ "VALUES (?, 'TIMETABLE', FALSE, 'test', CURRENT_TIMESTAMP)", establishment.id());
+		mockMvc.perform(get(child + "/timetable").header("Authorization", token)).andExpect(status().isForbidden());
+	}
+
+	private String pay(String base, String yearId, String studentId) throws Exception {
+		String student = base + "/school-years/" + yearId + "/students/" + studentId + "/tuition-fees";
+		String charge = JsonPath.read(mockMvc.perform(get(student).with(admin("can_tuition_read"))).andReturn()
+			.getResponse().getContentAsString(), "$[0].id");
+		return JsonPath.read(mockMvc.perform(post(student + "/" + charge + "/payments").with(admin("can_payment_record"))
+			.contentType(MediaType.APPLICATION_JSON).content("{\"amount\":25,\"paymentMethodCode\":\"CASH\"}"))
+			.andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
 	}
 
 	@Test

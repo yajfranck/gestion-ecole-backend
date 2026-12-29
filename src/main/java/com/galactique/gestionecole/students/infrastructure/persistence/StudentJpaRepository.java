@@ -23,6 +23,9 @@ public interface StudentJpaRepository extends JpaRepository<StudentEntity, UUID>
 	long countOpenYearEnrollments(@Param("studentId") UUID studentId, @Param("establishmentId") UUID establishmentId,
 		@Param("today") java.time.LocalDate today);
 
+	@Query("select s.id from StudentEntity s where s.establishmentId = :school and s.nationalStudentNumber = :number")
+	Optional<UUID> findIdByNationalStudentNumber(@Param("school") UUID school, @Param("number") String number);
+
 	boolean existsByEstablishmentIdAndStudentNumber(UUID establishmentId, String studentNumber);
 
 	@Query(value = "select nextval('student_number_sequence')", nativeQuery = true)
@@ -39,7 +42,8 @@ public interface StudentJpaRepository extends JpaRepository<StudentEntity, UUID>
 			 like :pattern escape '!'
 			or """ + ResultPage.JPQL_FOLD + "concat(s.lastName, ' ', s.firstName)" + ResultPage.JPQL_UNFOLD + """
 			 like :pattern escape '!'
-			or lower(s.studentNumber) like :pattern escape '!')
+			or lower(s.studentNumber) like :pattern escape '!'
+			or lower(s.nationalStudentNumber) like :pattern escape '!')
 		""")
 	Page<StudentEntity> search(@Param("school") UUID school, @Param("pattern") String pattern, Pageable pageable);
 
@@ -49,7 +53,8 @@ public interface StudentJpaRepository extends JpaRepository<StudentEntity, UUID>
 			 like :pattern escape '!'
 			or """ + ResultPage.JPQL_FOLD + "concat(s.lastName, ' ', s.firstName)" + ResultPage.JPQL_UNFOLD + """
 			 like :pattern escape '!'
-			or lower(s.studentNumber) like :pattern escape '!')
+			or lower(s.studentNumber) like :pattern escape '!'
+			or lower(s.nationalStudentNumber) like :pattern escape '!')
 		""")
 	Page<StudentEntity> searchByStatus(@Param("school") UUID school, @Param("status") StudentStatus status,
 		@Param("pattern") String pattern, Pageable pageable);

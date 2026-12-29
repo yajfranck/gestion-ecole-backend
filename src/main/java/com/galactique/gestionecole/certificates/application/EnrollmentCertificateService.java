@@ -17,24 +17,31 @@ import org.slf4j.LoggerFactory;
 import org.springframework.mail.MailException;
 import org.springframework.stereotype.Service;
 
+import com.galactique.gestionecole.documents.application.DocumentBrandingService;
+import com.galactique.gestionecole.documents.application.DocumentType;
 import com.galactique.gestionecole.employees.application.EmployeeActor;
 import com.galactique.gestionecole.employees.domain.Employee;
 import com.galactique.gestionecole.employees.domain.EmployeeRepository;
+import com.galactique.gestionecole.enrollments.application.EnrollmentAccessDeniedException;
 import com.galactique.gestionecole.enrollments.application.EnrollmentApplicationService;
 import com.galactique.gestionecole.enrollments.application.EnrollmentNotFoundException;
 import com.galactique.gestionecole.enrollments.domain.Enrollment;
 import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
 import com.galactique.gestionecole.guardians.application.GuardianApplicationService;
+import com.galactique.gestionecole.guardians.application.GuardianChildPortalApplicationService;
 import com.galactique.gestionecole.guardians.application.GuardianNotFoundException;
 import com.galactique.gestionecole.guardians.domain.Guardian;
 import com.galactique.gestionecole.certificates.application.CertificateDelivery.Status;
 import com.galactique.gestionecole.certificates.application.EnrollmentCertificateConflictException.Reason;
+import com.galactique.gestionecole.licenses.application.LicenseApplicationService;
+import com.galactique.gestionecole.licenses.domain.LicenseFeature;
 import com.galactique.gestionecole.schoolclasses.domain.AcademicYearRepository;
 import com.galactique.gestionecole.schoolclasses.domain.Classroom;
 import com.galactique.gestionecole.schoolclasses.domain.ClassroomRepository;
 import com.galactique.gestionecole.schoolclasses.domain.SchoolClass;
 import com.galactique.gestionecole.schoolclasses.domain.SchoolClassRepository;
 import com.galactique.gestionecole.students.application.StudentApplicationService;
+import com.galactique.gestionecole.students.domain.Student;
 import com.galactique.gestionecole.tuition.application.CertificateFeeRequirementService;
 import com.galactique.gestionecole.tuition.domain.PaymentScheduleRepository;
 
@@ -55,13 +62,18 @@ public class EnrollmentCertificateService {
 	private final EmployeeRepository employees;
 	private final EnrollmentCertificatePdfRenderer renderer;
 	private final EnrollmentCertificateMailer mailer;
+	private final GuardianChildPortalApplicationService childPortal;
+	private final LicenseApplicationService licenses;
+	private final DocumentBrandingService branding;
 	private final Clock clock;
 
 	public EnrollmentCertificateService(EnrollmentApplicationService enrollments, StudentApplicationService students,
 		GuardianApplicationService guardians, EstablishmentRepository establishments, AcademicYearRepository years,
 		SchoolClassRepository schoolClasses, ClassroomRepository classrooms, PaymentScheduleRepository settings,
 		CertificateFeeRequirementService requiredFees, EmployeeRepository employees,
-		EnrollmentCertificatePdfRenderer renderer, EnrollmentCertificateMailer mailer, Clock clock) {
+		EnrollmentCertificatePdfRenderer renderer, EnrollmentCertificateMailer mailer,
+		GuardianChildPortalApplicationService childPortal, LicenseApplicationService licenses,
+		DocumentBrandingService branding, Clock clock) {
 		this.enrollments = enrollments;
 		this.students = students;
 		this.guardians = guardians;
@@ -74,6 +86,9 @@ public class EnrollmentCertificateService {
 		this.employees = employees;
 		this.renderer = renderer;
 		this.mailer = mailer;
+		this.childPortal = childPortal;
+		this.licenses = licenses;
+		this.branding = branding;
 		this.clock = clock;
 	}
 
@@ -82,6 +97,32 @@ public class EnrollmentCertificateService {
 		EmployeeActor actor) {
 		Enrollment enrollment = enrollments.findEnrollmentForAttendanceHistory(establishmentId, academicYearId,
 			studentId, actor);
+		return availability(enrollment);
+	}
+
+	/** Le lien du tuteur avec l’élève et les accès au portail sont contrôlés avant toute lecture. */
+	public CertificateAvailability availabilityForGuardian(String username, UUID establishmentId, UUID academicYearId,
+		UUID studentId) {
+		return availability(guardianEnrollment(username, establishmentId, academicYearId, studentId));
+	}
+
+	/** Le parent reçoit la version portant les initiales de l’école, comme par e-mail. */
+	public EnrollmentCertificatePdf generateForGuardian(String username, UUID establishmentId, UUID academicYearId,
+		UUID studentId) {
+		Enrollment enrollment = guardianEnrollment(username, establishmentId, academicYearId, studentId);
+		requireDeliverable(enrollment);
+		return generate(enrollment, students.findForGuardian(establishmentId, studentId), true);
+	}
+
+	private Enrollment guardianEnrollment(String username, UUID establishmentId, UUID academicYearId, UUID studentId) {
+		Enrollment enrollment = childPortal.requireEnrollment(username, establishmentId, studentId, academicYearId);
+		if (!licenses.canAccessFeature(establishmentId, LicenseFeature.STUDENT_RECORDS, clock.instant())) {
+			throw new EnrollmentAccessDeniedException();
+		}
+		return enrollment;
+	}
+
+	private CertificateAvailability availability(Enrollment enrollment) {
 		if (!enrollment.active()) {
 			return new CertificateAvailability(Reason.ENROLLMENT_NOT_ACTIVE, List.of());
 		}
@@ -100,6 +141,11 @@ public class EnrollmentCertificateService {
 		// le certificat d’une année passée, tant que cette année n’est pas désactivée.
 		Enrollment enrollment = enrollments.findEnrollmentForAttendanceHistory(establishmentId, academicYearId,
 			studentId, actor);
+		requireDeliverable(enrollment);
+		return generate(enrollment, students.findIncludingArchived(establishmentId, studentId, actor), issueMentionShown);
+	}
+
+	private void requireDeliverable(Enrollment enrollment) {
 		if (!enrollment.active()) {
 			throw new EnrollmentCertificateConflictException(Reason.ENROLLMENT_NOT_ACTIVE);
 		}
@@ -107,7 +153,11 @@ public class EnrollmentCertificateService {
 		if (!unpaid.isEmpty()) {
 			throw EnrollmentCertificateConflictException.requiredFeesUnpaid(unpaid);
 		}
-		var student = students.findIncludingArchived(establishmentId, studentId, actor);
+	}
+
+	private EnrollmentCertificatePdf generate(Enrollment enrollment, Student student, boolean issueMentionShown) {
+		UUID establishmentId = enrollment.establishmentId();
+		UUID academicYearId = enrollment.academicYearId();
 		var establishment = establishments.findById(establishmentId).orElseThrow(EnrollmentNotFoundException::new);
 		var year = years.findByIdAndEstablishmentId(academicYearId, establishmentId)
 			.orElseThrow(EnrollmentNotFoundException::new);
@@ -119,8 +169,9 @@ public class EnrollmentCertificateService {
 		var document = new EnrollmentCertificateDocument(establishment.name(), establishment.code(),
 			establishment.city(), year.name(),
 			year.startsOn(), year.endsOn(), student.firstName(), student.lastName(), student.studentNumber(),
-			student.dateOfBirth(), className(schoolClass), classroom, LocalDate.now(clock.withZone(zone)),
-			issueMentionShown, issueMentionShown ? administratorInitials(establishmentId) : null);
+			student.dateOfBirth(), student.civilStatus(), className(schoolClass), enrollment.repeating(), classroom, LocalDate.now(clock.withZone(zone)),
+			issueMentionShown, issueMentionShown ? administratorInitials(establishmentId) : null,
+			branding.branding(establishmentId, DocumentType.ENROLLMENT_CERTIFICATE, enrollment.id()));
 		String fileName = "certificat-scolarite-" + slug(student.studentNumber()) + "-" + slug(year.name()) + ".pdf";
 		return new EnrollmentCertificatePdf(fileName, renderer.render(document), document);
 	}

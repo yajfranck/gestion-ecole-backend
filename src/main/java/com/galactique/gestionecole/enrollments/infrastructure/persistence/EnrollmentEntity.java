@@ -53,6 +53,7 @@ public class EnrollmentEntity {
     private String cancelledBy;
     @Column(length=1000)
     private String cancellationReason;
+	private Boolean repeating;
     /** Zéro tant que l’inscription est active, puis son propre identifiant : l’unicité ne porte que sur les inscriptions actives. */
     @Column(nullable=false)
     private UUID cancellationKey = new UUID(0, 0);
@@ -81,8 +82,10 @@ public class EnrollmentEntity {
 
 	public Enrollment toDomain() {
 		return new Enrollment(id, establishmentId, studentId, academicYearId, schoolClassId, classroomId,
-			advanceAccepted, paymentDecisionBy, createdAt, status, cancelledAt, cancelledBy, cancellationReason);
+			advanceAccepted, paymentDecisionBy, createdAt, status, cancelledAt, cancelledBy, cancellationReason, repeating);
 	}
+
+	public void changeRepeating(Boolean repeating) { this.repeating = repeating; }
 
 	public void changeClassroom(UUID classroomId) { this.classroomId = classroomId; }
 }

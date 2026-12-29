@@ -15,6 +15,7 @@ import org.springframework.stereotype.Component;
 import com.galactique.gestionecole.certificates.application.EnrollmentCertificateDocument;
 import com.galactique.gestionecole.certificates.application.EnrollmentCertificateGenerationException;
 import com.galactique.gestionecole.certificates.application.EnrollmentCertificatePdfRenderer;
+import com.galactique.gestionecole.students.domain.StudentGender;
 
 import net.sf.jasperreports.engine.JREmptyDataSource;
 import net.sf.jasperreports.engine.JRException;
@@ -53,15 +54,19 @@ public class JasperEnrollmentCertificatePdfRenderer implements EnrollmentCertifi
 			+ " certifie que l’élève désigné(e) ci-dessous " + (document.yearIsOver() ? "a été" : "est")
 			+ " régulièrement inscrit(e) dans l’établissement pour l’année scolaire " + document.academicYearName() + ".");
 		parameters.put("StudentName", document.studentLastName() + " " + document.studentFirstName());
-		parameters.put("DateOfBirth", document.dateOfBirth() == null ? UNKNOWN : date(document.dateOfBirth()));
-		parameters.put("StudentNumber", document.studentNumber());
-		parameters.put("ClassName", document.className());
+		parameters.put("DateOfBirth", birth(document));
+		parameters.put("StudentNumber", document.civilStatus().nationalStudentNumber() == null ? document.studentNumber()
+			: document.studentNumber() + " — Matricule national : " + document.civilStatus().nationalStudentNumber());
+		parameters.put("ClassName", Boolean.TRUE.equals(document.repeating()) ? document.className() + " (redoublant(e))"
+			: document.className());
 		parameters.put("ClassroomName", document.classroomName() == null ? UNKNOWN : document.classroomName());
 		parameters.put("AcademicYear", document.academicYearName() + " (du " + date(document.yearStartsOn()) + " au "
 			+ date(document.yearEndsOn()) + ")");
 		parameters.put("IssueMention", issueMention(document));
 		parameters.put("SignatureHint", document.signatureInitials() == null ? "(signature et cachet)" : "");
 		parameters.put("SignatureInitials", document.signatureInitials() == null ? "" : document.signatureInitials());
+		parameters.put("Logo", document.branding().logo());
+		parameters.put("QrCode", document.branding().qrCode());
 		try {
 			var output = new ByteArrayOutputStream();
 			var exporter = new JRPdfExporter();
@@ -79,6 +84,17 @@ public class JasperEnrollmentCertificatePdfRenderer implements EnrollmentCertifi
 			logger.error("Unable to generate enrollment certificate PDF", exception);
 			throw new EnrollmentCertificateGenerationException("Unable to generate enrollment certificate PDF", exception);
 		}
+	}
+
+	/** « 1er mars 2009 à Douala, sexe féminin » ; seules les données connues sont imprimées. */
+	private static String birth(EnrollmentCertificateDocument document) {
+		var civil = document.civilStatus();
+		String birth = document.dateOfBirth() == null ? UNKNOWN : date(document.dateOfBirth());
+		if (civil.placeOfBirth() != null) {
+			birth += " à " + civil.placeOfBirth();
+		}
+		return civil.gender() == null ? birth
+			: birth + ", sexe " + (civil.gender() == StudentGender.FEMALE ? "féminin" : "masculin");
 	}
 
 	private static String issueMention(EnrollmentCertificateDocument document) {

@@ -161,6 +161,9 @@ public class PaymentScheduleManager {
     public boolean checkPartialPayment(StudentFeeCharge charge,Schedule schedule,BigDecimal amount,String derogationReason) {
         return checkPartialPayment(charge,schedule,amount,expectedPayment(charge),derogationReason);
     }
+    static boolean acceptsPartialPayment(Schedule schedule) {
+        return schedule.terms()==null || schedule.terms().partialPaymentPolicy()==PaymentPlanTerms.PartialPaymentPolicy.ALLOWED;
+    }
     boolean checkPartialPayment(StudentFeeCharge charge,Schedule schedule,BigDecimal amount,BigDecimal expected,String derogationReason) {
         var policy=schedule.terms()==null?PaymentPlanTerms.PartialPaymentPolicy.ALLOWED:schedule.terms().partialPaymentPolicy();
         if(policy==PaymentPlanTerms.PartialPaymentPolicy.ALLOWED) { return false; }

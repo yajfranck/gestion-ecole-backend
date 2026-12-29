@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.galactique.gestionecole.employees.application.EmployeeActor;
 import com.galactique.gestionecole.enrollments.api.dto.ChangeEnrollmentClassroomRequest;
+import com.galactique.gestionecole.enrollments.api.dto.ChangeEnrollmentRepeatingRequest;
 import com.galactique.gestionecole.enrollments.api.dto.CreateEnrollmentRequest;
 import com.galactique.gestionecole.enrollments.api.dto.EnrollmentCreationResponse;
 import com.galactique.gestionecole.enrollments.api.dto.EnrollmentResponse;
@@ -72,6 +74,15 @@ public class EnrollmentController {
 		Authentication authentication) {
 		return EnrollmentResponse.from(enrollmentApplicationService.changeClassroom(establishmentId, academicYearId,
 			enrollmentId, request.classroomId(), toActor(authentication)));
+	}
+
+	/** Indique si l’élève redouble sa classe cette année. */
+	@PutMapping("/{enrollmentId}/repeating")
+	@PreAuthorize("hasAuthority('can_enrollment_update')")
+	public EnrollmentResponse changeRepeating(@PathVariable UUID establishmentId, @PathVariable UUID academicYearId,
+		@PathVariable UUID enrollmentId, @RequestBody ChangeEnrollmentRepeatingRequest request, Authentication authentication) {
+		return EnrollmentResponse.from(enrollmentApplicationService.changeRepeating(establishmentId, academicYearId,
+			enrollmentId, request.repeating(), toActor(authentication)));
 	}
 
 	private EmployeeActor toActor(Authentication authentication) {

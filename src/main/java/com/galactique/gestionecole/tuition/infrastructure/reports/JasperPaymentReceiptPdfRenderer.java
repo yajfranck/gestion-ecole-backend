@@ -69,6 +69,8 @@ public class JasperPaymentReceiptPdfRenderer implements PaymentReceiptPdfRendere
         parameters.put("Balance", DisplayMoney.format(receipt.balanceAfterPayment(), payment.currency()));
         parameters.put("DueDate", DateTimeFormatter.ofPattern("dd/MM/yyyy").format(charge.dueDate()));
         parameters.put("Notice", notice(receipt, payment));
+        parameters.put("Logo", document.branding().logo());
+        parameters.put("QrCode", document.branding().qrCode());
         try {
             var print = JasperFillManager.fillReport(template, parameters, new JREmptyDataSource(1));
             var output = new ByteArrayOutputStream();

@@ -36,6 +36,8 @@ public class SecurityConfiguration {
 			.csrf(csrf -> csrf.disable())
 			.authorizeHttpRequests(authorize -> authorize
 				.requestMatchers(HttpMethod.POST, "/api/v1/login").permitAll()
+				.requestMatchers(HttpMethod.POST, "/api/v1/login/phone", "/api/v1/login/phone/code").permitAll()
+				.requestMatchers(HttpMethod.GET, "/api/v1/login/methods").permitAll()
 				.requestMatchers(HttpMethod.POST, "/api/v1/refresh").permitAll()
 				.requestMatchers(HttpMethod.POST, "/api/v1/logout").permitAll()
 				.requestMatchers(HttpMethod.POST, "/api/v1/employees/invitations/accept").permitAll()
@@ -43,6 +45,7 @@ public class SecurityConfiguration {
 				.requestMatchers(HttpMethod.POST, "/api/v1/admin/technical-admins/invitations/accept").permitAll()
 				.requestMatchers(HttpMethod.POST, "/api/v1/parent-registrations", "/api/v1/parent-registrations/confirm").permitAll()
 				.requestMatchers(HttpMethod.POST, "/api/v1/password-resets", "/api/v1/password-resets/confirm").permitAll()
+				.requestMatchers(HttpMethod.GET, "/api/v1/document-verifications/*").permitAll()
 				.requestMatchers("/actuator/health").permitAll()
 				.anyRequest().authenticated())
 			.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))

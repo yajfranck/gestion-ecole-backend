@@ -107,6 +107,7 @@ public interface PaymentScheduleRepository {
     void operation(UUID id, UUID school, UUID student, String key, String hash, String json, String kind, Instant at);
     List<Credit> credits(UUID school, UUID student);
     void credit(Credit credit);
+    void creditPaymentMethod(UUID creditId, String paymentMethodCode);
     /** Une inscription annulée la même année ne fait pas de l'élève un ancien. */
     boolean renewal(UUID school, UUID student, UUID currentEnrollment, UUID year);
     /** Parmi ces élèves inscrits pour l'année, ceux que {@link #renewal} considère comme anciens. */

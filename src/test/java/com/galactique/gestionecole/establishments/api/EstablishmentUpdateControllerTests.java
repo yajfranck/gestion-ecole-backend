@@ -173,9 +173,9 @@ class EstablishmentUpdateControllerTests {
 		mockMvc.perform(patch(establishmentUrl(establishment.id()))
 			.with(user(new SecurityUserPrincipal(adminAccount)))
 			.contentType(MediaType.APPLICATION_JSON)
-			.content("{\"types\":[\"COLLEGE\",\"LYCEE\"]}"))
+			.content("{\"types\":[\"PRIMAIRE\",\"LYCEE\"]}"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.types", contains("COLLEGE", "LYCEE")))
+			.andExpect(jsonPath("$.types", contains("PRIMAIRE", "LYCEE")))
 			.andExpect(jsonPath("$.code").value(establishment.code()));
 
 		// Les cycles remplacent l’ensemble précédent au lieu de s’y ajouter.
@@ -187,7 +187,7 @@ class EstablishmentUpdateControllerTests {
 			.andExpect(jsonPath("$.types", contains("MATERNELLE")));
 
 		for (String invalid : new String[] {"{\"types\":[]}", "{\"types\":null}", "{\"types\":\"COLLEGE\"}",
-			"{\"types\":[\"UNIVERSITE\"]}", "{\"types\":[42]}"}) {
+			"{\"types\":[\"UNIVERSITE\"]}", "{\"types\":[42]}", "{\"types\":[\"COLLEGE\",\"LYCEE\"]}"}) {
 			mockMvc.perform(patch(establishmentUrl(establishment.id()))
 				.with(user(new SecurityUserPrincipal(adminAccount)))
 				.contentType(MediaType.APPLICATION_JSON)

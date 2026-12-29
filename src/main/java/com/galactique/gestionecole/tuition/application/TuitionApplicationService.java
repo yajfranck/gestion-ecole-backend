@@ -287,12 +287,23 @@ public class TuitionApplicationService {
 	@Transactional(readOnly = true)
 	public Receipt findReceipt(UUID establishmentId, UUID academicYearId, UUID paymentId, EmployeeActor actor) {
 		validateYear(establishmentId, academicYearId, actor);
-		TuitionPayment payment = tuitionRepository.findPayment(paymentId, establishmentId, academicYearId)
-			.orElseThrow(TuitionNotFoundException::new);
+		return receipt(establishmentId, academicYearId, tuitionRepository.findPayment(paymentId, establishmentId, academicYearId)
+			.orElseThrow(TuitionNotFoundException::new));
+	}
+
+	/** Reçu d'un paiement de l'enfant ; l'appelant a déjà vérifié le lien du tuteur avec l'élève. */
+	@Transactional(readOnly = true)
+	public Receipt findReceiptForGuardian(UUID establishmentId, UUID studentId, UUID academicYearId, UUID paymentId) {
+		requireTuitionLicense(establishmentId);
+		return receipt(establishmentId, academicYearId, tuitionRepository.findPayment(paymentId, establishmentId, academicYearId)
+			.filter(payment -> payment.studentId().equals(studentId)).orElseThrow(TuitionNotFoundException::new));
+	}
+
+	private Receipt receipt(UUID establishmentId, UUID academicYearId, TuitionPayment payment) {
 		StudentFeeCharge charge = tuitionRepository.findChargesForStudentAndYear(establishmentId, payment.studentId(), academicYearId).stream()
 			.filter(item -> item.id().equals(payment.chargeId())).findFirst().orElseThrow(TuitionNotFoundException::new);
         return new Receipt(payment, charge, payment.balanceAfterPayment(),
-			scheduleRepository.reversedByPayment(establishmentId, List.of(charge.id())).getOrDefault(paymentId, BigDecimal.ZERO));
+			scheduleRepository.reversedByPayment(establishmentId, List.of(charge.id())).getOrDefault(payment.id(), BigDecimal.ZERO));
 	}
 
 	@Transactional(readOnly = true)

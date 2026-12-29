@@ -87,6 +87,37 @@ services:
       timeout: 5s
       retries: 5
 
+  # Copie de test de la base, pour le développement local (accès par tunnel SSH).
+  # Le profil « test » l'exclut d'un « docker compose up -d » ordinaire. Compose crée une base vide :
+  # scripts/create-test-database.sh démarre ce service et y copie les données, réelles, de « postgres ».
+  postgres-test:
+    image: postgres:17-alpine
+    container_name: ge-postgres-test
+    profiles: ["test"]
+    restart: unless-stopped
+    mem_limit: 1g
+
+    labels:
+      com.galactique.gestionecole.test-database: "true"
+
+    # POSTGRES_DB, POSTGRES_USER et POSTGRES_PASSWORD propres à la copie, distincts de la production.
+    env_file:
+      - path: ${POSTGRES_TEST_ENV_FILE:-/home/claude-admin/ge-postgres-test.env}
+        required: false
+
+    # Jamais exposée hors de l'hôte.
+    ports:
+      - "127.0.0.1:5433:5432"
+
+    volumes:
+      - postgres_test_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   backend:
     # Image construite par le pipeline Jenkins, chargée au préalable sur l'hôte
     # (voir l'en-tête). Le tag vaut <sha12>-<numeroDeBuild>.
@@ -146,6 +177,16 @@ services:
       AUDIT_PURGE_INTERVAL: ${AUDIT_PURGE_INTERVAL:-PT24H}
       AUDIT_TIME_ZONE: ${AUDIT_TIME_ZONE:-Africa/Douala}
 
+      # SMS (Orange) : facultatifs, aucun ne part sans ces identifiants.
+      ORANGE_SMS_CLIENT_ID: ${ORANGE_SMS_CLIENT_ID:-}
+      ORANGE_SMS_CLIENT_SECRET: ${ORANGE_SMS_CLIENT_SECRET:-}
+      ORANGE_SMS_SENDER: ${ORANGE_SMS_SENDER:-}
+      ORANGE_SMS_SENDER_NAME: ${ORANGE_SMS_SENDER_NAME:-}
+      SMS_MAX_CODES_PER_HOUR: ${SMS_MAX_CODES_PER_HOUR:-500}
+      DOCUMENTS_CLIENT_URL: ${DOCUMENTS_CLIENT_URL:-${INVITATION_SCHEME}://${INVITATION_HOST}:${INVITATION_PORT}}
+      ONLINE_PAYMENT_ENCRYPTION_KEY: ${ONLINE_PAYMENT_ENCRYPTION_KEY:-}
+      ONLINE_PAYMENT_TEST_KEYS_ALLOWED: ${ONLINE_PAYMENT_TEST_KEYS_ALLOWED:-false}
+
       # Pool HikariCP ; les défauts du profil production sont 10 / 2 / 30000.
       DB_POOL_MAX_SIZE: ${DB_POOL_MAX_SIZE:-10}
       DB_POOL_MIN_IDLE: ${DB_POOL_MIN_IDLE:-2}
@@ -173,6 +214,8 @@ configs:
 volumes:
   jenkins_home:
   postgres_data:
+  postgres_test_data:
+    name: ge_postgres_test_data
   jenkins_agent_data:
   maven_cache:
   npm_cache:

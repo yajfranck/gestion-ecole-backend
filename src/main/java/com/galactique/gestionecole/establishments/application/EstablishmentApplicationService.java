@@ -34,7 +34,7 @@ public class EstablishmentApplicationService {
 
 	@Transactional
 	public Establishment create(String code, String name, String city, Set<EstablishmentType> types) {
-		requireAtLeastOneType(types);
+		requireValidTypes(types);
 		Establishment establishment = establishmentRepository.save(code.strip().toUpperCase(Locale.ROOT), name.strip(),
 			city == null || city.isBlank() ? null : city.strip(), types);
 		paymentMethodProvisioning.provision(establishment.id());
@@ -61,7 +61,7 @@ public class EstablishmentApplicationService {
 		callerScope.requireEstablishment(username, establishmentId);
 
 		if (command.types() != null) {
-			requireAtLeastOneType(command.types());
+			requireValidTypes(command.types());
 		}
 		Establishment updated = new Establishment(current.id(),
 			command.code() == null ? current.code() : command.code(),
@@ -76,10 +76,16 @@ public class EstablishmentApplicationService {
 		}
 	}
 
-	/** Un établissement créé ou modifié couvre au moins un cycle scolaire. */
-	private void requireAtLeastOneType(Set<EstablishmentType> types) {
+	/**
+	 * Un établissement créé ou modifié couvre au moins un cycle scolaire. Il est collège (privé) ou
+	 * lycée (public), jamais les deux ; un cumul déjà enregistré reste lisible.
+	 */
+	private void requireValidTypes(Set<EstablishmentType> types) {
 		if (types == null || types.isEmpty()) {
 			throw new IllegalArgumentException("At least one establishment type must be provided");
+		}
+		if (types.contains(EstablishmentType.COLLEGE) && types.contains(EstablishmentType.LYCEE)) {
+			throw new IllegalArgumentException("COLLEGE (private) and LYCEE (public) cannot be combined");
 		}
 	}
 

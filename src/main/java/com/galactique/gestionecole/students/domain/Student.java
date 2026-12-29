@@ -15,7 +15,13 @@ public record Student(
 	boolean enabled,
 	Instant createdAt,
 	Instant updatedAt, String healthNotes,
-	StudentStatus status) {
+	StudentStatus status, StudentCivilStatus civilStatus) {
+	public Student(UUID id, UUID establishmentId, String studentNumber, String firstName, String lastName,
+		java.time.LocalDate dateOfBirth, boolean enabled, Instant createdAt, Instant updatedAt, String healthNotes,
+		StudentStatus status) {
+		this(id, establishmentId, studentNumber, firstName, lastName, dateOfBirth, enabled, createdAt, updatedAt,
+			healthNotes, status, StudentCivilStatus.UNKNOWN);
+	}
     public Student(UUID id,UUID establishmentId,String studentNumber,String firstName,String lastName,java.time.LocalDate dateOfBirth,boolean enabled,Instant createdAt,Instant updatedAt) {
         this(id,establishmentId,studentNumber,firstName,lastName,dateOfBirth,enabled,createdAt,updatedAt,null,defaultStatus(enabled));
     }
@@ -32,6 +38,7 @@ public record Student(
 		Objects.requireNonNull(createdAt, "createdAt must not be null");
 		Objects.requireNonNull(updatedAt, "updatedAt must not be null");
 		Objects.requireNonNull(status, "status must not be null");
+		Objects.requireNonNull(civilStatus, "civilStatus must not be null");
 		if (enabled == (status == StudentStatus.ARCHIVED)) {
 			throw new IllegalArgumentException("A student record is disabled if and only if it is archived");
 		}

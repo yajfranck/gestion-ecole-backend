@@ -260,6 +260,19 @@ public class EnrollmentApplicationService {
 		}
 	}
 
+	/** @param repeating null efface l’information */
+	@Transactional
+	public Enrollment changeRepeating(UUID establishmentId, UUID academicYearId, UUID enrollmentId, Boolean repeating,
+		EmployeeActor actor) {
+		validateAcademicYear(establishmentId, academicYearId, actor);
+		Enrollment enrollment = enrollmentRepository.findById(establishmentId, academicYearId, enrollmentId)
+			.orElseThrow(EnrollmentNotFoundException::new);
+		if (!enrollment.active()) {
+			throw new EnrollmentConflictException();
+		}
+		return enrollmentRepository.updateRepeating(enrollment, repeating);
+	}
+
 	private void ensureClassroomCapacity(Classroom classroom) {
 		if (enrollmentRepository.countByClassroomId(classroom.id()) >= classroom.maxStudents()) {
 			throw new EnrollmentClassroomCapacityException();

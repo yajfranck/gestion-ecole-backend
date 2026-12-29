@@ -1,6 +1,9 @@
 package com.galactique.gestionecole.attendance.application;
 
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -12,11 +15,14 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.galactique.gestionecole.notifications.application.GuardianNotice;
 import com.galactique.gestionecole.shared.ResultPage;
+import com.galactique.gestionecole.attendance.domain.AbsenceJustificationRepository;
 import com.galactique.gestionecole.attendance.domain.AttendanceRecord;
 import com.galactique.gestionecole.attendance.domain.AttendanceRepository;
 import com.galactique.gestionecole.attendance.domain.AttendanceStatus;
@@ -47,12 +53,15 @@ public class AttendanceApplicationService {
 	private static final long MAX_HISTORY_DAYS = 366;
 
 	private final AttendanceRepository attendanceRepository;
+	private final AbsenceJustificationRepository absenceJustificationRepository;
 	private final SchoolCalendarApplicationService schoolCalendarApplicationService;
 	private final SchoolCatalogApplicationService schoolCatalogApplicationService;
 	private final EnrollmentApplicationService enrollmentApplicationService;
 	private final StudentApplicationService studentApplicationService;
 	private final LicenseApplicationService licenseApplicationService;
 	private final SchoolClassOperationalityService schoolClassOperationalityService;
+	private final ApplicationEventPublisher events;
+	private final Clock clock;
 
 	public AttendanceApplicationService(AttendanceRepository attendanceRepository,
 		SchoolCalendarApplicationService schoolCalendarApplicationService,
@@ -60,7 +69,11 @@ public class AttendanceApplicationService {
 		EnrollmentApplicationService enrollmentApplicationService,
 		StudentApplicationService studentApplicationService,
 		LicenseApplicationService licenseApplicationService,
-		SchoolClassOperationalityService schoolClassOperationalityService) {
+		SchoolClassOperationalityService schoolClassOperationalityService,
+		AbsenceJustificationRepository absenceJustificationRepository, ApplicationEventPublisher events, Clock clock) {
+		this.events = events;
+		this.clock = clock;
+		this.absenceJustificationRepository = absenceJustificationRepository;
 		this.attendanceRepository = attendanceRepository;
 		this.schoolCalendarApplicationService = schoolCalendarApplicationService;
 		this.schoolCatalogApplicationService = schoolCatalogApplicationService;
@@ -306,20 +319,38 @@ public class AttendanceApplicationService {
 	private void applyCommands(Map<UUID, AttendanceEntryCommand> commands,
 		Map<UUID, Enrollment> enrollments, Map<UUID, AttendanceRecord> currentByEnrollment,
 		LocalDate date, String username) {
+		var covered = absenceJustificationRepository.findCoveredEnrollments(
+			commands.keySet().stream().map(enrollments::get).map(Enrollment::id).toList(), date);
 		try {
 			for (AttendanceEntryCommand command : commands.values()) {
 				Enrollment enrollment = enrollments.get(command.studentId());
 				AttendanceRecord current = currentByEnrollment.get(enrollment.id());
+				// Une absence nouvellement pointée reprend la justification acceptée ; ensuite l'employé garde la main.
+				boolean justified = command.absenceJustified() || command.status() == AttendanceStatus.ABSENT
+					&& (current == null || current.status() != AttendanceStatus.ABSENT) && covered.contains(enrollment.id());
 				if (current == null) {
-					attendanceRepository.save(enrollment.id(), date, command.status(), command.absenceJustified(),
+					attendanceRepository.save(enrollment.id(), date, command.status(), justified,
 						command.comment(), command.parentComment(), username);
 				} else if (hasChanges(current, command)) {
-					attendanceRepository.update(current, command.status(), command.absenceJustified(),
+					attendanceRepository.update(current, command.status(), justified,
 						command.comment(), command.parentComment(), username);
+				}
+				if (command.status() == AttendanceStatus.ABSENT && !justified && (current == null || current.status() != AttendanceStatus.ABSENT)) {
+					announceAbsence(enrollment, date);
 				}
 			}
 		} catch (DataIntegrityViolationException exception) {
 			throw new AttendanceConflictException(exception);
+		}
+	}
+
+	/** Un appel ancien saisi après coup n'alerte personne ; la veille reste admise pour un appel fait hors connexion. */
+	private void announceAbsence(Enrollment enrollment, LocalDate date) {
+		LocalDate today = LocalDate.now(clock.withZone(ZoneId.of("Africa/Douala")));
+		if (!date.isBefore(today.minusDays(1)) && !date.isAfter(today)) {
+			events.publishEvent(new GuardianNotice(enrollment.establishmentId(), enrollment.studentId(), GuardianNotice.Kind.ABSENCE,
+				"{eleve} est noté(e) absent(e) le " + date.format(DateTimeFormatter.ofPattern("dd/MM/yyyy")) + ". Vous pouvez justifier cette absence dans l’application.",
+				enrollment.id() + ":" + date));
 		}
 	}
 

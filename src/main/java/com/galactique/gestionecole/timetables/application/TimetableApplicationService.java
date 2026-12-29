@@ -3,12 +3,15 @@ package com.galactique.gestionecole.timetables.application;
 import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -19,6 +22,7 @@ import com.galactique.gestionecole.employees.domain.EmployeeRepository;
 import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
 import com.galactique.gestionecole.licenses.application.LicenseApplicationService;
 import com.galactique.gestionecole.licenses.domain.LicenseFeature;
+import com.galactique.gestionecole.modules.domain.SchoolModule;
 import com.galactique.gestionecole.schoolclasses.domain.AcademicYear;
 import com.galactique.gestionecole.schoolclasses.domain.AcademicYearRepository;
 import com.galactique.gestionecole.schoolclasses.domain.ClassSubjectRepository;
@@ -35,6 +39,7 @@ import com.galactique.gestionecole.timetables.domain.TimetableRepository;
 public class TimetableApplicationService {
 	private static final Comparator<TimetableEntry> ORDER = Comparator.comparing(TimetableEntry::dayOfWeek)
 		.thenComparing(TimetableEntry::startTime).thenComparing(TimetableEntry::id);
+	private static final ZoneId SCHOOL_ZONE = ZoneId.of("Africa/Douala");
 	private final TimetableRepository repository;
 	private final CallerScopeService callerScope;
 	private final EmployeeRepository employees;
@@ -148,6 +153,43 @@ public class TimetableApplicationService {
 		var daysOff = repository.findNonWorkingDays(school, year);
 		return new WeekSchedule(start, start.plusDays(6), start.datesUntil(start.plusDays(7))
 			.map(day -> buildDay(day, academicYear, entries, daysOff)).toList());
+	}
+
+	/**
+	 * Semaine de la salle de l'enfant. L'appelant a déjà vérifié le lien du tuteur et l'inscription.
+	 *
+	 * @param classroom salle de l'inscription, null si l'élève n'en a pas encore
+	 * @param date jour de la semaine voulue ; null pour la semaine en cours, ramenée dans l'année scolaire
+	 */
+	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+	public GuardianTimetable weekForGuardian(UUID school, UUID year, UUID classroom, LocalDate date) {
+		if (!licenses.canUseModule(school, SchoolModule.TIMETABLE, Instant.now())) {
+			throw new TimetableAccessDeniedException();
+		}
+		AcademicYear academicYear = year(school, year);
+		LocalDate day = date;
+		if (day == null) {
+			LocalDate today = LocalDate.now(SCHOOL_ZONE);
+			day = today.isBefore(academicYear.startsOn()) ? academicYear.startsOn()
+				: today.isAfter(academicYear.endsOn()) ? academicYear.endsOn() : today;
+		}
+		validateDate(day, academicYear);
+		LocalDate start = day.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+		String classroomName = classroom == null ? null
+			: classrooms.findInYear(school, year, classroom).orElseThrow(TimetableNotFoundException::new).name();
+		List<TimetableEntry> entries = classroom == null ? List.of() : entries(school, classroom);
+		var daysOff = repository.findNonWorkingDays(school, year);
+		Map<UUID, String> subjectNames = new HashMap<>();
+		Map<UUID, String> teacherNames = new HashMap<>();
+		var days = start.datesUntil(start.plusDays(7)).map(current -> buildDay(current, academicYear, entries, daysOff))
+			.map(schedule -> new GuardianTimetable.Day(schedule.date(), schedule.withinAcademicYear(), schedule.nonWorkingDay(),
+				schedule.entries().stream().map(entry -> new GuardianTimetable.Lesson(entry.startTime(), entry.endTime(),
+					subjectNames.computeIfAbsent(entry.subjectId(), id -> subjects.findByIdAndEstablishmentId(id, school)
+						.map(subject -> subject.name()).orElse("")),
+					entry.teacherId() == null ? null : teacherNames.computeIfAbsent(entry.teacherId(), id -> employees.findById(id)
+						.map(teacher -> teacher.firstName() + " " + teacher.lastName()).orElse(null)),
+					entry.roomCode())).toList())).toList();
+		return new GuardianTimetable(start, start.plusDays(6), classroomName, days);
 	}
 
 	@Transactional(readOnly = true)

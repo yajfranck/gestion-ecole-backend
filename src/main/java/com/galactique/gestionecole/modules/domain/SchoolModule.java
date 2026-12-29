@@ -15,6 +15,10 @@ public enum SchoolModule {
 	ATTENDANCE(LicenseFeature.ATTENDANCE, "can_attendance_"),
 	LEARNING_CONTENT(LicenseFeature.LEARNING_CONTENT, "can_learning_content_"),
 	REMOTE_SESSIONS(LicenseFeature.LEARNING_CONTENT, "can_remote_session_"),
+	/** Évaluations, notes et bulletins. */
+	GRADES(LicenseFeature.STUDENT_RECORDS, "can_grade_"),
+	/** Examens officiels : sessions, candidats et résultats. */
+	EXAMS(LicenseFeature.STUDENT_RECORDS, "can_exam_"),
 	TIMETABLE(LicenseFeature.SCHOOL_MANAGEMENT, "can_timetable_"),
 	COMMUNICATION(LicenseFeature.SCHOOL_MANAGEMENT, "can_announcement_", "can_conversation_"),
 	/** Aucune permission propre : l'accès des tuteurs est contrôlé par les services du portail. */

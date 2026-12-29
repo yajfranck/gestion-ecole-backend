@@ -7,6 +7,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.galactique.gestionecole.notifications.application.GuardianNotice;
 import com.galactique.gestionecole.establishments.domain.EstablishmentRepository;
 import com.galactique.gestionecole.schoolclasses.domain.AcademicYearRepository;
 import com.galactique.gestionecole.licenses.application.LicenseApplicationService;
@@ -21,8 +22,10 @@ public class PaymentReminderService {
     private final EstablishmentRepository establishments;
     private final LicenseApplicationService licenses;
     private final Clock clock;
+    private final org.springframework.context.ApplicationEventPublisher events;
     public PaymentReminderService(PaymentScheduleRepository repository,AcademicYearRepository years,
-        EstablishmentRepository establishments,LicenseApplicationService licenses,Clock clock) {
+        EstablishmentRepository establishments,LicenseApplicationService licenses,Clock clock,org.springframework.context.ApplicationEventPublisher events) {
+        this.events=events;
         this.repository=repository;this.years=years;this.establishments=establishments;this.licenses=licenses;this.clock=clock;
     }
     @Transactional public int generate(UUID school) {
@@ -48,8 +51,9 @@ public class PaymentReminderService {
                         if(days<0 || days>settings.daysBefore() || (settings.daysBefore()-days)%settings.repeatDays()!=0) { continue; }
                         kind="DUE_SOON";
                     }
-                    repository.notification(new Notification(UUID.randomUUID(),item.id(),school,item.studentId(),kind,today,
-                        item.feeName()+" · "+item.label()+" : solde "+com.galactique.gestionecole.shared.DisplayMoney.format(item.balance(),item.currency())+", échéance le "+item.dueOn()+ (kind.equals("OVERDUE")?" (délai de grâce expiré)":""),clock.instant()));
+                    String message=item.feeName()+" · "+item.label()+" : solde "+com.galactique.gestionecole.shared.DisplayMoney.format(item.balance(),item.currency())+", échéance le "+item.dueOn()+ (kind.equals("OVERDUE")?" (délai de grâce expiré)":"");
+                    repository.notification(new Notification(UUID.randomUUID(),item.id(),school,item.studentId(),kind,today,message,clock.instant()));
+                    events.publishEvent(new GuardianNotice(school,item.studentId(),GuardianNotice.Kind.PAYMENT_REMINDER,"{eleve} - "+message,item.id()+":"+today));
                     count++;
                 }
                 if(items.size()<100) { break; }

@@ -62,6 +62,26 @@ app:
     scheme: ${INVITATION_SCHEME:http}
     host: ${INVITATION_HOST:localhost}
     port: ${INVITATION_PORT:4200}
+  # Sans identifiants, aucun SMS n'est envoyé et la connexion par téléphone n'est pas proposée.
+  sms:
+    # Plafond commun des codes de connexion : limite le coût d'un abus.
+    max-codes-per-hour: ${SMS_MAX_CODES_PER_HOUR:500}
+    orange:
+      url: ${ORANGE_SMS_URL:https://api.orange.com}
+      client-id: ${ORANGE_SMS_CLIENT_ID:}
+      client-secret: ${ORANGE_SMS_CLIENT_SECRET:}
+      # Numéro d'envoi attribué par Orange, au format +237XXXXXXXXX.
+      sender: ${ORANGE_SMS_SENDER:}
+      sender-name: ${ORANGE_SMS_SENDER_NAME:}
+  online-payments:
+    notch-pay-url: ${NOTCH_PAY_URL:https://api.notchpay.co}
+    # 32 octets en Base64 (openssl rand -base64 32). Chiffre les clés des écoles : la perdre oblige à les ressaisir.
+    encryption-key: ${ONLINE_PAYMENT_ENCRYPTION_KEY:}
+    # Une clé de test inscrirait de faux versements : à n'activer que hors production.
+    test-keys-allowed: ${ONLINE_PAYMENT_TEST_KEYS_ALLOWED:false}
+  documents:
+    # Adresse du site imprimée dans les QR codes. Un document déjà imprimé garde l'ancienne si elle change.
+    client-url: ${DOCUMENTS_CLIENT_URL:${app.invitations.scheme}://${app.invitations.host}:${app.invitations.port}}
   learning:
     storage-root: ${LEARNING_STORAGE_ROOT:${java.io.tmpdir}/gestion-ecole/learning-private}
     max-file-size-bytes: ${LEARNING_MAX_FILE_SIZE_BYTES:10485760}

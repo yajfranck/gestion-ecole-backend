@@ -68,7 +68,10 @@ class AuthorizationRefactoringTests {
 			"AuthenticationController#logout",
 			"EmployeeController#acceptInvitation", "GuardianController#acceptInvitation", "TechnicalAdminController#acceptInvitation",
 			"PasswordResetController#requestPasswordReset", "PasswordResetController#confirmPasswordReset",
-			"ParentRegistrationController#registerParent", "ParentRegistrationController#confirmParentRegistration");
+			"ParentRegistrationController#registerParent", "ParentRegistrationController#confirmParentRegistration",
+			"PhoneAccessController#getLoginMethods", "PhoneAccessController#requestPhoneLoginCode", "PhoneAccessController#loginWithPhone",
+			// Ouverte par le QR code d'un document imprimé : le code aléatoire tient lieu d'autorisation.
+			"DocumentVerificationController#verifyDocument");
 		Set<String> catalog = directory.findAllPermissions().stream().map(Permission::code)
 			.collect(java.util.stream.Collectors.toSet());
 		int inspected = 0;

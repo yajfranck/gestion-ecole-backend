@@ -18,7 +18,13 @@ Ce document décrit la cible. Une fonctionnalité citée plus bas n'est donc pas
 | Frais, échéanciers, encaissements, reçus, rapports | Implémenté |
 | Cours, devoirs, pièces jointes et séances à distance par lien externe | Implémenté ; visioconférence intégrée hors MVP |
 | Offres, licences, abonnements SaaS, factures et paiements manuels, quotas | Implémenté ; aucun prélèvement ni paiement en ligne |
-| Campus (fonctionnalité `MULTI_CAMPUS`), annonces et messagerie dans l'application, journal d'audit général | Implémenté ; envois SMS et courriel prévus |
+| Campus (fonctionnalité `MULTI_CAMPUS`), annonces et messagerie dans l'application, journal d'audit général | Implémenté |
+| Notes, bulletins, examens officiels (CEP, BEPC, Probatoire, Bac, GCE) | Implémenté |
+| Justification d'absence, clôture de caisse, QR code de vérification des documents | Implémenté |
+| SMS (Orange) et connexion des parents par SMS | Implémenté ; inactif sans compte Orange SMS |
+| Paiement des frais par Orange Money et MTN MoMo (Notch Pay, un compte par école) | Implémenté ; inactif sans `ONLINE_PAYMENT_ENCRYPTION_KEY` et la clé de l'école |
+| Appel et saisie des notes hors ligne (web) | Implémenté ; la page doit avoir été ouverte avant la coupure |
+| Interface en anglais (web et mobile) | Implémenté ; PDF, SMS et messages du serveur en français |
 
 ## 1. Vision du produit
 
@@ -298,6 +304,12 @@ Entrées `.env` attendues, en plus de celles du service `postgres` (`POSTGRES_DB
 | `INVITATION_HOST` | oui | — | Hôte des liens d'invitation |
 | `INVITATION_PORT` | oui | — | Port des liens d'invitation |
 | `CORS_ALLOWED_ORIGINS` | oui | — | Origines autorisées à appeler l'API |
+| `ORANGE_SMS_CLIENT_ID`, `ORANGE_SMS_CLIENT_SECRET` | non | vide | Compte Orange SMS ; sans lui, aucun SMS ni connexion par téléphone |
+| `ORANGE_SMS_SENDER`, `ORANGE_SMS_SENDER_NAME` | non | vide | Numéro d'envoi (`+237…`) et nom affiché attribués par Orange |
+| `SMS_MAX_CODES_PER_HOUR` | non | `500` | Plafond de codes de connexion envoyés par heure |
+| `ONLINE_PAYMENT_ENCRYPTION_KEY` | non | vide | 32 octets en Base64 (`openssl rand -base64 32`). Chiffre les clés Notch Pay des écoles ; vide, le paiement en ligne reste fermé. À conserver : la perdre oblige les écoles à ressaisir leur clé |
+| `ONLINE_PAYMENT_TEST_KEYS_ALLOWED` | non | `false` | Accepte les clés de test Notch Pay. Jamais en production : les versements seraient fictifs |
+| `DOCUMENTS_CLIENT_URL` | non | adresse des invitations | Adresse du site imprimée dans les QR codes et utilisée au retour d’un paiement |
 | `BACKEND_BIND_IP` | non | `127.0.0.1` | Interface de publication de l'API |
 | `BACKEND_PORT` | non | `8080` | Port hôte de l'API |
 | `BACKEND_CONFIG_DIR` | non | `./backend-config` | Dossier de la configuration externe |
@@ -637,7 +649,7 @@ V53 (`db/migration/V53__add_payment_change_approvals.sql`) ajoute la double vali
 
 V54 (`db/migration/V54__add_technical_administrators.sql`) ajoute les administrateurs techniques et leur rôle `PLATFORM_TECHNICAL_ADMIN`, copié des droits de `ADMIN`. Une migration ultérieure qui donne une permission à `ADMIN` doit aussi la donner à ce rôle, sauf si elle est réservée au super administrateur ; `TechnicalAdminTests` vérifie cette égalité.
 
-À la création d’un établissement, les classes et les matières du contexte camerounais correspondant aux cycles déclarés sont amorcées dans la même transaction, de façon synchrone : un établissement n’est jamais visible sans son catalogue. Le contenu de référence est dans `schoolclasses/domain/CameroonEducationCatalog.java` et reste entièrement modifiable ensuite par l’administrateur de l’école.
+À la création d’un établissement, les classes et les matières du contexte camerounais correspondant aux cycles déclarés sont amorcées dans la même transaction, de façon synchrone : un établissement n’est jamais visible sans son catalogue. `COLLEGE` et `LYCEE` proposent les mêmes classes, de la Sixième à la Terminale : le collège relève du secteur privé, le lycée du secteur public. Un établissement est l’un ou l’autre, jamais les deux. Le contenu de référence est dans `schoolclasses/domain/CameroonEducationCatalog.java` et reste entièrement modifiable ensuite par l’administrateur de l’école.
 
 Le jeu de test VOGT a été retiré : aucun établissement, élève ou licence de test n'est inséré au démarrage.
 Le profil `local` utilise H2 en mémoire : arrêter puis redémarrer le processus recrée la base avec ces migrations.

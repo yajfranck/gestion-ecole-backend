@@ -7,7 +7,8 @@ public class GuardianIdentityConflictException extends RuntimeException {
 		GUARDIAN_EMAIL_LOCKED("This guardian already has an account; their email is their login and cannot be changed here"),
 		GUARDIAN_EMAIL_IN_USE("This email already belongs to another guardian or account; unlink this guardian and link that person instead"),
 		GUARDIAN_ACCESS_ACTIVE("This guardian already has an active access; no invitation is needed"),
-		GUARDIAN_EMAIL_MISSING("This guardian has no email address; add one to send the invitation");
+		GUARDIAN_EMAIL_MISSING("This guardian has no email address; add one to send the invitation"),
+		GUARDIAN_PHONE_MISSING("This guardian has no usable mobile phone number");
 
 		private final String detail;
 

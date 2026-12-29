@@ -39,6 +39,9 @@ import com.galactique.gestionecole.studentimports.domain.StudentImportError.Code
 import com.galactique.gestionecole.studentimports.domain.StudentImportRepository;
 import com.galactique.gestionecole.students.application.CreateStudentCommand;
 import com.galactique.gestionecole.students.application.StudentApplicationService;
+import com.galactique.gestionecole.students.application.StudentConflictException;
+import com.galactique.gestionecole.students.domain.StudentCivilStatus;
+import com.galactique.gestionecole.students.domain.StudentGender;
 import com.galactique.gestionecole.subscriptions.application.SubscriptionQuotaService;
 
 import jakarta.validation.Validator;
@@ -56,6 +59,10 @@ class StudentImportWriter {
 		Map.entry("oncle", GuardianRelationship.UNCLE), Map.entry("tante", GuardianRelationship.AUNT),
 		Map.entry("frere", GuardianRelationship.SIBLING), Map.entry("soeur", GuardianRelationship.SIBLING),
 		Map.entry("frere/soeur", GuardianRelationship.SIBLING), Map.entry("autre", GuardianRelationship.OTHER));
+
+	private static final Map<String, StudentGender> GENDERS = Map.of(
+		"m", StudentGender.MALE, "masculin", StudentGender.MALE, "male", StudentGender.MALE,
+		"f", StudentGender.FEMALE, "feminin", StudentGender.FEMALE, "female", StudentGender.FEMALE);
 
 	private record EmailValue(@Email String value) {
 	}
@@ -127,7 +134,13 @@ class StudentImportWriter {
 
 	private void save(UUID establishmentId, UUID academicYearId, PreparedRow row,
 		Map<UUID, PendingGuardianInvitation> invitations, String deferralApprovalReason, EmployeeActor actor) {
-		UUID studentId = students.create(establishmentId, row.student(), actor).id();
+		UUID studentId;
+		try {
+			studentId = students.create(establishmentId, row.student(), actor).id();
+		} catch (StudentConflictException exception) {
+			throw invalid(row.line(), StudentImportColumn.NATIONAL_STUDENT_NUMBER, Code.STUDENT_ALREADY_EXISTS,
+				"Une fiche de l’établissement, peut-être archivée, porte déjà ce matricule national");
+		}
 		try {
 			enrollments.createImported(establishmentId, academicYearId, studentId, row.placement().schoolClassId(),
 				row.placement().classroomId(), deferralApprovalReason, actor);
@@ -155,9 +168,15 @@ class StudentImportWriter {
 			.map(item -> new ClassWithRooms(item, catalog.findClassrooms(establishmentId, academicYearId, item.id(), actor)))
 			.toList());
 		Set<String> existingStudents = new HashSet<>();
-		students.findAll(establishmentId, actor).forEach(student ->
-			existingStudents.add(studentKey(student.lastName(), student.firstName(), student.dateOfBirth())));
+		Set<String> existingNumbers = new HashSet<>();
 		Map<String, Integer> studentLines = new HashMap<>();
+		Map<String, Integer> numberLines = new HashMap<>();
+		students.findAll(establishmentId, actor).forEach(student -> {
+			existingStudents.add(studentKey(student.lastName(), student.firstName(), student.dateOfBirth()));
+			if (student.civilStatus().nationalStudentNumber() != null) {
+				existingNumbers.add(student.civilStatus().nationalStudentNumber());
+			}
+		});
 		Map<String, String> guardianNames = new HashMap<>();
 		Map<UUID, Long> occupancy = new HashMap<>();
 		List<StudentImportError> errors = new ArrayList<>();
@@ -166,6 +185,8 @@ class StudentImportWriter {
 			int errorsBefore = errors.size();
 			checkCells(row, errors);
 			LocalDate dateOfBirth = dateOfBirth(row, errors);
+			StudentGender gender = gender(row, errors);
+			String nationalNumber = nationalNumber(row, existingNumbers, numberLines, errors);
 			GuardianRelationship relationship = relationship(row, errors);
 			String email = email(row, guardianNames, errors);
 			Placement placement = placement(row, resolver, occupancy, errors);
@@ -175,7 +196,8 @@ class StudentImportWriter {
 			}
 			if (errors.isEmpty()) {
 				prepared.add(new PreparedRow(row.line(), new CreateStudentCommand(
-					row.get(StudentImportColumn.STUDENT_FIRST_NAME), row.get(StudentImportColumn.STUDENT_LAST_NAME), dateOfBirth),
+					row.get(StudentImportColumn.STUDENT_FIRST_NAME), row.get(StudentImportColumn.STUDENT_LAST_NAME), dateOfBirth,
+					null, new StudentCivilStatus(gender, row.get(StudentImportColumn.PLACE_OF_BIRTH), nationalNumber)),
 					placement, row.get(StudentImportColumn.GUARDIAN_FIRST_NAME),
 					row.get(StudentImportColumn.GUARDIAN_LAST_NAME), email, relationship));
 			}
@@ -221,6 +243,43 @@ class StudentImportWriter {
 		errors.add(error(row, StudentImportColumn.DATE_OF_BIRTH, Code.INVALID_VALUE,
 			"Date invalide ; formats acceptés : JJ/MM/AAAA ou AAAA-MM-JJ"));
 		return null;
+	}
+
+	private static StudentGender gender(StudentImportRow row, List<StudentImportError> errors) {
+		String value = usable(row, StudentImportColumn.GENDER);
+		if (value == null) {
+			return null;
+		}
+		StudentGender gender = GENDERS.get(ImportText.normalize(value));
+		if (gender == null) {
+			errors.add(error(row, StudentImportColumn.GENDER, Code.INVALID_VALUE,
+				"Sexe inconnu ; valeurs acceptées : M, F, masculin, féminin"));
+		}
+		return gender;
+	}
+
+	/** Une fiche archivée peut encore porter le matricule : la création le refuse alors, et tout le fichier est annulé. */
+	private static String nationalNumber(StudentImportRow row, Set<String> existingNumbers,
+		Map<String, Integer> numberLines, List<StudentImportError> errors) {
+		String number = StudentCivilStatus.normalizeNationalNumber(
+			usable(row, StudentImportColumn.NATIONAL_STUDENT_NUMBER));
+		if (number == null) {
+			return null;
+		}
+		if (!StudentCivilStatus.isValidNationalNumber(number)) {
+			errors.add(error(row, StudentImportColumn.NATIONAL_STUDENT_NUMBER, Code.INVALID_VALUE,
+				"Matricule invalide ; lettres, chiffres, tirets et barres obliques, 30 caractères maximum"));
+			return null;
+		}
+		Integer firstLine = numberLines.putIfAbsent(number, row.line());
+		if (firstLine != null) {
+			errors.add(error(row, StudentImportColumn.NATIONAL_STUDENT_NUMBER, Code.DUPLICATE_IN_FILE,
+				"Matricule national déjà présent ligne " + firstLine));
+		} else if (existingNumbers.contains(number)) {
+			errors.add(error(row, StudentImportColumn.NATIONAL_STUDENT_NUMBER, Code.STUDENT_ALREADY_EXISTS,
+				"Un élève de l’établissement porte déjà ce matricule national"));
+		}
+		return number;
 	}
 
 	private static GuardianRelationship relationship(StudentImportRow row, List<StudentImportError> errors) {

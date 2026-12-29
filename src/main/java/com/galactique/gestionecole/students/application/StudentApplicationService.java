@@ -14,6 +14,7 @@ import com.galactique.gestionecole.establishments.domain.Establishment;
 import com.galactique.gestionecole.licenses.application.LicenseApplicationService;
 import com.galactique.gestionecole.licenses.domain.LicenseFeature;
 import com.galactique.gestionecole.students.domain.Student;
+import com.galactique.gestionecole.students.domain.StudentCivilStatus;
 import com.galactique.gestionecole.students.domain.StudentPage;
 import com.galactique.gestionecole.students.domain.StudentRepository;
 import com.galactique.gestionecole.students.domain.StudentStatus;
@@ -42,8 +43,9 @@ public class StudentApplicationService {
 	@Transactional
 	public Student create(UUID establishmentId, CreateStudentCommand command, EmployeeActor actor) {
 		requireAccessibleEstablishment(establishmentId, actor);
+		requireAvailableNationalNumber(establishmentId, null, command.civilStatus());
 		try {
-			Student student = studentRepository.save(establishmentId, command.firstName(), command.lastName(), command.dateOfBirth(), normalizeHealth(command.healthNotes()));
+			Student student = studentRepository.save(establishmentId, command.firstName(), command.lastName(), command.dateOfBirth(), normalizeHealth(command.healthNotes()), command.civilStatus());
 			statuses.recordCreation(student, actor.username());
 			return student;
 		} catch (DataIntegrityViolationException exception) {
@@ -101,6 +103,13 @@ public class StudentApplicationService {
 			.orElseThrow(StudentNotFoundException::new);
 	}
 
+	/** Fiche complète d'un enfant ; l'appelant a déjà vérifié le lien du tuteur avec l'élève. */
+	@Transactional(readOnly = true)
+	public Student findForGuardian(UUID establishmentId, UUID studentId) {
+		return studentRepository.findByIdAndEstablishmentId(studentId, establishmentId)
+			.orElseThrow(StudentNotFoundException::new);
+	}
+
 	private Student findActiveStudent(UUID establishmentId, UUID studentId, EmployeeActor actor) {
 		requireAccessibleEstablishment(establishmentId, actor);
 		return studentRepository.findByIdAndEstablishmentId(studentId, establishmentId)
@@ -113,9 +122,12 @@ public class StudentApplicationService {
 		Student current = findActiveStudent(establishmentId, studentId, actor);
 		String firstName = command.firstName() == null ? current.firstName() : command.firstName();
 		String lastName = command.lastName() == null ? current.lastName() : command.lastName();
+		StudentCivilStatus civilStatus = current.civilStatus().merge(command.gender(), command.placeOfBirth(),
+			command.nationalStudentNumber());
+		requireAvailableNationalNumber(establishmentId, studentId, civilStatus);
 		return studentRepository.updateProfile(studentId, establishmentId, firstName, lastName,
 			command.dateOfBirth() == null ? current.dateOfBirth() : command.dateOfBirth(),
-            command.healthNotes() == null ? current.healthNotes() : normalizeHealth(command.healthNotes()));
+            command.healthNotes() == null ? current.healthNotes() : normalizeHealth(command.healthNotes()), civilStatus);
 	}
 
 	@Transactional
@@ -136,6 +148,17 @@ public class StudentApplicationService {
 	public List<StudentStatusChange> findStatusHistory(UUID establishmentId, UUID studentId, EmployeeActor actor) {
 		findIncludingArchived(establishmentId, studentId, actor);
 		return statuses.findHistory(establishmentId, studentId);
+	}
+
+	private void requireAvailableNationalNumber(UUID establishmentId, UUID studentId, StudentCivilStatus civilStatus) {
+		if (civilStatus.nationalStudentNumber() == null) {
+			return;
+		}
+		studentRepository.findIdByNationalStudentNumber(establishmentId, civilStatus.nationalStudentNumber())
+			.filter(owner -> !owner.equals(studentId)).ifPresent(owner -> {
+				throw new StudentConflictException("NATIONAL_STUDENT_NUMBER_TAKEN",
+					"National student number is already used by another student of this establishment");
+			});
 	}
 
     private String normalizeHealth(String notes) {

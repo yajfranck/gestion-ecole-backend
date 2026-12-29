@@ -289,6 +289,9 @@ public class JdbcPaymentScheduleRepository implements PaymentScheduleRepository 
     @Override public void credit(Credit c) {
         update("INSERT INTO tuition_credit_entries(id,establishment_id,student_id,currency,amount,kind,receipt_number,reason,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",c.id(),c.establishmentId(),c.studentId(),c.currency(),c.amount(),c.kind(),c.receiptNumber(),c.reason(),c.createdBy(),c.createdAt());
     }
+    @Override public void creditPaymentMethod(UUID creditId, String paymentMethodCode) {
+        update("UPDATE tuition_credit_entries SET payment_method_code=? WHERE id=?",paymentMethodCode,creditId);
+    }
     @Override public boolean renewal(UUID school, UUID student, UUID currentEnrollment, UUID year) {
         return jdbc.queryForObject("SELECT COUNT(*) FROM enrollments WHERE establishment_id=? AND student_id=? AND id<>? AND NOT (status='CANCELLED' AND academic_year_id=?)",Long.class,school,student,currentEnrollment,year)>0;
     }

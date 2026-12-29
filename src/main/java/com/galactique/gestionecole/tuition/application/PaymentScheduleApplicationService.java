@@ -267,7 +267,12 @@ public class PaymentScheduleApplicationService {
             payments.add(paid.payment());
         }
         if(command.useCredit()) { repository.credit(new Credit(UUID.randomUUID(),school,student,currency,amount.negate(),"APPLY",receipt,"Credit applied to payment schedules",actor.username(),clock.instant())); }
-        if(remaining.signum()>0) { repository.credit(new Credit(UUID.randomUUID(),school,student,currency,remaining,"DEPOSIT",receipt,"Explicitly accepted overpayment",actor.username(),clock.instant())); }
+        if(remaining.signum()>0) {
+            var deposit=new Credit(UUID.randomUUID(),school,student,currency,remaining,"DEPOSIT",receipt,"Explicitly accepted overpayment",actor.username(),clock.instant());
+            repository.credit(deposit);
+            // La clôture de caisse doit savoir dans quel moyen de paiement l'argent est entré.
+            repository.creditPaymentMethod(deposit.id(),command.paymentMethodCode().toUpperCase(Locale.ROOT));
+        }
         return new BatchResult(UUID.randomUUID(),receipt,amount,amount.subtract(remaining),remaining,currency,command.useCredit(),List.copyOf(payments));
     }
     <T> T idempotent(UUID school,UUID student,String key,Object request,Class<T> resultType,Supplier<T> action) {

@@ -45,6 +45,13 @@ tags:
 - name: Messagerie
 - name: Cours à distance
 - name: Abonnements SaaS
+- name: Présences
+- name: Vérification de documents
+- name: Notes et bulletins
+- name: Examens officiels
+- name: Connexion par téléphone
+- name: Notifications
+- name: Paiement en ligne
 paths:
   "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classrooms/rollover":
     parameters:
@@ -3424,7 +3431,7 @@ paths:
         '404':
           description: Établissement absent, désactivé ou hors périmètre.
         '409':
-          description: Numéro d'élève déjà utilisé dans l'établissement.
+          description: Numéro d'élève ou matricule national (code NATIONAL_STUDENT_NUMBER_TAKEN) déjà utilisé dans l'établissement.
       x-permission-expression: hasAuthority('can_student_create')
       security:
       - bearerAuth: []
@@ -3510,7 +3517,7 @@ paths:
         '404':
           description: Élève absent, archivé ou hors périmètre.
         '409':
-          description: Numéro d'élève déjà utilisé dans l'établissement.
+          description: Numéro d'élève ou matricule national (code NATIONAL_STUDENT_NUMBER_TAKEN) déjà utilisé dans l'établissement.
       x-permission-expression: "hasAuthority('can_student_update') and (#request.healthNotes() == null or hasAuthority('can_student_health_read'))"
       security:
       - bearerAuth: []
@@ -5536,6 +5543,101 @@ paths:
           description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
       x-permission-expression: hasAuthority('can_guardian_read_children')
       description: 'Autorisation fonctionnelle : hasAuthority(''can_guardian_read_children''). '
+  ? "/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/timetable"
+  : get:
+      tags:
+      - Parents et tuteurs
+      summary: Consulter la semaine de cours de son enfant
+      operationId: getGuardianChildTimetable
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_guardian_read_children')
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: date, in: query, required: false, schema: {type: string, format: date}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GuardianTimetableResponse'}
+        '400': {description: Paramètre invalide.}
+        '401': {description: Authentification requise.}
+        '403': {description: "Permission, licence ou module refusé."}
+        '404': {description: "Enfant lié, année, inscription ou ressource introuvable."}
+  ? "/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/payments/{paymentId}/receipt/pdf"
+  : get:
+      tags:
+      - Parents et tuteurs
+      summary: Télécharger le reçu d'un paiement de son enfant
+      operationId: downloadGuardianChildReceipt
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_guardian_read_children')
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: paymentId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/pdf:
+              schema: {type: string, format: binary}
+        '400': {description: Paramètre invalide.}
+        '401': {description: Authentification requise.}
+        '403': {description: "Permission, licence ou module refusé."}
+        '404': {description: "Enfant lié, année, inscription ou ressource introuvable."}
+  ? "/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/enrollment-certificate"
+  : get:
+      tags:
+      - Parents et tuteurs
+      summary: Savoir si le certificat de son enfant est disponible
+      operationId: getGuardianChildCertificateAvailability
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_guardian_read_children')
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CertificateAvailabilityResponse'}
+        '400': {description: Paramètre invalide.}
+        '401': {description: Authentification requise.}
+        '403': {description: "Permission, licence ou module refusé."}
+        '404': {description: "Enfant lié, année, inscription ou ressource introuvable."}
+  ? "/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/enrollment-certificate/pdf"
+  : get:
+      tags:
+      - Parents et tuteurs
+      summary: Télécharger le certificat de scolarité de son enfant
+      operationId: downloadGuardianChildCertificate
+      security:
+      - bearerAuth: []
+      x-permission-expression: hasAuthority('can_guardian_read_children')
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Succès.
+          content:
+            application/pdf:
+              schema: {type: string, format: binary}
+        '400': {description: Paramètre invalide.}
+        '401': {description: Authentification requise.}
+        '403': {description: "Permission, licence ou module refusé."}
+        '404': {description: "Enfant lié, année, inscription ou ressource introuvable."}
+        '409': {description: "Inscription annulée (ENROLLMENT_NOT_ACTIVE) ou frais exigés non réglés (REQUIRED_FEES_UNPAID)."}
   "/api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/attendance":
     get:
       tags:
@@ -10314,6 +10416,1120 @@ paths:
       x-permission-expression: hasAuthority('can_saas_payment_record')
       security:
       - bearerAuth: []
+  /api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/absence-justifications:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [Parents et tuteurs]
+      summary: Lister les justifications d'absence de mon enfant
+      operationId: getChildAbsenceJustifications
+      responses:
+        '200':
+          description: Demandes, la plus récente en premier.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/GuardianAbsenceJustificationResponse'}
+        '403': {description: Permission, module ou licence insuffisants.}
+        '404': {description: Demande ou contexte introuvable.}
+    post:
+      tags: [Parents et tuteurs]
+      summary: Justifier une absence de mon enfant
+      operationId: submitChildAbsenceJustification
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [startsOn, endsOn, reason]
+              properties:
+                startsOn: {type: string, format: date}
+                endsOn: {type: string, format: date}
+                reason: {type: string, maxLength: 1000}
+                file: {type: string, format: binary, description: 'PDF, PNG, JPEG ou WebP, 10 Mo maximum.'}
+      responses:
+        '201':
+          description: Demande envoyée.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GuardianAbsenceJustificationResponse'
+        '400': {description: Période, motif ou pièce invalide (code INVALID_DOCUMENT).}
+        '409': {description: Période déjà couverte (code OVERLAPPING_REQUEST).}
+        '403': {description: Permission, module ou licence insuffisants.}
+        '404': {description: Demande ou contexte introuvable.}
+  /api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/absence-justifications/{justificationId}:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: justificationId, in: path, required: true, schema: {type: string, format: uuid}}
+    delete:
+      tags: [Parents et tuteurs]
+      summary: Retirer une demande en attente
+      operationId: withdrawChildAbsenceJustification
+      responses:
+        '204': {description: Demande et pièce supprimées.}
+        '409': {description: Déjà traitée (code ALREADY_REVIEWED).}
+        '403': {description: Permission, module ou licence insuffisants.}
+        '404': {description: Demande ou contexte introuvable.}
+  /api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/absence-justifications/{justificationId}/document:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: justificationId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [Parents et tuteurs]
+      summary: Télécharger la pièce jointe de ma demande
+      operationId: downloadChildAbsenceDocument
+      responses:
+        '200':
+          description: Pièce jointe.
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '403': {description: Permission, module ou licence insuffisants.}
+        '404': {description: Demande ou contexte introuvable.}
+  /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/absence-justifications:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [Présences]
+      summary: Lister les justifications reçues des familles
+      operationId: searchAbsenceJustifications
+      parameters:
+      - {name: status, in: query, schema: {type: string, enum: [PENDING, ACCEPTED, REJECTED]}}
+      - {name: page, in: query, schema: {type: integer, default: 0}}
+      - {name: size, in: query, schema: {type: integer, default: 10, maximum: 100}}
+      responses:
+        '200':
+          description: Page de demandes, en attente d'abord.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  content: {type: array, items: {$ref: '#/components/schemas/AbsenceJustificationResponse'}}
+                  page: {type: integer}
+                  size: {type: integer}
+                  totalElements: {type: integer, format: int64}
+                  totalPages: {type: integer}
+                  first: {type: boolean}
+                  last: {type: boolean}
+        '403': {description: Permission, module ou licence insuffisants.}
+        '404': {description: Demande ou contexte introuvable.}
+  /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/absence-justifications/{justificationId}/document:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: justificationId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [Présences]
+      summary: Télécharger la pièce jointe d'une famille
+      operationId: downloadAbsenceDocument
+      responses:
+        '200':
+          description: Pièce jointe.
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '403': {description: Permission, module ou licence insuffisants.}
+        '404': {description: Demande ou contexte introuvable.}
+  /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/absence-justifications/{justificationId}/review:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: justificationId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [Présences]
+      summary: Accepter ou refuser une justification
+      operationId: reviewAbsenceJustification
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accepted]
+              properties:
+                accepted: {type: boolean}
+                comment: {type: [string, 'null'], maxLength: 500, description: Obligatoire pour un refus.}
+      responses:
+        '200':
+          description: Demande traitée.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AbsenceJustificationResponse'
+        '400': {description: Commentaire manquant pour un refus.}
+        '409': {description: Déjà traitée (code ALREADY_REVIEWED).}
+        '403': {description: Permission, module ou licence insuffisants.}
+        '404': {description: Demande ou contexte introuvable.}
+  /api/v1/establishments/{establishmentId}/cash-closings/current:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [Frais et paiements]
+      summary: Consulter les mouvements non clôturés de ma caisse
+      operationId: getOpenCashDesk
+      responses:
+        '200':
+          description: Montants attendus par moyen de paiement et devise.
+          content: {application/json: {schema: {$ref: '#/components/schemas/OpenCashDeskResponse'}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: Établissement ou clôture introuvable.}
+  /api/v1/establishments/{establishmentId}/cash-closings:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [Frais et paiements]
+      summary: Lister les clôtures de caisse
+      description: Toutes les caisses avec can_payment_closing_read, sinon seulement la sienne.
+      operationId: searchCashClosings
+      parameters:
+      - {name: from, in: query, schema: {type: string, format: date}}
+      - {name: to, in: query, schema: {type: string, format: date}}
+      - {name: page, in: query, schema: {type: integer, default: 0}}
+      - {name: size, in: query, schema: {type: integer, default: 10, maximum: 100}}
+      responses:
+        '200':
+          description: Page de clôtures, la plus récente d'abord.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  content: {type: array, items: {$ref: '#/components/schemas/CashClosingResponse'}}
+                  page: {type: integer}
+                  totalElements: {type: integer, format: int64}
+                  totalPages: {type: integer}
+                  first: {type: boolean}
+                  last: {type: boolean}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: Établissement ou clôture introuvable.}
+    post:
+      tags: [Frais et paiements]
+      summary: Compter, signer et clôturer ma caisse
+      operationId: closeCashDesk
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lines]
+              properties:
+                lines:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [paymentMethodCode, currency, expected, counted]
+                    properties:
+                      paymentMethodCode: {type: string}
+                      currency: {type: string}
+                      expected: {type: number, description: 'Montant affiché, hors fonds de caisse.'}
+                      openingFloat: {type: number, default: 0, description: Espèces seulement.}
+                      counted: {type: number}
+                comment: {type: [string, 'null'], maxLength: 1000, description: Obligatoire en cas d'écart.}
+      responses:
+        '201':
+          description: Caisse clôturée.
+          content: {application/json: {schema: {$ref: '#/components/schemas/CashClosingResponse'}}}
+        '400': {description: Montant invalide ou écart sans commentaire (DIFFERENCE_COMMENT_REQUIRED).}
+        '409': {description: 'Code CASH_MOVED ou NOTHING_TO_CLOSE.'}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: Établissement ou clôture introuvable.}
+  /api/v1/establishments/{establishmentId}/cash-closings/{closingId}/verification:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: closingId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [Frais et paiements]
+      summary: Contresigner la clôture d'une autre personne
+      operationId: verifyCashClosing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {comment: {type: [string, 'null'], maxLength: 1000}}}
+      responses:
+        '200':
+          description: Clôture contresignée.
+          content: {application/json: {schema: {$ref: '#/components/schemas/CashClosingResponse'}}}
+        '409': {description: 'Code SELF_VERIFICATION ou ALREADY_VERIFIED.'}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: Établissement ou clôture introuvable.}
+  /api/v1/document-verifications/{code}:
+    parameters:
+    - {name: code, in: path, required: true, schema: {type: string}}
+    get:
+      tags: ['Vérification de documents']
+      summary: 'Vérifier un document imprimé à partir de son QR code'
+      operationId: verifyDocument
+      description: 'Route publique. Le code aléatoire de 144 bits figure seulement sur le document.'
+      security: []
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/DocumentVerificationResponse'}}}
+        '404': {description: 'Code inconnu.'}
+  /api/v1/establishments/{establishmentId}/logo:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: ['Établissements']
+      summary: 'Lire le logo'
+      operationId: getLogo
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Fichier.
+          content: {image/png: {schema: {type: string, format: binary}}, image/jpeg: {schema: {type: string, format: binary}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+    put:
+      tags: ['Établissements']
+      summary: 'Enregistrer le logo imprimé sur les documents'
+      operationId: saveLogo
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {multipart/form-data: {schema: {type: object, required: [file], properties: {file: {type: string, format: binary}}}}}
+      responses:
+        '204': {description: Effectué.}
+        '400': {description: 'Image illisible ou format refusé (code INVALID_PICTURE).'}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+    delete:
+      tags: ['Établissements']
+      summary: 'Retirer le logo'
+      operationId: deleteLogo
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Effectué.}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+  /api/v1/establishments/{establishmentId}/students/{studentId}/photo:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: ['Élèves']
+      summary: 'Lire la photo d’un élève'
+      operationId: getStudentPhoto
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Fichier.
+          content: {image/png: {schema: {type: string, format: binary}}, image/jpeg: {schema: {type: string, format: binary}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+    put:
+      tags: ['Élèves']
+      summary: 'Enregistrer la photo d’un élève'
+      operationId: saveStudentPhoto
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {multipart/form-data: {schema: {type: object, required: [file], properties: {file: {type: string, format: binary}}}}}
+      responses:
+        '204': {description: Effectué.}
+        '400': {description: 'Image illisible ou format refusé (code INVALID_PICTURE).'}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+    delete:
+      tags: ['Élèves']
+      summary: 'Retirer la photo d’un élève'
+      operationId: deleteStudentPhoto
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Effectué.}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+  /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/grades/settings:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: ['Notes et bulletins']
+      summary: 'Lire le barème, les mentions et les trimestres'
+      operationId: getGradingSettings
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/GradingSettingsResponse'}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+    put:
+      tags: ['Notes et bulletins']
+      summary: 'Enregistrer les règles de notation'
+      operationId: saveGradingSettings
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/GradingSettingsRequest'}}}
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/GradingSettingsResponse'}}}
+        '400': {description: 'Règle invalide.'}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+        '409': {description: 'Bulletins publiés (code GRADES_PUBLISHED).'}
+  /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/grades/classes/{schoolClassId}/coefficients:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: schoolClassId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: ['Notes et bulletins']
+      summary: 'Lire les coefficients d’une classe'
+      operationId: getSubjectCoefficients
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/SubjectCoefficient'}}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+    put:
+      tags: ['Notes et bulletins']
+      summary: 'Enregistrer les coefficients d’une classe'
+      operationId: saveSubjectCoefficients
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [coefficients], properties: {coefficients: {type: array, items: {$ref: '#/components/schemas/SubjectCoefficient'}}}}}}
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/SubjectCoefficient'}}}}
+        '400': {description: 'Coefficient ou matière invalide.'}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+  /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/grades/classrooms/{classroomId}/assessments:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: classroomId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: ['Notes et bulletins']
+      summary: 'Lister les évaluations d’une salle'
+      operationId: getAssessments
+      security: [{bearerAuth: []}]
+      parameters:
+      - {name: periodId, in: query, required: true, schema: {type: string, format: uuid}}
+      - {name: subjectId, in: query, required: false, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/AssessmentResponse'}}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+    post:
+      tags: ['Notes et bulletins']
+      summary: 'Créer une évaluation'
+      operationId: createAssessment
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/AssessmentRequest'}}}
+      responses:
+        '201':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/AssessmentResponse'}}}
+        '400': {description: 'Date hors période, note maximale ou poids invalide.'}
+        '403': {description: 'Permission, module ou licence insuffisants, ou matière d’un autre enseignant (code NOT_YOUR_SUBJECT).'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+        '409': {description: 'Bulletins publiés (code GRADES_PUBLISHED).'}
+  /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/grades/assessments/{assessmentId}:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: assessmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    put:
+      tags: ['Notes et bulletins']
+      summary: 'Modifier une évaluation'
+      operationId: updateAssessment
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/AssessmentRequest'}}}
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/AssessmentResponse'}}}
+        '400': {description: 'Donnée invalide.'}
+        '403': {description: 'Permission, module ou licence insuffisants, ou matière d’un autre enseignant (code NOT_YOUR_SUBJECT).'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+        '409': {description: 'Bulletins publiés (code GRADES_PUBLISHED).'}
+    delete:
+      tags: ['Notes et bulletins']
+      summary: 'Supprimer une évaluation et ses notes'
+      operationId: deleteAssessment
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Effectué.}
+        '403': {description: 'Permission, module ou licence insuffisants, ou matière d’un autre enseignant (code NOT_YOUR_SUBJECT).'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+        '409': {description: 'Bulletins publiés (code GRADES_PUBLISHED).'}
+  /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/grades/assessments/{assessmentId}/scores:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: assessmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: ['Notes et bulletins']
+      summary: 'Lire les notes d’une évaluation'
+      operationId: getScores
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ScoreSheetResponse'}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+    put:
+      tags: ['Notes et bulletins']
+      summary: 'Enregistrer des notes'
+      operationId: saveScores
+      description: 'Les élèves absents de la requête gardent leur note.'
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/SaveScoresRequest'}}}
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ScoreSheetResponse'}}}
+        '400': {description: 'Note hors barème.'}
+        '403': {description: 'Permission, module ou licence insuffisants, ou matière d’un autre enseignant (code NOT_YOUR_SUBJECT).'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+        '409': {description: 'Notes modifiées entre-temps (SCORES_CHANGED) ou bulletins publiés (GRADES_PUBLISHED).'}
+  /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/grades/classrooms/{classroomId}/results/{scopeId}:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: classroomId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: scopeId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: ['Notes et bulletins']
+      summary: 'Calculer les résultats d’une salle'
+      operationId: getClassResults
+      description: 'scopeId désigne une période du calendrier ou un trimestre des réglages.'
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ClassResultsResponse'}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+  /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/grades/classrooms/{classroomId}/results/{scopeId}/council:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: classroomId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: scopeId, in: path, required: true, schema: {type: string, format: uuid}}
+    put:
+      tags: ['Notes et bulletins']
+      summary: 'Enregistrer les appréciations du conseil de classe'
+      operationId: saveClassCouncil
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [entries], properties: {entries: {type: array, items: {type: object, required: [studentId], properties: {studentId: {type: string, format: uuid}, appreciation: {type: [string, 'null'], maxLength: 500}, decision: {type: [string, 'null'], maxLength: 100}}}}}}}}
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ClassResultsResponse'}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+        '409': {description: 'Bulletins publiés (code GRADES_PUBLISHED).'}
+  /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/grades/classrooms/{classroomId}/results/{scopeId}/publication:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: classroomId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: scopeId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: ['Notes et bulletins']
+      summary: 'Publier les bulletins d’une salle'
+      operationId: publishReportCards
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ClassResultsResponse'}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+        '409': {description: 'Déjà publiés (GRADES_PUBLISHED) ou aucune note (NOTHING_TO_PUBLISH).'}
+    delete:
+      tags: ['Notes et bulletins']
+      summary: 'Retirer la publication'
+      operationId: withdrawReportCards
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ClassResultsResponse'}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+  /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/grades/classrooms/{classroomId}/results/{scopeId}/students/{studentId}/pdf:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: classroomId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: scopeId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: ['Notes et bulletins']
+      summary: 'Télécharger un bulletin publié'
+      operationId: downloadReportCard
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Fichier.
+          content: {application/pdf: {schema: {type: string, format: binary}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+  /api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/report-cards:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: ['Notes et bulletins']
+      summary: 'Lister les bulletins publiés de mon enfant'
+      operationId: getChildReportCards
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/GuardianReportCardResponse'}}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+  /api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/report-cards/{reportCardId}/pdf:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: reportCardId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: ['Notes et bulletins']
+      summary: 'Télécharger un bulletin de mon enfant'
+      operationId: downloadChildReportCard
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Fichier.
+          content: {application/pdf: {schema: {type: string, format: binary}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+  /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollments/{enrollmentId}/repeating:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: enrollmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    put:
+      tags: ['Inscriptions']
+      summary: 'Indiquer si l’élève redouble'
+      operationId: setEnrollmentRepeating
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, properties: {repeating: {type: [boolean, 'null']}}}}}
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/EnrollmentResponse'}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+  /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/exam-sessions:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: ['Examens officiels']
+      summary: 'Lister les sessions d’examen de l’année'
+      operationId: getExamSessions
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/ExamSessionResponse'}}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+    post:
+      tags: ['Examens officiels']
+      summary: 'Créer une session d’examen'
+      operationId: createExamSession
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/SaveExamSessionRequest'}}}
+      responses:
+        '201':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ExamSessionResponse'}}}
+        '400': {description: 'Donnée invalide (code INVALID_REQUEST).'}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+        '409': {description: 'Nom déjà utilisé (NAME_TAKEN).'}
+  /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/exam-sessions/{sessionId}:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: sessionId, in: path, required: true, schema: {type: string, format: uuid}}
+    put:
+      tags: ['Examens officiels']
+      summary: 'Modifier une session et ses pièces'
+      operationId: updateExamSession
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/SaveExamSessionRequest'}}}
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ExamSessionResponse'}}}
+        '400': {description: 'Donnée invalide (code INVALID_REQUEST).'}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+        '409': {description: 'Nom déjà utilisé (NAME_TAKEN) ou pièce déjà reçue (DOCUMENT_RECEIVED).'}
+    delete:
+      tags: ['Examens officiels']
+      summary: 'Supprimer une session sans candidat'
+      operationId: deleteExamSession
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Effectué.}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+        '409': {description: 'La session a des candidats (SESSION_HAS_CANDIDATES).'}
+  /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/exam-sessions/{sessionId}/eligible-students:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: sessionId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: ['Examens officiels']
+      summary: 'Lister les élèves d’une classe pas encore candidats'
+      operationId: getEligibleStudents
+      security: [{bearerAuth: []}]
+      parameters:
+      - {name: schoolClassId, in: query, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/ExamStudent'}}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+  /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/exam-sessions/{sessionId}/candidates:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: sessionId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: ['Examens officiels']
+      summary: 'Lister les candidats'
+      operationId: getExamCandidates
+      description: 'fees vaut null sans can_tuition_read.'
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/ExamCandidateResponse'}}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+    post:
+      tags: ['Examens officiels']
+      summary: 'Ajouter des candidats'
+      operationId: registerExamCandidates
+      description: 'Un élève déjà candidat est ignoré.'
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [studentIds], properties: {studentIds: {type: array, minItems: 1, maxItems: 500, items: {type: string, format: uuid}}}}}}
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/ExamCandidateResponse'}}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+  /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/exam-sessions/{sessionId}/candidates/{candidateId}:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: sessionId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: candidateId, in: path, required: true, schema: {type: string, format: uuid}}
+    put:
+      tags: ['Examens officiels']
+      summary: 'Mettre à jour le dossier et le résultat'
+      operationId: updateExamCandidate
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/UpdateExamCandidateRequest'}}}
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ExamCandidateResponse'}}}
+        '400': {description: 'Donnée invalide (code INVALID_REQUEST).'}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+        '409': {description: 'Numéro déjà attribué (CANDIDATE_NUMBER_TAKEN).'}
+    delete:
+      tags: ['Examens officiels']
+      summary: 'Retirer un candidat sans résultat'
+      operationId: removeExamCandidate
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Effectué.}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+        '409': {description: 'Un résultat est enregistré (CANDIDATE_HAS_RESULT).'}
+  /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/exam-sessions/{sessionId}/candidates/export:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: sessionId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: ['Examens officiels']
+      summary: 'Exporter la liste des candidats'
+      operationId: exportExamCandidates
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Fichier.
+          content: {text/csv: {schema: {type: string, format: binary}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+  /api/v1/login/methods:
+    get:
+      tags: ['Connexion par téléphone']
+      summary: 'Moyens de connexion disponibles'
+      operationId: getLoginMethods
+      security: []
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {type: object, required: [phone], properties: {phone: {type: boolean}}}}}
+  /api/v1/login/phone/code:
+    post:
+      tags: ['Connexion par téléphone']
+      summary: 'Demander un code de connexion par SMS'
+      operationId: requestPhoneLoginCode
+      description: 'Réponse identique que le numéro ouvre un compte ou non.'
+      security: []
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/PhoneRequest'}}}
+      responses:
+        '202': {description: Effectué.}
+        '400': {description: 'Numéro invalide (code INVALID_PHONE).'}
+        '429': {description: 'Trop de demandes depuis cette adresse.'}
+        '503': {description: 'SMS indisponible (code PHONE_LOGIN_UNAVAILABLE).'}
+  /api/v1/login/phone:
+    post:
+      tags: ['Connexion par téléphone']
+      summary: 'Se connecter avec un code SMS'
+      operationId: loginWithPhone
+      security: []
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/PhoneCodeRequest'}}}
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/TokenResponse'}}}
+        '401': {description: 'Code incorrect, expiré ou déjà utilisé.'}
+        '429': {description: 'Trop d’essais ; voir Retry-After.'}
+  /api/v1/guardians/me/phone-access:
+    get:
+      tags: ['Connexion par téléphone']
+      summary: 'Mon numéro de connexion'
+      operationId: getPhoneAccess
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/PhoneAccess'}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+    put:
+      tags: ['Connexion par téléphone']
+      summary: 'Valider mon numéro de connexion'
+      operationId: confirmPhoneAccess
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/PhoneCodeRequest'}}}
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/PhoneAccess'}}}
+        '400': {description: 'Numéro ou code invalide.'}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+        '409': {description: 'PHONE_IN_USE ou NOT_A_PARENT_ACCOUNT.'}
+    delete:
+      tags: ['Connexion par téléphone']
+      summary: 'Retirer mon numéro de connexion'
+      operationId: removePhoneAccess
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Effectué.}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+        '409': {description: 'PHONE_IS_ONLY_ACCESS.'}
+  /api/v1/guardians/me/phone-access/code:
+    post:
+      tags: ['Connexion par téléphone']
+      summary: 'Recevoir un code pour valider mon numéro'
+      operationId: requestPhoneAccessCode
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/PhoneRequest'}}}
+      responses:
+        '202': {description: Effectué.}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+        '409': {description: 'NOT_A_PARENT_ACCOUNT.'}
+        '429': {description: 'TOO_MANY_CODES.'}
+        '503': {description: 'PHONE_LOGIN_UNAVAILABLE ou SMS_NOT_SENT.'}
+  /api/v1/establishments/{establishmentId}/students/{studentId}/guardians/{guardianId}/phone-access:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: guardianId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: ['Connexion par téléphone']
+      summary: 'Ouvrir l’accès parent par téléphone'
+      operationId: openGuardianPhoneAccess
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/GuardianResponse'}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+        '409': {description: 'GUARDIAN_PHONE_MISSING, GUARDIAN_SHARED, GUARDIAN_ACCESS_ACTIVE ou PHONE_IN_USE.'}
+        '503': {description: 'PHONE_LOGIN_UNAVAILABLE.'}
+  /api/v1/establishments/{establishmentId}/notification-settings:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: ['Notifications']
+      summary: 'Réglages des SMS aux parents'
+      operationId: getNotificationSettings
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/NotificationSettingsResponse'}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+    put:
+      tags: ['Notifications']
+      summary: 'Modifier les réglages des SMS'
+      operationId: saveNotificationSettings
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/NotificationSettingsRequest'}}}
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/NotificationSettingsResponse'}}}
+        '400': {description: 'Valeurs invalides.'}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+  /api/v1/establishments/{establishmentId}/online-payment-settings:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: ['Paiement en ligne']
+      summary: 'Compte de paiement en ligne de l’école'
+      operationId: getOnlinePaymentSettings
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/OnlinePaymentSettings'}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+    put:
+      tags: ['Paiement en ligne']
+      summary: 'Enregistrer la clé publique Notch Pay'
+      operationId: saveOnlinePaymentKey
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/OnlinePaymentKeyRequest'}}}
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/OnlinePaymentSettings'}}}
+        '400': {description: 'INVALID_KEY ou TEST_KEY_REFUSED.'}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+        '503': {description: 'ENCRYPTION_NOT_CONFIGURED ou PROVIDER_UNAVAILABLE.'}
+    delete:
+      tags: ['Paiement en ligne']
+      summary: 'Fermer le paiement en ligne'
+      operationId: removeOnlinePaymentKey
+      description: 'Les paiements déjà ouverts restent vérifiés.'
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Effectué.}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+  /api/v1/establishments/{establishmentId}/online-payments:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: ['Paiement en ligne']
+      summary: 'Les 100 paiements en ligne les plus récents'
+      operationId: getOnlinePayments
+      security: [{bearerAuth: []}]
+      parameters:
+      - {name: status, in: query, required: false, schema: {$ref: '#/components/schemas/OnlinePaymentStatus'}}
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/StaffOnlinePayment'}}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+  /api/v1/establishments/{establishmentId}/online-payments/{onlinePaymentId}/retry:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: onlinePaymentId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: ['Paiement en ligne']
+      summary: 'Réessayer d’enregistrer un paiement à vérifier'
+      operationId: retryOnlinePayment
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/StaffOnlinePayment'}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+        '409': {description: 'NOT_REVIEWABLE.'}
+  /api/v1/establishments/{establishmentId}/online-payments/{onlinePaymentId}/resolution:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: onlinePaymentId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: ['Paiement en ligne']
+      summary: 'Classer un paiement traité hors de l’application'
+      operationId: resolveOnlinePayment
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/OnlinePaymentResolutionRequest'}}}
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/StaffOnlinePayment'}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+        '409': {description: 'NOT_REVIEWABLE.'}
+  /api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/tuition-fees/{chargeId}/online-payment-options:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: chargeId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: ['Paiement en ligne']
+      summary: 'Moyens et montants proposés pour un frais'
+      operationId: getChildOnlinePaymentOptions
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/OnlinePaymentOptions'}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+  /api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/tuition-fees/{chargeId}/online-payments:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: chargeId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: ['Paiement en ligne']
+      summary: 'Ouvrir un paiement mobile'
+      operationId: startChildOnlinePayment
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/OnlinePaymentRequest'}}}
+      responses:
+        '201':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/GuardianOnlinePayment'}}}
+        '400': {description: 'INVALID_AMOUNT ou INVALID_PHONE.'}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+        '409': {description: 'PAYMENT_IN_PROGRESS, ONLINE_PAYMENT_UNAVAILABLE, METHOD_UNAVAILABLE ou règle de paiement de l’école.'}
+        '503': {description: 'PROVIDER_UNAVAILABLE.'}
+  /api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/online-payments:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: ['Paiement en ligne']
+      summary: 'Paiements en ligne de l’enfant'
+      operationId: getChildOnlinePayments
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/GuardianOnlinePayment'}}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+  /api/v1/establishments/{establishmentId}/guardians/me/children/{studentId}/school-years/{academicYearId}/online-payments/{onlinePaymentId}:
+    parameters:
+    - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: studentId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: onlinePaymentId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: ['Paiement en ligne']
+      summary: 'État à jour d’un paiement en ligne'
+      operationId: getChildOnlinePayment
+      description: 'Interroge Notch Pay si le paiement est en attente, au plus toutes les 5 secondes.'
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/GuardianOnlinePayment'}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
+    delete:
+      tags: ['Paiement en ligne']
+      summary: 'Annuler un paiement en attente'
+      operationId: cancelChildOnlinePayment
+      description: 'Renvoie l’état obtenu : le paiement a pu aboutir entre-temps.'
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Réponse.
+          content: {application/json: {schema: {$ref: '#/components/schemas/GuardianOnlinePayment'}}}
+        '403': {description: 'Permission, module ou licence insuffisants.'}
+        '404': {description: 'Ressource introuvable dans ce contexte.'}
 components:
   securitySchemes:
     bearerAuth:
@@ -10322,6 +11538,292 @@ components:
       bearerFormat: JWT
       description: JWT obtenu par POST /api/v1/login.
   schemas:
+    OnlinePaymentStatus:
+      type: string
+      enum: [PENDING, RECORDED, TO_REVIEW, RESOLVED, FAILED, CANCELED, EXPIRED]
+    OnlinePaymentKeyRequest:
+      type: object
+      required: [publicKey]
+      properties: {publicKey: {type: string, minLength: 8, maxLength: 200}}
+    OnlinePaymentSettings:
+      type: object
+      required: [ready, configured, testMode, toReview]
+      properties:
+        ready: {type: boolean, description: La plateforme sait chiffrer les clés.}
+        configured: {type: boolean}
+        keyHint: {type: [string, 'null'], description: Quatre derniers caractères.}
+        testMode: {type: boolean}
+        configuredAt: {type: [string, 'null'], format: date-time}
+        toReview: {type: integer}
+    OnlinePaymentResolutionRequest:
+      type: object
+      required: [note]
+      properties: {note: {type: string, maxLength: 500}}
+    OnlinePaymentRequest:
+      type: object
+      required: [amount, methodCode, phone]
+      properties: {amount: {type: number}, methodCode: {type: string, maxLength: 40}, phone: {type: string, maxLength: 40}}
+    GuardianOnlinePayment:
+      type: object
+      required: [id, chargeId, feeName, amount, currency, methodCode, status, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        chargeId: {type: string, format: uuid}
+        feeName: {type: string}
+        amount: {type: number}
+        currency: {type: string}
+        methodCode: {type: string}
+        status: {$ref: '#/components/schemas/OnlinePaymentStatus'}
+        authorizationUrl: {type: [string, 'null'], format: uri}
+        paymentId: {type: [string, 'null'], format: uuid}
+        createdAt: {type: string, format: date-time}
+    OnlinePaymentOptions:
+      type: object
+      required: [available, methods, balance, expectedAmount, currency, partialAllowed]
+      properties:
+        available: {type: boolean}
+        methods:
+          type: array
+          items: {type: object, required: [code, name], properties: {code: {type: string}, name: {type: string}}}
+        balance: {type: number}
+        expectedAmount: {type: number}
+        currency: {type: string}
+        partialAllowed: {type: boolean}
+        pending:
+          oneOf:
+          - $ref: '#/components/schemas/GuardianOnlinePayment'
+          - {type: 'null'}
+    StaffOnlinePayment:
+      type: object
+      required: [id, studentId, feeName, amount, currency, methodCode, status, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        studentId: {type: string, format: uuid}
+        studentName: {type: [string, 'null']}
+        feeName: {type: string}
+        amount: {type: number}
+        currency: {type: string}
+        methodCode: {type: string}
+        status: {$ref: '#/components/schemas/OnlinePaymentStatus'}
+        issue: {type: [string, 'null']}
+        providerReference: {type: [string, 'null']}
+        paymentId: {type: [string, 'null'], format: uuid}
+        createdAt: {type: string, format: date-time}
+        completedAt: {type: [string, 'null'], format: date-time}
+        resolvedBy: {type: [string, 'null']}
+        resolutionNote: {type: [string, 'null']}
+    PhoneRequest:
+      type: object
+      required: [phone]
+      properties: {phone: {type: string, maxLength: 40}}
+    PhoneCodeRequest:
+      type: object
+      required: [phone, code]
+      properties: {phone: {type: string, maxLength: 40}, code: {type: string, maxLength: 12}}
+    PhoneAccess:
+      type: object
+      required: [phone, available, passwordless]
+      properties:
+        phone: {type: [string, 'null'], description: Numéro international.}
+        available: {type: boolean}
+        passwordless: {type: boolean, description: Compte sans e-mail ni mot de passe.}
+    NotificationSettingsRequest:
+      type: object
+      required: [smsAbsence, smsPaymentReminder, smsReportCard, monthlySmsLimit]
+      properties:
+        smsAbsence: {type: boolean}
+        smsPaymentReminder: {type: boolean}
+        smsReportCard: {type: boolean}
+        monthlySmsLimit: {type: integer, minimum: 0, maximum: 100000}
+    NotificationSettingsResponse:
+      allOf:
+      - $ref: '#/components/schemas/NotificationSettingsRequest'
+      - type: object
+        required: [smsAvailable, smsUsedThisMonth, smsFailedThisMonth]
+        properties: {smsAvailable: {type: boolean}, smsUsedThisMonth: {type: integer}, smsFailedThisMonth: {type: integer}}
+    SaveExamSessionRequest:
+      type: object
+      required: [type, name, documents]
+      properties:
+        type: {type: string, enum: [CEP, BEPC, PROBATOIRE, BACCALAUREAT, GCE_ORDINARY, GCE_ADVANCED]}
+        name: {type: string, maxLength: 120}
+        registrationDeadline: {type: [string, 'null'], format: date}
+        startsOn: {type: [string, 'null'], format: date}
+        documents: {type: array, maxItems: 30, items: {type: object, required: [label], properties: {id: {type: [string, 'null'], format: uuid}, label: {type: string, maxLength: 120}}}}
+    ExamSessionResponse:
+      allOf:
+      - $ref: '#/components/schemas/SaveExamSessionRequest'
+      - type: object
+        properties:
+          id: {type: string, format: uuid}
+          candidates: {type: integer}
+          submitted: {type: integer}
+          admitted: {type: integer}
+          failed: {type: integer}
+          absent: {type: integer}
+    ExamStudent:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        studentNumber: {type: string}
+        nationalStudentNumber: {type: [string, 'null']}
+        firstName: {type: string}
+        lastName: {type: string}
+        gender: {type: [string, 'null']}
+        dateOfBirth: {type: [string, 'null'], format: date}
+        placeOfBirth: {type: [string, 'null']}
+        className: {type: [string, 'null']}
+        classroomName: {type: [string, 'null']}
+        activeEnrollment: {type: boolean}
+    UpdateExamCandidateRequest:
+      type: object
+      required: [receivedDocumentIds, result]
+      properties:
+        receivedDocumentIds: {type: array, items: {type: string, format: uuid}}
+        candidateNumber: {type: [string, 'null'], maxLength: 40}
+        center: {type: [string, 'null'], maxLength: 120}
+        series: {type: [string, 'null'], maxLength: 40}
+        submittedOn: {type: [string, 'null'], format: date}
+        result: {type: string, enum: [PENDING, ADMITTED, FAILED, ABSENT]}
+        mention: {type: [string, 'null'], maxLength: 60}
+    ExamCandidateResponse:
+      allOf:
+      - $ref: '#/components/schemas/UpdateExamCandidateRequest'
+      - type: object
+        properties:
+          id: {type: string, format: uuid}
+          student: {$ref: '#/components/schemas/ExamStudent'}
+          fees: {type: [array, 'null'], items: {type: object, properties: {currency: {type: string}, billed: {type: number}, paid: {type: number}}}}
+    DocumentVerificationResponse:
+      type: object
+      properties:
+        type: {type: string, enum: [PAYMENT_RECEIPT, ENROLLMENT_CERTIFICATE, REPORT_CARD]}
+        status: {type: string, enum: [VALID, PARTIALLY_REVERSED, CANCELLED]}
+        establishmentName: {type: string}
+        establishmentCode: {type: string}
+        academicYearName: {type: string}
+        reference: {type: string}
+        studentName: {type: string}
+        subject: {type: string, description: 'Frais, classe ou résultat selon le document.'}
+        amount: {type: [number, 'null']}
+        currency: {type: [string, 'null']}
+        reversedAmount: {type: [number, 'null']}
+        recordedAt: {type: string, format: date-time}
+    GradingSettingsRequest:
+      type: object
+      required: [scale, passingAverage, mentions, terms]
+      properties:
+        scale: {type: number}
+        passingAverage: {type: number}
+        mentions: {type: array, maxItems: 20, items: {type: object, required: [minimum, label], properties: {minimum: {type: number}, label: {type: string, maxLength: 60}}}}
+        terms: {type: array, maxItems: 12, items: {type: object, required: [name, periods], properties: {id: {type: [string, 'null'], format: uuid}, name: {type: string, maxLength: 100}, periods: {type: array, minItems: 1, items: {type: object, required: [periodId, weight], properties: {periodId: {type: string, format: uuid}, weight: {type: number}}}}}}}
+    GradingSettingsResponse:
+      allOf:
+      - $ref: '#/components/schemas/GradingSettingsRequest'
+      - type: object
+        properties:
+          periods: {type: array, items: {type: object, properties: {id: {type: string, format: uuid}, name: {type: string}, startsOn: {type: string, format: date}, endsOn: {type: string, format: date}}}}
+    SubjectCoefficient:
+      type: object
+      required: [subjectId, coefficient]
+      properties:
+        subjectId: {type: string, format: uuid}
+        subjectName: {type: string, readOnly: true}
+        coefficient: {type: [number, 'null'], description: 'null en lecture : pas encore fixé, compté comme 1. Obligatoire en écriture.'}
+    AssessmentRequest:
+      type: object
+      required: [subjectId, periodId, title, assessedOn, maxScore, weight]
+      properties:
+        subjectId: {type: string, format: uuid}
+        periodId: {type: string, format: uuid}
+        title: {type: string, maxLength: 120}
+        assessedOn: {type: string, format: date}
+        maxScore: {type: number}
+        weight: {type: number}
+    AssessmentResponse:
+      allOf:
+      - $ref: '#/components/schemas/AssessmentRequest'
+      - type: object
+        properties:
+          id: {type: string, format: uuid}
+          classroomId: {type: string, format: uuid}
+          version: {type: integer, format: int64}
+          recordedScores: {type: integer}
+    ScoreSheetResponse:
+      type: object
+      properties:
+        assessment: {$ref: '#/components/schemas/AssessmentResponse'}
+        scores: {type: array, items: {type: object, properties: {studentId: {type: string, format: uuid}, studentNumber: {type: string}, firstName: {type: string}, lastName: {type: string}, score: {type: [number, 'null']}, absent: {type: boolean}}}}
+    SaveScoresRequest:
+      type: object
+      required: [expectedVersion, scores]
+      properties:
+        expectedVersion: {type: integer, format: int64}
+        scores: {type: array, maxItems: 500, items: {type: object, required: [studentId], properties: {studentId: {type: string, format: uuid}, score: {type: [number, 'null']}, absent: {type: boolean, default: false}}}}
+    ReportCard:
+      type: object
+      properties:
+        studentId: {type: string, format: uuid}
+        studentNumber: {type: string}
+        nationalStudentNumber: {type: [string, 'null']}
+        firstName: {type: string}
+        lastName: {type: string}
+        gender: {type: [string, 'null']}
+        dateOfBirth: {type: [string, 'null'], format: date}
+        repeating: {type: [boolean, 'null']}
+        className: {type: string}
+        classroomName: {type: string}
+        academicYearName: {type: string}
+        scopeName: {type: string}
+        scale: {type: number}
+        passingAverage: {type: number}
+        lines:
+          type: array
+          items:
+            type: object
+            properties:
+              subjectId: {type: string, format: uuid}
+              subject: {type: string}
+              teacher: {type: [string, 'null']}
+              coefficient: {type: number}
+              periods: {type: array, items: {type: object, properties: {name: {type: string}, average: {type: [number, 'null']}}}}
+              average: {type: [number, 'null']}
+              points: {type: [number, 'null']}
+              rank: {type: [integer, 'null']}
+              classAverage: {type: [number, 'null']}
+              lowest: {type: [number, 'null']}
+              highest: {type: [number, 'null']}
+              mention: {type: [string, 'null']}
+        totalPoints: {type: number}
+        totalCoefficients: {type: number}
+        average: {type: [number, 'null']}
+        rank: {type: [integer, 'null']}
+        rankedCount: {type: integer}
+        studentCount: {type: integer}
+        classAverage: {type: [number, 'null']}
+        lowestAverage: {type: [number, 'null']}
+        highestAverage: {type: [number, 'null']}
+        mention: {type: [string, 'null']}
+        justifiedAbsences: {type: integer}
+        unjustifiedAbsences: {type: integer}
+        appreciation: {type: [string, 'null']}
+        decision: {type: [string, 'null']}
+    ClassResultsResponse:
+      type: object
+      properties:
+        classroomId: {type: string, format: uuid}
+        classroomName: {type: string}
+        className: {type: string}
+        scopeId: {type: string, format: uuid}
+        scopeName: {type: string}
+        published: {type: boolean}
+        cards: {type: array, items: {$ref: '#/components/schemas/ReportCard'}}
+    GuardianReportCardResponse:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        publishedAt: {type: string, format: date-time}
+        content: {$ref: '#/components/schemas/ReportCard'}
     AnnouncementRequest:
       type: object
       properties:
@@ -10686,7 +12188,7 @@ components:
         totalPages: {type: integer}
     SchoolModule:
       type: string
-      enum: [TUITION, ATTENDANCE, LEARNING_CONTENT, REMOTE_SESSIONS, TIMETABLE, COMMUNICATION, PARENT_PORTAL, MULTI_CAMPUS, ADMISSIONS, STUDENT_IMPORT, STUDENT_REPORTS]
+      enum: [TUITION, ATTENDANCE, LEARNING_CONTENT, REMOTE_SESSIONS, TIMETABLE, GRADES, EXAMS, COMMUNICATION, PARENT_PORTAL, MULTI_CAMPUS, ADMISSIONS, STUDENT_IMPORT, STUDENT_REPORTS]
     SchoolModulesResponse:
       type: object
       required: [establishmentId, establishmentCode, establishmentName, modules]
@@ -12391,6 +13893,8 @@ components:
       type: string
       description: Cycle scolaire du Cameroun. Les quatre premières valeurs relèvent
         du sous-système francophone, les quatre suivantes du sous-système anglophone.
+        COLLEGE (secteur privé) et LYCEE (secteur public) proposent les mêmes classes,
+        de la Sixième à la Terminale, et ne peuvent pas être cumulés (400).
       enum:
       - MATERNELLE
       - PRIMAIRE
@@ -12720,6 +14224,104 @@ components:
           type: [string, 'null']
         cancellationReason:
           type: [string, 'null']
+    GuardianAbsenceJustificationResponse:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        startsOn: {type: string, format: date}
+        endsOn: {type: string, format: date}
+        reason: {type: string}
+        status: {type: string, enum: [PENDING, ACCEPTED, REJECTED]}
+        fileName: {type: [string, 'null']}
+        submittedAt: {type: string, format: date-time}
+        reviewedAt: {type: [string, 'null'], format: date-time}
+        reviewComment: {type: [string, 'null']}
+    AbsenceJustificationResponse:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        startsOn: {type: string, format: date}
+        endsOn: {type: string, format: date}
+        reason: {type: string}
+        status: {type: string, enum: [PENDING, ACCEPTED, REJECTED]}
+        fileName: {type: [string, 'null']}
+        submittedAt: {type: string, format: date-time}
+        reviewedAt: {type: [string, 'null'], format: date-time}
+        reviewComment: {type: [string, 'null']}
+        studentId: {type: string, format: uuid}
+        studentName: {type: string}
+        submittedBy: {type: string}
+        reviewedBy: {type: [string, 'null']}
+    OpenCashDeskResponse:
+      type: object
+      properties:
+        cashier: {type: string}
+        since: {type: string, format: date-time}
+        operations: {type: integer}
+        lines:
+          type: array
+          items:
+            type: object
+            properties:
+              paymentMethodCode: {type: string}
+              paymentMethodName: {type: string}
+              currency: {type: string}
+              received: {type: number}
+              returned: {type: number}
+              expected: {type: number}
+    CashClosingResponse:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        own: {type: boolean, description: Clôture de l'appelant.}
+        cashier: {type: string}
+        periodStart: {type: string, format: date-time}
+        closedAt: {type: string, format: date-time}
+        comment: {type: [string, 'null']}
+        verifiedBy: {type: [string, 'null']}
+        verifiedAt: {type: [string, 'null'], format: date-time}
+        verificationComment: {type: [string, 'null']}
+        lines:
+          type: array
+          items:
+            type: object
+            properties:
+              paymentMethodCode: {type: string}
+              paymentMethodName: {type: string}
+              currency: {type: string}
+              received: {type: number}
+              returned: {type: number}
+              expected: {type: number}
+              openingFloat: {type: number}
+              counted: {type: number}
+              difference: {type: number}
+    GuardianTimetableResponse:
+      type: object
+      required: [startsOn, endsOn, days]
+      properties:
+        startsOn: {type: string, format: date}
+        endsOn: {type: string, format: date}
+        classroomName: {type: [string, 'null'], description: Null tant que l'enfant n'a pas de salle.}
+        days:
+          type: array
+          items:
+            type: object
+            required: [date, withinAcademicYear, lessons]
+            properties:
+              date: {type: string, format: date}
+              withinAcademicYear: {type: boolean}
+              nonWorkingDay: {type: [string, 'null']}
+              lessons:
+                type: array
+                items:
+                  type: object
+                  required: [startTime, endTime, subjectName]
+                  properties:
+                    startTime: {type: string, format: time}
+                    endTime: {type: string, format: time}
+                    subjectName: {type: string}
+                    teacherName: {type: [string, 'null']}
+                    roomCode: {type: [string, 'null']}
     CreateStudentRequest:
       type: object
       additionalProperties: false
@@ -12735,6 +14337,18 @@ components:
           type: [string, "null"]
           maxLength: 4000
           description: Notes de santé facultatives. En PATCH, omission/null conserve et chaîne blanche efface.
+        gender:
+          type: [string, "null"]
+          enum: [MALE, FEMALE, null]
+        placeOfBirth:
+          type: [string, "null"]
+          maxLength: 150
+          description: Lieu de naissance. En PATCH, omission/null conserve et chaîne blanche efface.
+        nationalStudentNumber:
+          type: [string, "null"]
+          maxLength: 40
+          pattern: "^[A-Za-z0-9/\\-\\s]*$"
+          description: Matricule national, 30 caractères maximum hors espaces, unique dans l'établissement. En PATCH, omission/null conserve et chaîne blanche efface.
         firstName:
           type: string
           minLength: 1
@@ -12756,6 +14370,18 @@ components:
           type: [string, "null"]
           maxLength: 4000
           description: Notes de santé facultatives. En PATCH, omission/null conserve et chaîne blanche efface.
+        gender:
+          type: [string, "null"]
+          enum: [MALE, FEMALE, null]
+        placeOfBirth:
+          type: [string, "null"]
+          maxLength: 150
+          description: Lieu de naissance. En PATCH, omission/null conserve et chaîne blanche efface.
+        nationalStudentNumber:
+          type: [string, "null"]
+          maxLength: 40
+          pattern: "^[A-Za-z0-9/\\-\\s]*$"
+          description: Matricule national, 30 caractères maximum hors espaces, unique dans l'établissement. En PATCH, omission/null conserve et chaîne blanche efface.
         firstName:
           type: string
           minLength: 1
@@ -12788,6 +14414,14 @@ components:
           type: [string, "null"]
           maxLength: 4000
           description: Notes de santé, null sans can_student_health_read et toujours null dans les listes.
+        gender:
+          type: [string, "null"]
+          enum: [MALE, FEMALE, null]
+        placeOfBirth:
+          type: [string, "null"]
+        nationalStudentNumber:
+          type: [string, "null"]
+          description: Matricule national, distinct du numéro interne studentNumber.
         id:
           type: string
           format: uuid
@@ -13509,7 +15143,6 @@ components:
       required:
       - firstName
       - lastName
-      - email
       properties:
         phone: {type: [string, "null"], maxLength: 40}
         postalAddress: {type: [string, "null"], maxLength: 254}
@@ -13523,7 +15156,8 @@ components:
           minLength: 1
           maxLength: 100
         email:
-          type: string
+          description: Facultatif si `phone` est un numéro de mobile valide.
+          type: [string, 'null']
           format: email
           maxLength: 254
     CertificateAvailabilityResponse:
@@ -13628,6 +15262,7 @@ components:
           enum:
           - INVITATION_SENT
           - ACCESS_ALREADY_ACTIVE
+          - NO_PORTAL_ACCESS
     AcceptGuardianInvitationRequest:
       type: object
       additionalProperties: false

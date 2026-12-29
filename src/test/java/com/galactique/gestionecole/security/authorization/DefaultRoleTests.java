@@ -53,7 +53,7 @@ class DefaultRoleTests {
 
 	@Test
 	void parentsReadOnlyTheirChildrenAndStaffKeepsPersonalAccess() {
-		assertEquals(new TreeSet<>(Set.of("can_guardian_admission_read", "can_guardian_admission_write", "can_guardian_read_children", "can_communication_read_self",
+		assertEquals(new TreeSet<>(Set.of("can_guardian_absence_write", "can_guardian_payment_write", "can_guardian_admission_read", "can_guardian_admission_write", "can_guardian_read_children", "can_communication_read_self",
 			"can_establishment_read", "can_academic_year_read", "can_user_change_password")), permissions("PARENT"));
 		assertEquals(new TreeSet<>(STAFF), permissions("STAFF"));
 	}
@@ -66,7 +66,7 @@ class DefaultRoleTests {
 			"can_learning_content_read", "can_learning_content_create", "can_learning_content_update"));
 		expected.addAll(Set.of("can_learning_content_publish", "can_learning_content_archive", "can_remote_session_read",
 			"can_remote_session_create", "can_remote_session_update", "can_remote_session_cancel",
-			"can_remote_session_attendance_write"));
+			"can_remote_session_attendance_write", "can_grade_read", "can_grade_write"));
 		assertEquals(expected, permissions("TEACHER"));
 	}
 
@@ -102,7 +102,7 @@ class DefaultRoleTests {
 			"can_tuition_read", "can_tuition_outstanding_read", "can_payment_schedule_read", "can_payment_record",
 			"can_payment_receipt_read", "can_payment_plan_read"));
 		// Le reste passe par une demande que la caisse ne peut pas valider elle-même.
-		expected.addAll(Set.of("can_payment_change_create", "can_payment_change_read"));
+		expected.addAll(Set.of("can_payment_change_create", "can_payment_change_read", "can_payment_closing_create"));
 		assertEquals(expected, permissions("CASHIER"));
 	}
 

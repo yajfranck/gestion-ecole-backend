@@ -117,6 +117,24 @@ class StudentImportControllerTests {
 	}
 
 	@Test
+	void importsTheCivilStatusAndRefusesANationalNumberUsedTwice() throws Exception {
+		var fixture = fixture();
+		String header = "nom_eleve;prenom_eleve;sexe;lieu_naissance;matricule_national;classe;nom_tuteur;prenom_tuteur\n";
+		awaitFinished(fixture, submit(fixture, header + "Ngo;Awa;Féminin;Douala;ce 24-1;Cinquième;Ngo;Jean\n"))
+			.andExpect(jsonPath("$.status").value("COMPLETED"));
+		assertEquals(1, jdbc.queryForObject("""
+			SELECT COUNT(*) FROM students WHERE establishment_id = ? AND gender = 'FEMALE' AND place_of_birth = 'Douala'
+				AND national_student_number = 'CE24-1'""", Integer.class, fixture.schoolId()));
+
+		awaitFinished(fixture, submit(fixture, header + "Eto;Un;M;;CE24-1;Cinquième;Eto;Jean\n"
+			+ "Eto;Deux;X;;CE24-2;Cinquième;Eto;Jean\n" + "Eto;Trois;;;ce24-2;Cinquième;Eto;Jean\n"))
+			.andExpect(jsonPath("$.status").value("FAILED"))
+			.andExpect(jsonPath("$.errors[?(@.line == 2)].code", contains("STUDENT_ALREADY_EXISTS")))
+			.andExpect(jsonPath("$.errors[?(@.line == 3)].column", contains("sexe")))
+			.andExpect(jsonPath("$.errors[?(@.line == 4)].code", contains("DUPLICATE_IN_FILE")));
+	}
+
+	@Test
 	void reportsEveryInvalidRowAndSavesNothing() throws Exception {
 		var fixture = fixture();
 		String email = "shared-" + UUID.randomUUID() + "@example.org";

@@ -45,6 +45,15 @@ public class TuitionExceptionHandler {
 		return problem(HttpStatus.CONFLICT, exception.getMessage());
 	}
 
+	@ExceptionHandler(com.galactique.gestionecole.tuition.application.CashClosingException.class)
+	ResponseEntity<ProblemDetail> handleCashClosing(com.galactique.gestionecole.tuition.application.CashClosingException exception) {
+		var status = exception.reason() == com.galactique.gestionecole.tuition.application.CashClosingException.Reason.DIFFERENCE_COMMENT_REQUIRED
+			? HttpStatus.BAD_REQUEST : HttpStatus.CONFLICT;
+		var detail = ProblemDetail.forStatusAndDetail(status, exception.getMessage());
+		detail.setProperty("code", exception.reason().name());
+		return ResponseEntity.status(status).body(detail);
+	}
+
 	private ResponseEntity<ProblemDetail> problem(HttpStatus status, String detail) {
 		return ResponseEntity.status(status).body(ProblemDetail.forStatusAndDetail(status, detail));
 	}

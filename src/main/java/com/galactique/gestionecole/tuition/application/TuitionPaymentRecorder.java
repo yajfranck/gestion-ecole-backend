@@ -34,6 +34,36 @@ public class TuitionPaymentRecorder {
 		return recordInternal(establishmentId, studentId, chargeId, amount, paymentMethodCode, reference, recordedBy, allocations, false, null, null, null);
 	}
 
+	/** Conditions d'un versement, lues sans rien inscrire. */
+	public record Terms(String feeName, String currency, BigDecimal balance, BigDecimal expectedAmount, boolean partialAllowed, boolean payable,
+		java.util.List<com.galactique.gestionecole.tuition.domain.TuitionPaymentMethod> methods) { }
+
+	@Transactional(readOnly = true)
+	public Terms terms(UUID establishmentId, UUID studentId, UUID academicYearId, UUID chargeId) {
+		var charge = repository.findCharge(chargeId, establishmentId, studentId, academicYearId).orElseThrow(TuitionNotFoundException::new);
+		BigDecimal balance = charge.amount().subtract(repository.sumPayments(chargeId));
+		var schedule = scheduleRepository.schedule(establishmentId, studentId, chargeId);
+		// Sans échéancier enregistré, tout le reste est attendu et un versement partiel est admis.
+		BigDecimal expected = schedule.isEmpty() ? balance : schedules.expectedPayment(charge);
+		boolean partial = schedule.map(PaymentScheduleManager::acceptsPartialPayment).orElse(true);
+		return new Terms(charge.name(), charge.currency(), balance, expected, partial, !paymentOrder.eligibility(charge).blocked(), repository.findPaymentMethods(establishmentId));
+	}
+
+	/** Comme {@link #terms}, en réservant l'élève jusqu'à la fin de la transaction appelante. */
+	@Transactional
+	public Terms lockTerms(UUID establishmentId, UUID studentId, UUID academicYearId, UUID chargeId) {
+		scheduleRepository.lockStudent(establishmentId, studentId);
+		return terms(establishmentId, studentId, academicYearId, chargeId);
+	}
+
+	/** Lève l'erreur que lèverait l'encaissement : ordre des frais ou versement partiel refusé. */
+	@Transactional(readOnly = true)
+	public void requirePayable(UUID establishmentId, UUID studentId, UUID academicYearId, UUID chargeId, BigDecimal amount) {
+		var charge = repository.findCharge(chargeId, establishmentId, studentId, academicYearId).orElseThrow(TuitionNotFoundException::new);
+		paymentOrder.validate(charge);
+		scheduleRepository.schedule(establishmentId, studentId, chargeId).ifPresent(schedule -> schedules.checkPartialPayment(charge, schedule, amount, null));
+	}
+
 	@Transactional
 	public RecordedPayment recordCredit(UUID establishmentId, UUID studentId, UUID chargeId, BigDecimal amount,
 		String reference, String recordedBy, java.util.List<PaymentScheduleManager.AllocationInput> allocations) {

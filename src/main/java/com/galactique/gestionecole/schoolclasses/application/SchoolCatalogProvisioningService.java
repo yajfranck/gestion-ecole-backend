@@ -1,6 +1,7 @@
 package com.galactique.gestionecole.schoolclasses.application;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -11,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.galactique.gestionecole.establishments.domain.EstablishmentType;
 import com.galactique.gestionecole.schoolclasses.domain.CameroonEducationCatalog;
 import com.galactique.gestionecole.schoolclasses.domain.CameroonEducationCatalog.CatalogEntry;
+import com.galactique.gestionecole.schoolclasses.domain.CameroonEducationCatalog.ClassGroup;
 import com.galactique.gestionecole.schoolclasses.domain.ClassSubjectRepository;
 import com.galactique.gestionecole.schoolclasses.domain.SchoolClass;
 import com.galactique.gestionecole.schoolclasses.domain.SchoolClassRepository;
@@ -44,12 +46,14 @@ public class SchoolCatalogProvisioningService {
 	@Transactional
 	public void provision(UUID establishmentId, Set<EstablishmentType> types) {
 		Map<String, Subject> subjectsByCode = new LinkedHashMap<>();
-		for (EstablishmentType type : types) {
-			var subjects = CameroonEducationCatalog.subjectsFor(type).stream()
+		List<ClassGroup> groups = types.stream()
+			.flatMap(type -> CameroonEducationCatalog.classGroupsFor(type).stream()).toList();
+		for (ClassGroup group : groups) {
+			var subjects = group.subjects().stream()
 				.map(entry -> subjectsByCode.computeIfAbsent(entry.code(),
 					code -> subjectRepository.save(establishmentId, code, entry.name())))
 				.toList();
-			for (CatalogEntry entry : CameroonEducationCatalog.classesFor(type)) {
+			for (CatalogEntry entry : group.classes()) {
 				SchoolClass schoolClass = schoolClassRepository.save(
 					establishmentId, entry.code(), entry.name(), null);
 				subjects.forEach(subject ->

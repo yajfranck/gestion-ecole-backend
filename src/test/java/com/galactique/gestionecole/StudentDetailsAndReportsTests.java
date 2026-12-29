@@ -95,6 +95,26 @@ class StudentDetailsAndReportsTests {
         mvc.perform(patch(f.base()+"/students/"+id).with(admin()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("healthNotes","x".repeat(4001)))))
             .andExpect(status().isBadRequest());
     }
+    @Test void civilStatusIsNormalizedEditableAndItsNationalNumberIsUniqueWithinTheSchool() throws Exception {
+        var f=fixture();var other=fixture();
+        String body="{\"firstName\":\"Awa\",\"lastName\":\"Ngo\",\"gender\":\"FEMALE\",\"placeOfBirth\":\" Douala \",\"nationalStudentNumber\":\"ce 24-001a\"}";
+        var created=mvc.perform(post(f.base()+"/students").with(admin()).contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.gender").value("FEMALE")).andExpect(jsonPath("$.placeOfBirth").value("Douala"))
+            .andExpect(jsonPath("$.nationalStudentNumber").value("CE24-001A")).andReturn();
+        String url=f.base()+"/students/"+JsonPath.<String>read(created.getResponse().getContentAsString(),"$.id");
+        mvc.perform(post(f.base()+"/students").with(admin()).contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("NATIONAL_STUDENT_NUMBER_TAKEN"));
+        mvc.perform(patch(f.base()+"/students/"+f.student().id()).with(admin()).contentType(MediaType.APPLICATION_JSON).content("{\"nationalStudentNumber\":\"CE24-001A\"}"))
+            .andExpect(status().isConflict());
+        mvc.perform(post(other.base()+"/students").with(admin()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isCreated());
+        mvc.perform(get(f.base()+"/students").param("search","ce24-001").with(admin())).andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1));
+        mvc.perform(patch(url).with(admin()).contentType(MediaType.APPLICATION_JSON).content("{\"firstName\":\"Awa Marie\"}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.nationalStudentNumber").value("CE24-001A")).andExpect(jsonPath("$.gender").value("FEMALE"));
+        mvc.perform(patch(url).with(admin()).contentType(MediaType.APPLICATION_JSON).content("{\"nationalStudentNumber\":\"\",\"placeOfBirth\":\"\"}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.nationalStudentNumber").isEmpty()).andExpect(jsonPath("$.placeOfBirth").isEmpty());
+        for(String invalid:List.of("{\"nationalStudentNumber\":\"A;B\"}","{\"nationalStudentNumber\":\"-1\"}","{\"gender\":\"X\"}"))
+            mvc.perform(patch(url).with(admin()).contentType(MediaType.APPLICATION_JSON).content(invalid)).andExpect(status().isBadRequest());
+    }
     @Test void guardianContactAndRelationshipBelongToEachStudentAndDoNotLeakAcrossSchools() throws Exception {
         var first=fixture();var second=fixture();String email="guardian-"+UUID.randomUUID()+"@example.org";
         String id=null;

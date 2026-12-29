@@ -8,6 +8,8 @@ import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
@@ -33,17 +35,21 @@ class SchoolCatalogProvisioningServiceTests {
 	@Autowired private SubjectRepository subjects;
 	@Autowired private ClassSubjectRepository assignments;
 
-	@Test
-	void seedsTheFrancophoneCyclesWithTheirClassesAndSubjects() {
-		UUID school = school(Set.of(EstablishmentType.COLLEGE));
+	@ParameterizedTest
+	@EnumSource(value = EstablishmentType.class, names = {"COLLEGE", "LYCEE"})
+	void seedsTheSameClassesAndSubjectsForCollegeAndLycee(EstablishmentType type) {
+		UUID school = school(Set.of(type));
 
-		provisioning.provision(school, Set.of(EstablishmentType.COLLEGE));
+		provisioning.provision(school, Set.of(type));
 
-		assertEquals(List.of("3EME", "4EME", "5EME", "6EME"), codes(classes.findAllByEstablishmentId(school)));
+		assertEquals(List.of("1ERE", "2NDE", "3EME", "4EME", "5EME", "6EME", "TLE"), codes(classes.findAllByEstablishmentId(school)));
 		assertTrue(subjectCodes(school).containsAll(List.of("FRANCAIS", "ANGLAIS", "MATHS", "SVT", "ECM")));
 		SchoolClass sixieme = classes.findAllByEstablishmentId(school).stream()
 			.filter(c -> c.code().equals("6EME")).findFirst().orElseThrow();
 		assertEquals(10, assignments.findAllByEstablishmentIdAndClassId(school, sixieme.id()).size());
+		SchoolClass terminale = classes.findAllByEstablishmentId(school).stream()
+			.filter(c -> c.code().equals("TLE")).findFirst().orElseThrow();
+		assertEquals(12, assignments.findAllByEstablishmentIdAndClassId(school, terminale.id()).size());
 	}
 
 	@Test
@@ -53,7 +59,7 @@ class SchoolCatalogProvisioningServiceTests {
 
 		provisioning.provision(school, types);
 
-		assertEquals(List.of("3EME", "4EME", "5EME", "6EME", "FORM1", "FORM2", "FORM3", "FORM4", "FORM5"),
+		assertEquals(List.of("1ERE", "2NDE", "3EME", "4EME", "5EME", "6EME", "FORM1", "FORM2", "FORM3", "FORM4", "FORM5", "TLE"),
 			codes(classes.findAllByEstablishmentId(school)));
 		var subjectCodes = subjectCodes(school);
 		assertTrue(subjectCodes.containsAll(List.of("FRANCAIS", "ENGLISH")));
@@ -68,14 +74,14 @@ class SchoolCatalogProvisioningServiceTests {
 
 	@Test
 	void createsASharedSubjectOnlyOnceAcrossCycles() {
-		Set<EstablishmentType> types = Set.of(EstablishmentType.COLLEGE, EstablishmentType.LYCEE);
+		Set<EstablishmentType> types = Set.of(EstablishmentType.PRIMAIRE, EstablishmentType.COLLEGE);
 		UUID school = school(types);
 
 		provisioning.provision(school, types);
 
 		// FRANCAIS appartient aux deux cycles : son code est unique dans l'établissement.
 		assertEquals(1, subjectCodes(school).stream().filter(code -> code.equals("FRANCAIS")).count());
-		assertEquals(7, classes.findAllByEstablishmentId(school).size());
+		assertEquals(13, classes.findAllByEstablishmentId(school).size());
 	}
 
 	private UUID school(Set<EstablishmentType> types) {
