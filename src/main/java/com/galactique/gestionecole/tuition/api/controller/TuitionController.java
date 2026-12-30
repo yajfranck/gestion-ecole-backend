@@ -31,6 +31,7 @@ import com.galactique.gestionecole.tuition.api.dto.RecordTuitionPaymentRequest;
 import com.galactique.gestionecole.tuition.api.dto.RenamePaymentMethodRequest;
 import com.galactique.gestionecole.tuition.api.dto.RenameTuitionFeeTypeRequest;
 import com.galactique.gestionecole.tuition.api.dto.ReplacePaymentMethodsRequest;
+import com.galactique.gestionecole.tuition.api.dto.UpdateTuitionFeeRequest;
 import com.galactique.gestionecole.tuition.api.dto.StudentFeeChargeResponse;
 import com.galactique.gestionecole.tuition.api.dto.TuitionFeeResponse;
 import com.galactique.gestionecole.tuition.api.dto.TuitionFeeTypeResponse;
@@ -56,8 +57,10 @@ public class TuitionController {
 	@PreAuthorize("hasAuthority('can_tuition_read')")
 	public List<TuitionFeeResponse> getFees(@PathVariable UUID establishmentId,
 		@PathVariable UUID academicYearId, Authentication authentication) {
-		return tuitionApplicationService.findFees(establishmentId, academicYearId, toActor(authentication))
-			.stream().map(TuitionFeeResponse::from).toList();
+		var actor = toActor(authentication);
+		var billed = tuitionApplicationService.findBilledFeeIds(establishmentId, academicYearId, actor);
+		return tuitionApplicationService.findFees(establishmentId, academicYearId, actor)
+			.stream().map(fee -> TuitionFeeResponse.from(fee, billed.contains(fee.id()))).toList();
 	}
 
 	@GetMapping("/api/v1/establishments/{establishmentId}/tuition-fee-types")
@@ -111,6 +114,18 @@ public class TuitionController {
 			new CreateTuitionFeeCommand(request.name(), request.amount(), request.currency(), request.dueDate(),
 				request.feeTypeId(), request.schoolClassId(), request.studentId(), request.schoolClassIds(), request.paymentTerms(), request.description(),
 				request.deferralApprovalReason()), toActor(authentication)));
+	}
+
+	/** Modifie un frais ; les élèves inscrits des classes ajoutées sont facturés aussitôt. */
+	@PutMapping("/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/{feeId}")
+	@PreAuthorize("hasAuthority('can_tuition_create') and (#request.paymentTerms() == null or hasAuthority('can_payment_plan_create'))"
+		+ " and (#request.removePaymentTerms() != true or hasAuthority('can_payment_plan_delete'))"
+		+ " and (#request.deferralApprovalReason() == null"
+		+ " or hasAuthority('can_payment_schedule_override'))")
+	public FeeCreationResponse updateFee(@PathVariable UUID establishmentId, @PathVariable UUID academicYearId,
+		@PathVariable UUID feeId, @Valid @RequestBody UpdateTuitionFeeRequest request, Authentication authentication) {
+		return FeeCreationResponse.from(tuitionApplicationService.updateFee(establishmentId, academicYearId, feeId,
+			request.toCommand(), toActor(authentication)));
 	}
 
 	/** Étend un frais de classes à d’autres classes et facture aussitôt leurs élèves inscrits. */

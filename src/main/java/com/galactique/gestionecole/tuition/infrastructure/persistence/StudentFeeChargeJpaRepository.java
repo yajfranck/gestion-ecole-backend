@@ -14,6 +14,9 @@ public interface StudentFeeChargeJpaRepository extends JpaRepository<StudentFeeC
 	boolean existsByFeeIdAndStudentId(UUID feeId, UUID studentId);
 	@Query("select charge.studentId from StudentFeeChargeEntity charge where charge.feeId = :feeId")
 	java.util.Set<UUID> findStudentIdsByFeeId(@Param("feeId") UUID feeId);
+	@Query("select distinct charge.feeId from StudentFeeChargeEntity charge "
+		+ "where charge.establishmentId = :establishmentId and charge.academicYearId = :academicYearId")
+	java.util.Set<UUID> findBilledFeeIds(@Param("establishmentId") UUID establishmentId, @Param("academicYearId") UUID academicYearId);
 	List<StudentFeeChargeEntity> findAllByEstablishmentIdAndStudentIdOrderByDueDateAsc(UUID establishmentId, UUID studentId);
 	List<StudentFeeChargeEntity> findAllByEstablishmentIdAndStudentIdAndAcademicYearIdOrderByDueDateAsc(
 		UUID establishmentId, UUID studentId, UUID academicYearId);

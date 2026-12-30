@@ -405,6 +405,30 @@ public class PaymentScheduleManager {
         return plan;
     }
 
+    /**
+     * Aligne le règlement propre à un frais modifié : nouvelles conditions, retour au modèle du type, ou conservation.
+     * Les versions remplacées restent en base ; un montant que les tranches conservées ne couvrent pas est refusé.
+     */
+    public void updateFeePlans(TuitionFee fee, PaymentPlanTerms terms, boolean remove, String actor) {
+        var current = schedules.plans(fee.establishmentId()).stream().filter(plan->plan.enabled() && fee.id().equals(plan.feeId())).toList();
+        if(terms != null || remove) {
+            current.forEach(plan->schedules.disablePlan(fee.establishmentId(),plan.id()));
+            if(terms != null) { createFeePlan(fee,terms,actor); }
+            return;
+        }
+        for(var plan:current) {
+            var kept = plan;
+            if(!plan.feeTypeId().equals(fee.feeTypeId())) {
+                // Un modèle ne s'applique qu'aux frais de son type.
+                kept = new Plan(UUID.randomUUID(),plan.establishmentId(),fee.feeTypeId(),fee.id(),plan.academicYearId(),plan.schoolClassIds(),plan.studentIds(),
+                    plan.enrollmentType(),plan.name(),plan.version()+1,plan.id(),plan.defaultPlan(),true,plan.terms(),clock.instant(),actor);
+                schedules.disablePlan(fee.establishmentId(),plan.id());
+                schedules.savePlan(kept);
+            }
+            calculate(fee,kept,null,today(fee.establishmentId()),fee.establishmentId(),null);
+        }
+    }
+
     public void validateExistingSelection(Schedule schedule,EnrollmentFinancialSelection selection) {
         if(selection==null) { return; }
         if(selection.paymentPlanId()!=null && !java.util.Objects.equals(selection.paymentPlanId(),schedule.planId())

@@ -1214,7 +1214,7 @@ Requiert `can_payment_method_delete`. Désactive logiquement un moyen de paiemen
 
 ### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees`
 
-Requiert `can_tuition_read`. Retourne les définitions de frais de l’année scolaire, avec `schoolClassIds` contenant toutes les classes ciblées. Le tableau est vide pour une portée annuelle ou individuelle. `schoolClassId` conserve sa valeur pour une seule classe et vaut `null` pour plusieurs classes. `scope` vaut `SCHOOL_CLASS` dans les deux cas.
+Requiert `can_tuition_read`. Retourne les définitions de frais de l’année scolaire, avec `schoolClassIds` contenant toutes les classes ciblées. Le tableau est vide pour une portée annuelle ou individuelle. `schoolClassId` conserve sa valeur pour une seule classe et vaut `null` pour plusieurs classes. `scope` vaut `SCHOOL_CLASS` dans les deux cas. `billed` vaut `true` dès qu’au moins un élève doit le frais ; il est absent des autres réponses contenant un frais.
 
 ### `POST /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees`
 
@@ -1255,6 +1255,24 @@ Toutes les classes sélectionnées doivent être actives dans le même établiss
 Réponse `201 Created` avec `fee` (incluant `feeTypeId`, `feeTypeCode`, `feeTypeName`, `schoolClassIds`, `scope` et le champ historique `schoolClassId`) et `chargesCreated`, nombre total de créances créées sur toutes les classes choisies. `scope` reste `SCHOOL_CLASS` pour une ou plusieurs classes ; `schoolClassId` vaut l’unique UUID s’il n’y en a qu’un, sinon `null`. `schoolClassIds` contient la sélection persistée, sans ordre garanti. Les élèves des autres classes ne sont pas facturés et une classe sans élève peut être sélectionnée sans créer immédiatement de créance.
 
 Erreurs : corps/UUID/montant/devise/échéance invalide, tableau vide ou contenant des doublons/valeurs nulles, combinaison de champs de portée incompatible : `400 Bad Request`. JWT absent, invalide ou expiré : `401 Unauthorized`. Permission, licence ou accès à l’établissement refusé : `403 Forbidden`. Type, classe, élève ou année absents, désactivés ou hors périmètre : `404 Not Found`. Nom déjà utilisé dans l’année, y compris pour une autre sélection de classes : `409 Conflict`.
+
+### `PUT /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/{feeId}`
+
+Requiert `can_tuition_create`. Modifie un frais actif, avec les mêmes données qu’à la création.
+
+Corps : `name` (obligatoire, 120 caractères), `feeTypeId`, `description` (500 caractères ; obligatoire pour le type `AUTRES`), `amount`, `currency`, `dueDate` (dans l’année scolaire), `schoolClassIds`, `studentId`, `paymentTerms`, `removePaymentTerms` et `deferralApprovalReason` (facultatif, mêmes règles qu’à la création, `can_payment_schedule_override` requis). `schoolClassIds` est la liste **complète** voulue pour un frais de classes ; elle est vide ou absente pour un frais annuel ou individuel, et incompatible avec `studentId`.
+
+`paymentTerms` remplace le règlement propre au frais (`can_payment_plan_create` requis). `removePaymentTerms: true` le retire : le frais suit alors le modèle de son type (`can_payment_plan_delete` requis). Les deux sont incompatibles ; sans eux, le règlement actuel est conservé, y compris si le type change. Les anciennes versions restent consultables.
+
+- Tant qu’aucun élève ne doit le frais (`billed: false`), tout ce qui précède est modifiable. Un montant que les tranches propres au frais ne permettent pas de répartir est refusé (`400`).
+- Dès qu’un élève le doit, seuls le nom, la description et l’ajout de classes restent possibles. Changer le type, le montant, la devise, l’échéance, la portée ou le règlement, ou retirer une classe, renvoie `409` avec `code: FEE_ALREADY_BILLED`.
+- Les créances et reçus existants conservent leur nom d’origine. Les élèves inscrits nouvellement concernés (classe ajoutée ou portée changée) sont facturés dans la même transaction ; sinon, aucune créance n’est créée. Un élève visé individuellement doit être inscrit.
+
+```json
+{"name":"Inscription","feeTypeId":"<uuid-type-frais>","description":null,"amount":100000,"currency":"XAF","dueDate":"2026-12-12","schoolClassIds":["<uuid-classe>"]}
+```
+
+Réponse `200 OK` : `fee` et `chargesCreated`. Erreurs : données, portée ou échéance invalides, report à approuver sans motif : `400` ; droit, licence ou périmètre insuffisant : `403` ; frais, année ou classe ajoutée introuvable : `404` ; nom déjà utilisé : `409`.
 
 ### `POST /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/{feeId}/classes`
 
@@ -2673,6 +2691,7 @@ Ce tableau décrit le contrôle fonctionnel de chaque méthode. Les sections pr�
 | PUT | `/api/v1/establishments/{establishmentId}/tuition-fee-types/{feeTypeId}/certificate-requirement` | `hasAuthority('can_tuition_fee_type_update')` |
 | DELETE | `/api/v1/establishments/{establishmentId}/tuition-fee-types/{feeTypeId}` | `hasAuthority('can_tuition_fee_type_delete')` |
 | POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees` | `hasAuthority('can_tuition_create') and (#request.paymentTerms() == null or hasAuthority('can_payment_plan_create')) and (#request.deferralApprovalReason() == null or hasAuthority('can_payment_schedule_override'))` |
+| PUT | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/{feeId}` | `hasAuthority('can_tuition_create') and (#request.paymentTerms() == null or hasAuthority('can_payment_plan_create')) and (#request.removePaymentTerms() != true or hasAuthority('can_payment_plan_delete')) and (#request.deferralApprovalReason() == null or hasAuthority('can_payment_schedule_override'))` |
 | POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/{feeId}/apply` | `hasAuthority('can_tuition_apply') and (#request == null or #request.deferralApprovalReason() == null or hasAuthority('can_payment_schedule_override'))` |
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/outstanding` | `hasAuthority('can_tuition_outstanding_read')` |
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/payments` | `hasAuthority('can_tuition_read')` |

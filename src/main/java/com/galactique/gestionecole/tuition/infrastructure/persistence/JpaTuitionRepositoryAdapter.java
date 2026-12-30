@@ -81,6 +81,20 @@ public class JpaTuitionRepositoryAdapter implements TuitionRepository {
 
 	@Override
 	@Transactional
+	public TuitionFee updateFee(TuitionFee fee) {
+		var entity = feeRepository.findByIdAndEstablishmentIdAndAcademicYearId(fee.id(), fee.establishmentId(), fee.academicYearId()).orElseThrow();
+		entity.update(fee);
+		return feeRepository.saveAndFlush(entity).toDomain();
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public java.util.Set<UUID> findBilledFeeIds(UUID establishmentId, UUID academicYearId) {
+		return chargeRepository.findBilledFeeIds(establishmentId, academicYearId);
+	}
+
+	@Override
+	@Transactional
 	public StudentFeeCharge saveCharge(TuitionFee fee, Student student) {
 		return chargeRepository.saveAndFlush(new StudentFeeChargeEntity(fee, student)).toDomain();
 	}

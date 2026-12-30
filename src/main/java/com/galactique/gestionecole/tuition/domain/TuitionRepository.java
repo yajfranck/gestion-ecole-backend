@@ -12,6 +12,10 @@ public interface TuitionRepository {
 	List<TuitionFee> findFees(UUID establishmentId, UUID academicYearId);
 	Optional<TuitionFee> findFee(UUID feeId, UUID establishmentId, UUID academicYearId);
 	TuitionFee extendFeeClasses(UUID feeId, UUID establishmentId, UUID academicYearId, List<UUID> schoolClassIds);
+	/** Remplace les données d'un frais existant. */
+	TuitionFee updateFee(TuitionFee fee);
+	/** Frais de l'année qu'au moins un élève doit. */
+	java.util.Set<UUID> findBilledFeeIds(UUID establishmentId, UUID academicYearId);
 	boolean existsCharge(UUID feeId, UUID studentId);
 	/** Élèves ayant déjà une créance pour ce frais. */
 	java.util.Set<UUID> findChargedStudentIds(UUID feeId);

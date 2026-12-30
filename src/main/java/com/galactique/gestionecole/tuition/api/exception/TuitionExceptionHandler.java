@@ -35,6 +35,13 @@ public class TuitionExceptionHandler {
 		return problem(HttpStatus.CONFLICT, "Tuition operation conflicts with an existing balance or record");
 	}
 
+	@ExceptionHandler(com.galactique.gestionecole.tuition.application.FeeAlreadyBilledException.class)
+	ResponseEntity<ProblemDetail> handleBilledFee(com.galactique.gestionecole.tuition.application.FeeAlreadyBilledException exception) {
+		var detail = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
+		detail.setProperty("code", "FEE_ALREADY_BILLED");
+		return ResponseEntity.status(HttpStatus.CONFLICT).body(detail);
+	}
+
 	@ExceptionHandler({TuitionValidationException.class, IllegalArgumentException.class})
 	ResponseEntity<ProblemDetail> handleInvalidRequest(RuntimeException exception) {
 		return problem(HttpStatus.BAD_REQUEST, exception.getMessage());

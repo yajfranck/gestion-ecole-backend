@@ -92,6 +92,23 @@ public class TuitionFeeEntity {
 		schoolClassId = schoolClasses.size() == 1 ? schoolClasses.getFirst().getSchoolClassId() : null;
 	}
 
+	public void update(TuitionFee fee) {
+		feeTypeId = fee.feeTypeId();
+		feeTypeCode = fee.feeTypeCode();
+		feeTypeName = fee.feeTypeName();
+		name = fee.name();
+		description = fee.description();
+		amount = fee.amount();
+		currency = fee.currency();
+		dueDate = fee.dueDate();
+		studentId = fee.studentId();
+		schoolClasses.removeIf(target -> !fee.schoolClassIds().contains(target.getSchoolClassId()));
+		fee.schoolClassIds().stream()
+			.filter(id -> schoolClasses.stream().noneMatch(target -> target.getSchoolClassId().equals(id)))
+			.forEach(id -> schoolClasses.add(new TuitionFeeClassTarget(establishmentId, academicYearId, id)));
+		schoolClassId = schoolClasses.size() == 1 ? schoolClasses.getFirst().getSchoolClassId() : null;
+	}
+
 	public TuitionFee toDomain() {
 		return new TuitionFee(id, establishmentId, academicYearId, feeTypeId, feeTypeCode, feeTypeName,
 			name, amount, currency,

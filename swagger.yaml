@@ -3934,6 +3934,62 @@ paths:
         '409':
           description: Un frais de même nom existe déjà pour l'année.
       x-permission-expression: "hasAuthority('can_tuition_create') and (#request.paymentTerms() == null or hasAuthority('can_payment_plan_create')) and (#request.deferralApprovalReason() == null or hasAuthority('can_payment_schedule_override'))"
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/{feeId}":
+    put:
+      tags:
+      - Frais et paiements
+      summary: Modifier un frais
+      description: 'Autorisation fonctionnelle : hasAuthority(''can_tuition_create'').
+        Modifie un frais actif. Une fois un élève facturé, seuls le nom, la description
+        et l''ajout de classes restent possibles. Les élèves inscrits des classes ajoutées
+        sont facturés aussitôt.'
+      operationId: updateTuitionFee
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: establishmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: academicYearId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: feeId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/UpdateTuitionFeeRequest"
+      responses:
+        '200':
+          description: Frais modifié et nombre de créances créées.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/FeeCreationResponse"
+        '400':
+          description: Données, portée ou échéance invalides, ou report à approuver sans motif.
+        '401':
+          description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
+        '403':
+          description: Permission fonctionnelle, habilitation de périmètre ou fonctionnalité
+            de licence manquante.
+        '404':
+          description: Frais, classe ou année absents ou hors périmètre.
+        '409':
+          description: Nom déjà utilisé, ou frais déjà facturé (code FEE_ALREADY_BILLED).
+      x-permission-expression: "hasAuthority('can_tuition_create') and (#request.paymentTerms() == null or hasAuthority('can_payment_plan_create')) and (#request.removePaymentTerms() != true or hasAuthority('can_payment_plan_delete')) and (#request.deferralApprovalReason() == null or hasAuthority('can_payment_schedule_override'))"
   "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/tuition-fees/{feeId}/classes":
     post:
       tags:
@@ -13773,6 +13829,52 @@ components:
             type: array
             items:
               "$ref": "#/components/schemas/SchoolModule"
+    UpdateTuitionFeeRequest:
+      type: object
+      required:
+      - name
+      - feeTypeId
+      - amount
+      - currency
+      - dueDate
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        feeTypeId:
+          type: string
+          format: uuid
+        description:
+          type: [string, 'null']
+          maxLength: 500
+        amount:
+          type: number
+          exclusiveMinimum: 0
+        currency:
+          type: string
+          pattern: '^[A-Za-z]{3}$'
+        dueDate:
+          type: string
+          format: date
+        schoolClassIds:
+          type: [array, 'null']
+          description: Liste complète voulue ; vide ou absente pour un frais annuel ou individuel.
+          items:
+            type: string
+            format: uuid
+        studentId:
+          type: [string, 'null']
+          format: uuid
+          description: Incompatible avec schoolClassIds.
+        paymentTerms:
+          "$ref": "#/components/schemas/PaymentPlanTerms"
+        removePaymentTerms:
+          type: [boolean, 'null']
+          description: Retire le règlement propre au frais. Incompatible avec paymentTerms. Exige can_payment_plan_delete.
+        deferralApprovalReason:
+          type: [string, 'null']
+          maxLength: 1000
     AddTuitionFeeClassesRequest:
       type: object
       required:
@@ -14551,6 +14653,9 @@ components:
       - schoolClassIds
       - createdAt
       properties:
+        billed:
+          type: boolean
+          description: Au moins un élève doit ce frais. Présent uniquement dans la liste des frais.
         description:
           type: [string, 'null']
         id:

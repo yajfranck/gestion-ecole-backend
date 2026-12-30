@@ -437,6 +437,138 @@ class TuitionControllerTests {
 	}
 
 	@Test
+	void aFeeIsFullyEditableUntilAStudentOwesIt() throws Exception {
+		Establishment school = createEstablishment();
+		String base = "/api/v1/establishments/" + school.id();
+		String yearId = createAcademicYear(base);
+		String firstClassId = createClass(base, yearId, "UPD-A");
+		String secondClassId = createClass(base, yearId, "UPD-B");
+		String studentId = createStudent(base);
+		createEnrollment(base, yearId, studentId, secondClassId);
+		String feesUrl = base + "/school-years/" + yearId + "/tuition-fees";
+		String feeTypeId = createFeeType(base);
+		String feeId = JsonPath.read(mockMvc.perform(post(feesUrl).with(admin("can_tuition_create"))
+			.contentType(MediaType.APPLICATION_JSON).content(feeRequest(feeTypeId, "\"schoolClassIds\":[\"" + firstClassId + "\"]")))
+			.andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.fee.id");
+		mockMvc.perform(post(feesUrl).with(admin("can_tuition_create")).contentType(MediaType.APPLICATION_JSON)
+			.content("{\"name\":\"Taken\",\"feeTypeId\":\"" + feeTypeId + "\",\"amount\":10,\"currency\":\"USD\",\"dueDate\":\"2026-03-31\"}"))
+			.andExpect(status().isCreated());
+		mockMvc.perform(get(feesUrl).with(admin("can_tuition_read"))).andExpect(status().isOk())
+			.andExpect(jsonPath("$[?(@.id=='" + feeId + "')].billed").value(false));
+
+		updateFee(feesUrl, feeId, "can_tuition_read", feeUpdate(feeTypeId, "Renamed", "100", "2026-01-31", firstClassId)).andExpect(status().isForbidden());
+		updateFee(feesUrl, feeId, "can_tuition_create", feeUpdate(feeTypeId, "Taken", "100", "2026-01-31", firstClassId)).andExpect(status().isConflict());
+		updateFee(feesUrl, feeId, "can_tuition_create", feeUpdate(feeTypeId, "Renamed", "100", "2030-01-31", firstClassId)).andExpect(status().isBadRequest());
+		updateFee(feesUrl, feeId, "can_tuition_create", feeUpdate(feeTypeId, "Renamed", "100", "2026-01-31", firstClassId, UUID.randomUUID().toString()))
+			.andExpect(status().isNotFound());
+		updateFee(feesUrl, UUID.randomUUID().toString(), "can_tuition_create", feeUpdate(feeTypeId, "Renamed", "100", "2026-01-31", firstClassId))
+			.andExpect(status().isNotFound());
+
+		// Personne ne doit le frais : la classe est remplacée, puis son élève est facturé au nouveau montant.
+		updateFee(feesUrl, feeId, "can_tuition_create", feeUpdate(feeTypeId, "Renamed", "250.50", "2026-02-15", secondClassId))
+			.andExpect(status().isOk()).andExpect(jsonPath("$.chargesCreated").value(1))
+			.andExpect(jsonPath("$.fee.name").value("Renamed")).andExpect(jsonPath("$.fee.description").value("Details"))
+			.andExpect(jsonPath("$.fee.schoolClassIds", containsInAnyOrder(secondClassId)));
+		String chargesUrl = base + "/school-years/" + yearId + "/students/" + studentId + "/tuition-fees";
+		mockMvc.perform(get(chargesUrl).with(admin("can_tuition_read"))).andExpect(jsonPath("$[0].amount").value(250.50))
+			.andExpect(jsonPath("$[0].dueDate").value("2026-02-15"));
+		mockMvc.perform(get(feesUrl).with(admin("can_tuition_read")))
+			.andExpect(jsonPath("$[?(@.id=='" + feeId + "')].billed").value(true));
+
+		for (String refused : java.util.List.of(feeUpdate(feeTypeId, "Renamed", "300", "2026-02-15", secondClassId),
+			feeUpdate(feeTypeId, "Renamed", "250.50", "2026-02-16", secondClassId), feeUpdate(feeTypeId, "Renamed", "250.50", "2026-02-15", firstClassId),
+			feeUpdate(feeTypeId, "Renamed", "250.50", "2026-02-15"), feeUpdate(createFeeType(base, "OTHERTYPE"), "Renamed", "250.50", "2026-02-15", secondClassId),
+			feeUpdate(feeTypeId, "Renamed", "250.50", "2026-02-15", secondClassId).replace("USD", "XAF"))) {
+			updateFee(feesUrl, feeId, "can_tuition_create", refused).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("FEE_ALREADY_BILLED"));
+		}
+		updateFee(feesUrl, feeId, "can_tuition_create", feeUpdate(feeTypeId, "Final", "250.5", "2026-02-15", firstClassId, secondClassId))
+			.andExpect(status().isOk()).andExpect(jsonPath("$.chargesCreated").value(0))
+			.andExpect(jsonPath("$.fee.schoolClassIds", containsInAnyOrder(firstClassId, secondClassId)));
+		mockMvc.perform(get(chargesUrl).with(admin("can_tuition_read"))).andExpect(jsonPath("$", hasSize(2)))
+			.andExpect(jsonPath("$[0].name").value("Renamed"));
+	}
+
+	@Test
+	void anAmountThatTheFeesOwnInstallmentsCannotSplitIsRefused() throws Exception {
+		Establishment school = createEstablishment();
+		String base = "/api/v1/establishments/" + school.id();
+		String yearId = createAcademicYear(base);
+		String feesUrl = base + "/school-years/" + yearId + "/tuition-fees";
+		String feeTypeId = createFeeType(base);
+		String item = "{\"label\":\"Part\",\"value\":{\"amount\":50},\"due\":{\"anchor\":\"FIXED\",\"date\":\"2026-01-31\"}}";
+		String feeId = JsonPath.read(mockMvc.perform(post(feesUrl).with(user("admin-tech").authorities(new SimpleGrantedAuthority("ADMIN_ACCESS"),
+				new SimpleGrantedAuthority("can_tuition_create"), new SimpleGrantedAuthority("can_payment_plan_create")))
+			.contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Split\",\"feeTypeId\":\"" + feeTypeId
+				+ "\",\"amount\":100,\"currency\":\"USD\",\"dueDate\":\"2026-01-31\",\"paymentTerms\":{\"mode\":\"INSTALLMENTS\",\"chargeMode\":\"ANNUAL\",\"installments\":["
+				+ item + "," + item + "]}}"))
+			.andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.fee.id");
+		updateFee(feesUrl, feeId, "can_tuition_create", feeUpdate(feeTypeId, "Split", "120", "2026-01-31")).andExpect(status().isBadRequest());
+		updateFee(feesUrl, feeId, "can_tuition_create", feeUpdate(feeTypeId, "Split again", "100", "2026-01-31")).andExpect(status().isOk());
+
+		// Le règlement propre suit le frais vers son nouveau type, puis se remplace et se retire avec les droits voulus.
+		String otherTypeId = createFeeType(base, "OTHERTYPE");
+		updateFee(feesUrl, feeId, "can_tuition_create", feeUpdate(otherTypeId, "Split", "100", "2026-01-31")).andExpect(status().isOk())
+			.andExpect(jsonPath("$.fee.feeTypeId").value(otherTypeId));
+		String plansUrl = base + "/payment-plans";
+		String active = "$[?(@.feeId=='" + feeId + "' && @.enabled==true)]";
+		mockMvc.perform(get(plansUrl).with(admin("can_payment_plan_read"))).andExpect(status().isOk())
+			.andExpect(jsonPath(active, hasSize(1))).andExpect(jsonPath(active + ".feeTypeId").value(otherTypeId));
+		String full = feeUpdate(otherTypeId, "Split", "120", "2026-01-31").replace("}", ",\"paymentTerms\":{\"mode\":\"FULL\",\"chargeMode\":\"ANNUAL\"}}");
+		updateFee(feesUrl, feeId, "can_tuition_create", full).andExpect(status().isForbidden());
+		updateFeeAs(feesUrl, feeId, full, "can_tuition_create", "can_payment_plan_create").andExpect(status().isOk());
+		mockMvc.perform(get(plansUrl).with(admin("can_payment_plan_read")))
+			.andExpect(jsonPath(active, hasSize(1))).andExpect(jsonPath(active + ".terms.mode").value("FULL"));
+		String removed = feeUpdate(otherTypeId, "Split", "120", "2026-01-31").replace("}", ",\"removePaymentTerms\":true}");
+		updateFee(feesUrl, feeId, "can_tuition_create", removed).andExpect(status().isForbidden());
+		updateFeeAs(feesUrl, feeId, removed, "can_tuition_create", "can_payment_plan_delete").andExpect(status().isOk());
+		mockMvc.perform(get(plansUrl).with(admin("can_payment_plan_read"))).andExpect(jsonPath(active, hasSize(0)));
+	}
+
+	@Test
+	void changingTheScopeChargesTheNewlyTargetedStudents() throws Exception {
+		Establishment school = createEstablishment();
+		String base = "/api/v1/establishments/" + school.id();
+		String yearId = createAcademicYear(base);
+		String emptyClassId = createClass(base, yearId, "SCP-A");
+		String classId = createClass(base, yearId, "SCP-B");
+		String studentId = createStudent(base);
+		String unenrolledId = createStudent(base);
+		createEnrollment(base, yearId, studentId, classId);
+		String feesUrl = base + "/school-years/" + yearId + "/tuition-fees";
+		String feeTypeId = createFeeType(base);
+		for (String target : java.util.List.of("ANNUAL", "STUDENT")) {
+			String feeId = JsonPath.read(mockMvc.perform(post(feesUrl).with(admin("can_tuition_create")).contentType(MediaType.APPLICATION_JSON)
+				.content(feeRequest(feeTypeId, "\"schoolClassIds\":[\"" + emptyClassId + "\"]").replace("Multi-class tuition", target)))
+				.andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.fee.id");
+			String update = feeUpdate(feeTypeId, target, "100", "2026-01-31");
+			if (target.equals("STUDENT")) {
+				updateFee(feesUrl, feeId, "can_tuition_create", update.replace("}", ",\"studentId\":\"" + unenrolledId + "\"}")).andExpect(status().isBadRequest());
+				update = update.replace("}", ",\"studentId\":\"" + studentId + "\"}");
+			}
+			updateFee(feesUrl, feeId, "can_tuition_create", update).andExpect(status().isOk()).andExpect(jsonPath("$.chargesCreated").value(1))
+				.andExpect(jsonPath("$.fee.scope").value(target.equals("STUDENT") ? "STUDENT" : "ACADEMIC_YEAR"))
+				.andExpect(jsonPath("$.fee.schoolClassIds", hasSize(0)));
+		}
+	}
+
+	private org.springframework.test.web.servlet.ResultActions updateFee(String feesUrl, String feeId, String permission, String body) throws Exception {
+		return updateFeeAs(feesUrl, feeId, body, permission);
+	}
+
+	private org.springframework.test.web.servlet.ResultActions updateFeeAs(String feesUrl, String feeId, String body, String... permissions) throws Exception {
+		var authorities = java.util.stream.Stream.concat(java.util.stream.Stream.of("ADMIN_ACCESS"), java.util.Arrays.stream(permissions))
+			.map(SimpleGrantedAuthority::new).toList();
+		return mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(feesUrl + "/" + feeId)
+			.with(user("admin-tech").authorities(authorities)).contentType(MediaType.APPLICATION_JSON).content(body));
+	}
+
+	private static String feeUpdate(String feeTypeId, String name, String amount, String dueDate, String... classIds) {
+		return "{\"name\":\"" + name + "\",\"feeTypeId\":\"" + feeTypeId + "\",\"currency\":\"USD\",\"description\":\"Details\",\"amount\":" + amount + ",\"dueDate\":\"" + dueDate + "\",\"schoolClassIds\":["
+			+ java.util.Arrays.stream(classIds).map(id -> "\"" + id + "\"").collect(java.util.stream.Collectors.joining(",")) + "]}";
+	}
+
+	@Test
 	void invalidClassSelectionsDoNotCreateFeesOrCharges() throws Exception {
 		Establishment school = createEstablishment();
 		String base = "/api/v1/establishments/" + school.id();
@@ -611,10 +743,14 @@ class TuitionControllerTests {
     }
 
 	private String createFeeType(String establishmentUrl) throws Exception {
+		return createFeeType(establishmentUrl, "TUITION");
+	}
+
+	private String createFeeType(String establishmentUrl, String code) throws Exception {
 		MvcResult response = mockMvc.perform(post(establishmentUrl + "/tuition-fee-types")
 			.with(admin("can_tuition_fee_type_create"))
 			.contentType(MediaType.APPLICATION_JSON)
-			.content("{\"code\":\"TUITION\",\"name\":\"Tuition\"}"))
+			.content("{\"code\":\"" + code + "\",\"name\":\"" + ("TUITION".equals(code) ? "Tuition" : code) + "\"}"))
 			.andExpect(status().isCreated())
 			.andReturn();
 		return JsonPath.read(response.getResponse().getContentAsString(), "$.id");

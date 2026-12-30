@@ -157,6 +157,104 @@ public class TuitionApplicationService {
 		return new FeeCreationResult(fee, createdCharges);
 	}
 
+	@Transactional(readOnly = true)
+	public java.util.Set<UUID> findBilledFeeIds(UUID establishmentId, UUID academicYearId, EmployeeActor actor) {
+		validateYear(establishmentId, academicYearId, actor);
+		return tuitionRepository.findBilledFeeIds(establishmentId, academicYearId);
+	}
+
+	/**
+	 * Modifie un frais. Dès qu'un élève le doit, seuls le nom, la description et l'ajout de classes restent possibles ;
+	 * les créances et reçus existants gardent le nom sous lequel ils ont été émis.
+	 */
+	@Transactional
+	public FeeCreationResult updateFee(UUID establishmentId, UUID academicYearId, UUID feeId,
+		UpdateTuitionFeeCommand command, EmployeeActor actor) {
+		validateYear(establishmentId, academicYearId, actor);
+		if (command.paymentTerms() != null && command.removePaymentTerms()) {
+			throw new TuitionValidationException("Provide either paymentTerms or removePaymentTerms");
+		}
+		// Même ordre de verrous que la création d'un modèle : établissement, puis année.
+		establishments.findByIdForUpdate(establishmentId).orElseThrow(TuitionNotFoundException::new);
+		AcademicYear year;
+		java.util.Set<UUID> activeClassIds;
+		try {
+			// Même verrou que l'inscription : aucune créance ne naît pendant que le tarif change.
+			year = schoolCalendarApplicationService.lockYearForEnrollment(establishmentId, academicYearId, actor);
+			activeClassIds = findClassIds(establishmentId, actor);
+		} catch (AcademicCalendarNotFoundException | SchoolCatalogNotFoundException exception) {
+			throw new TuitionNotFoundException();
+		} catch (AcademicCalendarAccessDeniedException | SchoolCatalogAccessDeniedException exception) {
+			throw new TuitionAccessDeniedException();
+		}
+		TuitionFee fee = tuitionRepository.findFee(feeId, establishmentId, academicYearId)
+			.filter(TuitionFee::enabled).orElseThrow(TuitionNotFoundException::new);
+		List<UUID> classIds = command.schoolClassIds().stream().distinct().toList();
+		if (!classIds.isEmpty() && command.studentId() != null) {
+			throw new TuitionValidationException("A fee cannot target both classes and a student");
+		}
+		BigDecimal amount = normalizeAmount(command.amount());
+		String currency = normalizeCurrency(command.currency());
+		boolean typeChanged = !java.util.Objects.equals(command.feeTypeId(), fee.feeTypeId());
+		boolean dueDateChanged = !fee.dueDate().equals(command.dueDate());
+		boolean scopeChanged = classIds.isEmpty() != fee.schoolClassIds().isEmpty()
+			|| !java.util.Objects.equals(command.studentId(), fee.studentId());
+		boolean termsChanged = typeChanged || dueDateChanged || amount.compareTo(fee.amount()) != 0
+			|| command.paymentTerms() != null || command.removePaymentTerms();
+		if ((termsChanged || scopeChanged || !currency.equals(fee.currency()) || !classIds.containsAll(fee.schoolClassIds()))
+			&& !tuitionRepository.findChargedStudentIds(feeId).isEmpty()) {
+			throw new FeeAlreadyBilledException();
+		}
+		String typeCode = fee.feeTypeCode();
+		String typeName = fee.feeTypeName();
+		if (typeChanged) {
+			var type = tuitionRepository.findFeeTypeForUpdate(command.feeTypeId(), establishmentId)
+				.filter(TuitionFeeType::enabled).orElseThrow(TuitionNotFoundException::new);
+			typeCode = type.code();
+			typeName = type.name();
+		}
+		String name = required(command.name(), "name", 120);
+		String description = command.description() == null || command.description().isBlank() ? null
+			: required(command.description(), "description", 500);
+		if (DefaultTuitionFeeType.OTHER.code().equals(typeCode) && description == null) {
+			throw new FeeDescriptionRequiredException();
+		}
+		if (dueDateChanged && (command.dueDate() == null || command.dueDate().isBefore(year.startsOn())
+			|| command.dueDate().isAfter(year.endsOn()))) {
+			throw new TuitionValidationException("Due date must be within the academic year");
+		}
+		List<UUID> added = classIds.stream().filter(id -> !fee.schoolClassIds().contains(id)).toList();
+		if (!activeClassIds.containsAll(added)) {
+			throw new TuitionNotFoundException();
+		}
+		if (command.studentId() != null && scopeChanged) {
+			try {
+				studentApplicationService.findById(establishmentId, command.studentId(), actor);
+			} catch (StudentNotFoundException exception) {
+				throw new TuitionNotFoundException();
+			} catch (StudentAccessDeniedException exception) {
+				throw new TuitionAccessDeniedException();
+			}
+		}
+		TuitionFee updated;
+		try {
+			updated = tuitionRepository.updateFee(new TuitionFee(fee.id(), establishmentId, academicYearId, command.feeTypeId(),
+				typeCode, typeName, name, amount, currency, command.dueDate(), classIds, command.studentId(), fee.enabled(),
+				fee.createdAt(), description));
+		} catch (DataIntegrityViolationException exception) {
+			throw new TuitionConflictException();
+		}
+		if (termsChanged) {
+			paymentSchedules.updateFeePlans(updated, command.paymentTerms(), command.removePaymentTerms(), actor.username());
+		}
+		int createdCharges = scopeChanged || !added.isEmpty()
+			? applyFeeToCurrentEnrollments(updated, command.deferralApprovalReason(), actor) : 0;
+		if (command.studentId() != null && scopeChanged && createdCharges == 0) {
+			throw new TuitionValidationException("The selected student must have an active enrollment in this academic year");
+		}
+		return new FeeCreationResult(updated, createdCharges);
+	}
+
 	/**
 	 * Ajoute des classes à un frais qui en cible déjà ; montant, échéance et créances existantes ne changent pas.
 	 * Aucune classe ne se retire : ses élèves sont peut-être déjà facturés.
