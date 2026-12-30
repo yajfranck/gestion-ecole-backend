@@ -36,10 +36,10 @@ Ce contrat s'adresse à l'équipe qui développe l'interface web. Le détail exh
    - Oui, ou `studentCreationAllowed: false` : le retrouver par autocomplétion (section 3).
    - Non : le créer avec `POST {E}/students` (permission `can_student_create`).
 3. Rappeler le formulaire avec `studentId`.
-   - `ENROLL_STUDENT` : l'élève n'est pas inscrit cette année. Ouvrir le parcours `POST {Y}/enrollments`, qui encaisse aussi les frais d'inscription.
+   - `ENROLL_STUDENT` : l'élève n'est pas inscrit cette année. Ouvrir le parcours `POST {Y}/enrollments`, qui rend ses frais dus sans les encaisser, puis recharger ce formulaire.
    - `COLLECT` : afficher les frais de `options`, puis encaisser (section 5).
 
-Seule la préinscription s'encaisse avant l'inscription.
+Avant l'inscription, `POST {Y}/fee-collections/charges` rend dus les frais configurés de l'élève : ces créances ouvertes s'encaissent aussitôt. Sans créance ouverte, seule la préinscription s'encaisse avant l'inscription.
 
 ## 2. Modèles de paiement
 

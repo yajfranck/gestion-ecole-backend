@@ -882,7 +882,7 @@ Les clés étrangères vérifient aussi en base le périmètre de la salle, de l
 
 Les nouvelles inscriptions exposent un `createdAt` en UTC à la microseconde. La date retournée à la création est identique à celle relue en base et reste inchangée lors d’un changement de salle.
 
-Une inscription rattache un élève actif à une classe et à une seule salle pour une année scolaire active. Lorsqu’un frais actif s’applique à l’élève, son inscription doit inclure le règlement intégral des frais applicables, ou un versement positif avec acceptation explicite d’une avance. Sans frais applicables, aucun paiement n’est requis. L’élève, l’année, la classe et la salle doivent appartenir au même établissement ; la salle doit appartenir à cette classe et à cette année. Un élève ne peut avoir qu’une inscription par année (`409` en cas de doublon), même si une autre salle est choisie. Seule la salle peut être modifiée dans la même classe via le `PATCH` ci-dessous ; l’inscription n’est pas supprimable. Les années suivantes créent de nouveaux enregistrements et préservent l’historique.
+Une inscription rattache un élève actif à une classe et à une seule salle pour une année scolaire active. Les frais actifs applicables à l’élève deviennent dus à l’inscription, sans encaissement. L’élève, l’année, la classe et la salle doivent appartenir au même établissement ; la salle doit appartenir à cette classe et à cette année. Un élève ne peut avoir qu’une inscription par année (`409` en cas de doublon), même si une autre salle est choisie. Seule la salle peut être modifiée dans la même classe via le `PATCH` ci-dessous ; l’inscription n’est pas supprimable. Les années suivantes créent de nouveaux enregistrements et préservent l’historique.
 
 ### `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollments`
 
@@ -890,42 +890,36 @@ Requiert `can_enrollment_read`. Retourne les inscriptions de l’année, triées
 
 ### `POST /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollments`
 
-Requiert `can_enrollment_create`. Si le corps contient au moins un paiement, `can_payment_record` est également obligatoire. Les fonctionnalités `STUDENT_RECORDS` et `SCHOOL_MANAGEMENT` doivent être actives ; `TUITION` est aussi exigée si des frais actifs s’appliquent. Le compte reste limité à son établissement.
+Requiert `can_enrollment_create`, et `can_payment_schedule_override` si une sélection financière contient une remise, l’approbation d’un report ou une dérogation au minimum. Les fonctionnalités `STUDENT_RECORDS` et `SCHOOL_MANAGEMENT` doivent être actives ; `TUITION` est aussi exigée si des frais actifs s’appliquent. Le compte reste limité à son établissement.
 
 ```json
 {
 	"studentId": "<uuid-eleve>",
 	"schoolClassId": "<uuid-classe>",
 	"classroomId": "<uuid-salle>",
-	"acceptAdvance": true,
-	"payments": [
-		{"feeId":"<uuid-frais>","amount":25000,"paymentMethodCode":"CASH","reference":"versement-inscription"}
-	]
+	"financialSelections": [{"feeId":"<uuid-frais>","paymentPlanId":"<uuid-modele>"}]
 }
 ```
 
-`studentId` et `schoolClassId` sont obligatoires. `classroomId` peut être omis ou `null` uniquement si la classe possède exactement une salle active : celle-ci est alors sélectionnée. Avec plusieurs salles actives, le choix explicite est obligatoire (`400` sinon) ; sans salle active, l’inscription est refusée (`400`). Une salle inactive ou d’une autre classe, année ou école renvoie `404`.
+`schoolClassId` est obligatoire, ainsi que **soit** `studentId`, **soit** `newStudent` (les deux ou aucun : `400`). `newStudent` reprend le corps de `POST .../students` et exige aussi `can_student_create` : l’élève est créé dans la même transaction que son affectation, si bien qu’aucun dossier n’est conservé si l’inscription est refusée. Son identifiant est renvoyé dans `studentId`. Un matricule national déjà attribué renvoie `409` avec `code: "NATIONAL_STUDENT_NUMBER_TAKEN"`.
 
-`acceptAdvance` est facultatif : absent, `null` ou `false`, tous les frais applicables doivent être soldés. Avec `true`, l’opérateur accepte une avance : au moins un versement strictement positif sur un frais applicable est exigé ; les autres soldes, y compris ceux de frais non couverts par l’avance, restent suivis. Cette option ne permet jamais une inscription gratuite si des frais s’appliquent ; seul l’[import CSV](#import-délèves-par-fichier-csv-v26) inscrit en laissant les frais dus. La décision et l’utilisateur authentifié sont enregistrés dans `advanceAccepted` et `paymentDecisionBy`, et restent conservés lors d’un changement de salle.
+```json
+{"newStudent": {"firstName": "Awa", "lastName": "Ngo", "dateOfBirth": "2014-03-08"}, "schoolClassId": "<uuid-classe>", "classroomId": "<uuid-salle>"}
+```
 
-Les frais applicables sont les définitions actives du même établissement et de la même année, de portée annuelle, de portée classe (y compris les sélections multiples contenant la classe choisie) ou visant cet élève. Les frais d’une autre classe, année ou personne et les définitions désactivées sont exclus. Une échéance future n’exclut pas un frais : utiliser l’acceptation d’une avance pour un versement initial partiel. Des créances déjà payées pour ces mêmes frais/élève/année sont réutilisées sans nouvel encaissement ni doublon.
+`classroomId` peut être omis ou `null` uniquement si la classe possède exactement une salle active : celle-ci est alors sélectionnée. Avec plusieurs salles actives, le choix explicite est obligatoire (`400` sinon) ; sans salle active, l’inscription est refusée (`400`). Une salle inactive ou d’une autre classe, année ou école renvoie `404`.
 
-`payments` est facultatif, omis ou `null` signifiant liste vide, et contient au maximum 100 entrées non nulles. Chaque entrée comprend :
+**Aucun paiement n’est accepté** : un tableau `payments` non vide renvoie `400` avec `code: "ENROLLMENT_PAYMENT_NOT_ALLOWED"` et rien n’est enregistré. Les frais dus se règlent ensuite par `POST .../fee-collections`. `financialSelections` est facultatif (100 entrées au plus) ; voir l’aperçu `enrollment-finance/preview`.
 
-- `feeId` : UUID d’un frais applicable, unique dans la requête ; il s’agit de l’identifiant de définition renvoyé par la liste existante des frais de l’année, pas d’un identifiant de créance.
-- `amount` : montant strictement positif, au maximum 10 chiffres entiers et 2 décimales, sans dépasser le solde de ce frais. La devise est celle du frais, déterminée côté serveur.
-- `paymentMethodCode` : moyen de paiement actif dans cet établissement, non blanc, 40 caractères maximum ; nettoyé et normalisé en majuscules.
-- `reference` : facultative, 120 caractères maximum ; une valeur vide/blanche devient `null`.
+Les frais applicables sont les définitions actives du même établissement et de la même année, de portée annuelle, de portée classe (y compris les sélections multiples contenant la classe choisie) ou visant cet élève. Les frais d’une autre classe, année ou personne et les définitions désactivées sont exclus. Une échéance future n’exclut pas un frais. Des créances déjà payées pour ces mêmes frais/élève/année sont réutilisées sans nouvel encaissement ni doublon.
 
-Pour un règlement intégral, omettre `acceptAdvance` (ou le fixer à `false`) et fournir les montants nécessaires pour solder chaque frais applicable, dans sa propre devise. Si aucun frais ne s’applique, omettre `payments` ou envoyer `[]`. Un paiement visant un frais non applicable est refusé.
+La transaction crée l’inscription et génère ou réutilise ses créances ; un refus annule l’ensemble. Les créations de frais et d’inscriptions d’une même année sont sérialisées afin de vérifier une grille cohérente. Les créances apparaissent aussitôt dans la liste des soldes impayés ; un élève sans inscription confirmée n’y figure que pour ses créances déjà ouvertes (`POST .../fee-collections/charges`).
 
-La transaction crée l’inscription, génère/réutilise ses créances, enregistre les paiements et valide la décision. Un refus annule toutes les nouvelles écritures de la tentative, y compris un premier paiement valide si le suivant échoue ; aucun élève n’est ajouté à la classe après une tentative échouée. Les créations de frais et d’inscriptions d’une même année sont sérialisées afin de vérifier une grille cohérente. Les numéros de reçus peuvent présenter des trous après annulation, sans réutilisation.
+Réponse `201 Created` : `id`, `establishmentId`, `studentId`, `academicYearId`, `schoolClassId`, `classroomId`, `advanceAccepted`, `paymentDecisionBy`, `createdAt`, `status`. Elle ne contient aucun paiement.
 
-Réponse `201 Created` avec les champs d’inscription ci-dessus et `payments`, tableau des encaissements créés par cette requête. Chaque paiement contient `id`, `feeId`, `chargeId`, `receiptNumber`, `amount`, `currency`, `paymentMethodCode`, `paymentMethodName`, `reference`, `receivedAt`, `recordedBy`, `totalPaid` et `balance`. `totalPaid` et `balance` concernent sa créance, dans sa devise. Le reçu détaillé reste consultable via `GET /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/payments/{paymentId}/receipt` avec `can_payment_receipt_read`. Les versements ultérieurs utilisent l’endpoint existant de paiement d’une créance.
+Erreurs : corps ou UUID invalide, paiement joint, modalité incohérente ou report à approuver : `400` ; JWT absent/invalide/expiré : `401` ; permission, licence ou périmètre du compte insuffisant : `403` ; élève, année, classe, salle ou frais absent, archivé ou hors périmètre : `404` ; inscription déjà existante, salle à sa capacité maximale ou conflit avec un échéancier existant : `409`. Un dossier `TRANSFERRED` ou `LEFT` renvoie `409` avec `code: "STUDENT_REINTEGRATION_REQUIRED"` : le remettre d’abord en `PRE_REGISTERED`.
 
-Erreurs : corps/UUID/montant invalide, mode de paiement inactif/inconnu, doublon de `feeId` ou liste invalide : `400` ; JWT absent/invalide/expiré : `401` ; permission, licence ou périmètre du compte insuffisant : `403` ; élève, année, classe, salle ou frais absent, archivé ou hors périmètre : `404` ; inscription déjà existante, salle à sa capacité maximale, surpaiement ou paiement ne satisfaisant pas la décision : `409`. Un dossier `TRANSFERRED` ou `LEFT` renvoie `409` avec `code: "STUDENT_REINTEGRATION_REQUIRED"` : le remettre d’abord en `PRE_REGISTERED`. Un refus de paiement obligatoire renvoie un `ProblemDetail` avec `code: "ENROLLMENT_PAYMENT_REQUIRED"` et `unpaidFeeIds` (frais non soldés par la tentative). Aucun paiement de la tentative n’est conservé ; renvoyer l’ensemble des versements souhaités après correction.
-
-La migration V8 préserve les inscriptions et paiements antérieurs, sans inventer de règlement ni d’auteur. Les nouveaux frais créés après une inscription restent des créances à régler ; ils n’annulent pas rétroactivement l’inscription existante. Les contrôles du paiement concernent la création, et un changement de salle ne rejoue aucun encaissement.
+La migration V8 préserve les inscriptions et paiements antérieurs, sans inventer de règlement ni d’auteur. Les nouveaux frais créés après une inscription restent des créances à régler ; ils n’annulent pas rétroactivement l’inscription existante. Un changement de salle ne modifie aucune créance.
 
 ### `PATCH /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollments/{enrollmentId}`
 
@@ -2550,7 +2544,7 @@ Ce tableau décrit le contrôle fonctionnel de chaque méthode. Les sections pr�
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/students` | `hasAuthority('can_enrollment_read')` |
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/classes/{schoolClassId}/students/search` | `hasAuthority('can_enrollment_read')` |
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollments` | `hasAuthority('can_enrollment_read')` |
-| POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollments` | `hasAuthority('can_enrollment_create') and (#request.payments() == null or #request.payments().isEmpty() or hasAuthority('can_payment_record')) and (!#request.requiresFinancialOverride() or hasAuthority('can_payment_schedule_override'))` |
+| POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollments` | `hasAuthority('can_enrollment_create') and (#request.newStudent() == null or hasAuthority('can_student_create')) and (!#request.requiresFinancialOverride() or hasAuthority('can_payment_schedule_override'))` |
 | PATCH | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollments/{enrollmentId}` | `hasAuthority('can_enrollment_update')` |
 | GET | `/api/v1/establishments` | `hasAuthority('can_establishment_read')` |
 | POST | `/api/v1/establishments` | `hasAuthority('can_establishment_onboard')` |
@@ -2650,6 +2644,7 @@ Ce tableau décrit le contrôle fonctionnel de chaque méthode. Les sections pr�
 | GET | `/api/v1/role` | `hasAuthority('can_platform_role_read')` |
 | GET | `/api/v1/permission` | `hasAuthority('can_permission_read')` |
 | GET | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/fee-collections/form` | `hasAuthority('can_payment_record') and hasAuthority('can_tuition_read')` |
+| POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/fee-collections/charges` | `hasAuthority('can_enrollment_create')` |
 | POST | `/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/fee-collections` | `hasAuthority('can_payment_record')`, plus `can_tuition_create` avec `otherFee` et `can_payment_schedule_override` avec `derogationReason` |
 | GET | `/api/v1/establishments/{establishmentId}/students` | `hasAuthority('can_student_read')` |
 | POST | `/api/v1/establishments/{establishmentId}/students` | `hasAuthority('can_student_create')` |
@@ -2848,7 +2843,7 @@ Permission `can_payment_plan_delete`. Aucun corps. Réponse `204`, sans corps. D
 
 ### `POST /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/enrollment-finance/preview`
 
-Permission `can_payment_schedule_read`. Prévisualisation sans écriture. Corps : `studentId`, `schoolClassId`, `financialSelections` facultatif (100 maximum). Chaque sélection contient `feeId`, éventuellement `paymentPlanId`, `discountAmount`, `approveDeferral`, `overrideMinimum`, `reason`, `applyProposedDiscount`. Ce dernier applique la remise du modèle ; si elle exige une dérogation, la réponse est `409 DISCOUNT_DEROGATION_REQUIRED` et il faut utiliser `discountAmount` avec `reason`. Les remises et demandes de dérogation doivent être justifiées. L’aperçu ne confère aucune autorisation de les enregistrer.
+Permission `can_payment_schedule_read`. Prévisualisation sans écriture. Corps : `studentId` (absent pour un élève pas encore enregistré, alors `null` dans la réponse), `schoolClassId`, `financialSelections` facultatif (100 maximum). Chaque sélection contient `feeId`, éventuellement `paymentPlanId`, `discountAmount`, `approveDeferral`, `overrideMinimum`, `reason`, `applyProposedDiscount`. Ce dernier applique la remise du modèle ; si elle exige une dérogation, la réponse est `409 DISCOUNT_DEROGATION_REQUIRED` et il faut utiliser `discountAmount` avec `reason`. Les remises et demandes de dérogation doivent être justifiées. L’aperçu ne confère aucune autorisation de les enregistrer.
 
 ```json
 {"studentId":"66666666-6666-4666-8666-666666666666","schoolClassId":"77777777-7777-4777-8777-777777777777","financialSelections":[]}
@@ -2858,9 +2853,9 @@ Réponse `200` : `studentId`, `academicYearId`, `fees`. Chaque élément contien
 
 ### Extension du `POST .../enrollments` existant
 
-Le corps accepte désormais `financialSelections`, de la même forme que l’aperçu. Les versements initiaux restent dans `payments`. `can_enrollment_create` reste obligatoire ; tout versement exige aussi `can_payment_record`. Une remise, l’approbation d’un report ou `overrideMinimum:true` exige `can_payment_schedule_override` et un motif. La permission est vérifiée côté serveur même si les champs sont modifiés hors interface.
+Le corps accepte désormais `financialSelections`, de la même forme que l’aperçu. `can_enrollment_create` reste obligatoire ; aucun versement n’est accepté. Une remise, l’approbation d’un report ou `overrideMinimum:true` exige `can_payment_schedule_override` et un motif. La permission est vérifiée côté serveur même si les champs sont modifiés hors interface.
 
-L’inscription, les créances, leurs modalités figées, les échéances et les versements sont enregistrés dans une seule transaction. Une modalité différée peut autoriser zéro paiement immédiat ; un acompte obligatoire doit être payé. `acceptAdvance` ne contourne pas le minimum d’une modalité configurée. Sans modalité, le fonctionnement historique est conservé : paiement intégral, ou avance explicitement acceptée et positive. Les paiements préexistants sont reconnus sans doublon. Une condition non satisfaite renvoie `409` avec `code: ENROLLMENT_PAYMENT_REQUIRED` et `unpaidFeeIds`. La réponse `201` conserve les reçus et expose `status: ACTIVE`. Une liste de choix avec doublons ou une modalité incohérente renvoie `400` ; une sélection étrangère au contexte renvoie `404`.
+L’inscription, les créances, leurs modalités figées et les échéances sont enregistrées dans une seule transaction, sans encaissement. Les paiements préexistants sont reconnus sans doublon. La réponse `201` expose `status: ACTIVE`. Une liste de choix avec doublons ou une modalité incohérente renvoie `400` ; une sélection étrangère au contexte renvoie `404`.
 
 ### Double validation des opérations de la caisse (V53)
 
@@ -2915,11 +2910,21 @@ Point d’entrée unique de la caisse. Le contrat destiné au client web, avec l
 
 Permissions `can_payment_record` et `can_tuition_read`. Sans écriture. Paramètres : `feeTypeId` obligatoire ; `studentId`, `schoolClassId` (classe envisagée avant inscription) et `paymentPlanId` facultatifs.
 
-Réponse `200` : type de frais, `nextStep`, `studentCreationAllowed` (préinscription et inscription), `descriptionRequired`, `customFeeAllowed` (type `AUTRES` et élève inscrit), `studentId`, `enrollmentId`, `schoolClassId` et `options`. `nextStep` vaut `IDENTIFY_STUDENT` sans élève, `ENROLL_STUDENT` si une inscription active est nécessaire, `COLLECT` sinon. Seule la préinscription s’encaisse avant l’inscription ; une créance déjà ouverte reste réglable.
+Réponse `200` : type de frais, `nextStep`, `studentCreationAllowed` (préinscription et inscription), `descriptionRequired`, `customFeeAllowed` (type `AUTRES` et élève inscrit), `studentId`, `enrollmentId`, `schoolClassId` et `options`. `nextStep` vaut `IDENTIFY_STUDENT` sans élève, `ENROLL_STUDENT` si une inscription active est nécessaire, `COLLECT` sinon. Une créance déjà ouverte est réglable avant l’inscription ; sans créance, seule la préinscription l’est.
 
 Chaque option expose `feeId`, `chargeId` (`null` avant le premier versement), `name`, `description`, `currency`, `allowedPlans`, `selectedPlanId`, `selectionRequired`, `gross`, `discount`, `net`, `paid`, `balance`, `expectedAmount`, `partialPaymentPolicy`, `discountProposal`, `installments` restantes et `paymentEligibility`. Avec plusieurs modèles dont aucun défaut ne l’emporte, `selectionRequired=true` et les montants calculés sont `null`. `expectedAmount` est le reste de la plus proche échéance non soldée, ou le minimum d’inscription encore dû s’il est plus faible.
 
 Une créance ouverte reste adaptable tant qu’elle n’a reçu aucun versement ni aucune décision (remise, report, rééchelonnement) : `allowedPlans` liste alors son modèle actuel et les modèles applicables à l’élève, y compris ceux créés après elle, sauf les modèles récurrents. `paymentPlanId` simule l’un d’eux ; sans modèle actuel, le modèle par défaut est retenu. La consultation n’enregistre rien. Après un premier versement, la créance garde ses conditions et `allowedPlans` se limite à son modèle.
+
+### `POST /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/fee-collections/charges`
+
+Requiert `can_enrollment_create` et la fonctionnalité `TUITION`. Rend dus, sans encaissement, les frais configurés d’un élève pas encore inscrit : il apparaît alors parmi les soldes à régler. L’écran d’inscription l’appelle dès la création de l’élève, puis au choix de la classe.
+
+Corps : `{"studentId":"<uuid-eleve>","schoolClassId":"<uuid-classe>"}`. `studentId` est obligatoire ; sans `schoolClassId`, seuls les frais communs à l’école ou propres à l’élève s’appliquent. Tous les frais actifs applicables sont retenus, quel que soit leur type, sauf ceux dont le montant ou les conditions dépendent de l’inscription : modèle récurrent, ou modèle propre à une classe que le frais seul ne détermine pas. Réponse `200 OK` : `{"chargesCreated":2}` ; `0` si l’élève est déjà inscrit ou s’il n’y a rien à ouvrir. L’appel peut être répété sans doublon.
+
+Si `schoolClassId` change, les créances de l’ancienne classe sans échéancier ni versement sont supprimées ; une créance déjà engagée est conservée et aucun frais de classe du même type n’est ajouté. L’inscription applique le même nettoyage, puis réutilise les créances ouvertes.
+
+Erreurs : corps invalide : `400` ; JWT absent : `401` ; permission, licence ou périmètre insuffisant : `403` ; élève ou année introuvable : `404`.
 
 ### `POST /api/v1/establishments/{establishmentId}/school-years/{academicYearId}/fee-collections`
 

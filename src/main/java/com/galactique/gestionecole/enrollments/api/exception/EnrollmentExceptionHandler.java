@@ -16,6 +16,7 @@ import com.galactique.gestionecole.enrollments.application.EnrollmentNotFoundExc
 import com.galactique.gestionecole.enrollments.application.EnrollmentPaymentConflictException;
 import com.galactique.gestionecole.enrollments.application.EnrollmentPaymentNotAllowedException;
 import com.galactique.gestionecole.enrollments.application.EnrollmentPaymentValidationException;
+import com.galactique.gestionecole.students.application.StudentConflictException;
 import com.galactique.gestionecole.students.application.StudentReintegrationRequiredException;
 
 @RestControllerAdvice(basePackages = "com.galactique.gestionecole.enrollments.api")
@@ -39,6 +40,16 @@ public class EnrollmentExceptionHandler {
 	ResponseEntity<ProblemDetail> handleReintegrationRequired(StudentReintegrationRequiredException exception) {
 		var detail = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
 		detail.setProperty("code", "STUDENT_REINTEGRATION_REQUIRED");
+		return ResponseEntity.status(HttpStatus.CONFLICT).body(detail);
+	}
+
+	/** Nouvel élève refusé, par exemple pour un matricule national déjà attribué. */
+	@ExceptionHandler(StudentConflictException.class)
+	ResponseEntity<ProblemDetail> handleStudentConflict(StudentConflictException exception) {
+		var detail = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
+		if (exception.code() != null) {
+			detail.setProperty("code", exception.code());
+		}
 		return ResponseEntity.status(HttpStatus.CONFLICT).body(detail);
 	}
 

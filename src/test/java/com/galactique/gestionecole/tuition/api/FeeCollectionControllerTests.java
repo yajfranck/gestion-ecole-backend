@@ -183,6 +183,9 @@ class FeeCollectionControllerTests {
         String preview=yearBase()+"/enrollment-finance/preview";
         send(preview,Map.of("studentId",student,"schoolClassId",classId),MANAGER).andExpect(status().isOk())
             .andExpect(jsonPath("$.fees[0].selectionRequired").value(true)).andExpect(jsonPath("$.fees[0].allowedPlans",hasSize(2))).andExpect(jsonPath("$.fees[0].calculation").value(nullValue()));
+        // Un élève pas encore enregistré obtient le même aperçu que le nouvel élève enregistré.
+        send(preview,Map.of("schoolClassId",classId),MANAGER).andExpect(status().isOk()).andExpect(jsonPath("$.studentId").value(nullValue()))
+            .andExpect(jsonPath("$.fees[0].selectionRequired").value(true)).andExpect(jsonPath("$.fees[0].allowedPlans",hasSize(2)));
         // Hors du recoupement, le défaut s'applique toujours seul.
         send(preview,Map.of("studentId",student,"schoolClassId",otherClass),MANAGER).andExpect(jsonPath("$.fees[0].selectionRequired").value(false));
         enroll(student).andExpect(status().isBadRequest());
@@ -371,6 +374,97 @@ class FeeCollectionControllerTests {
         enroll(student).andExpect(status().isCreated());
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM student_fee_charges WHERE student_id=?",Integer.class,student));
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM tuition_payments WHERE student_id=?",Integer.class,student));
+    }
+
+    @Test void classPreRegistrationIsDueAsSoonAsTheClassIsChosenAndListedForTheCashDesk() throws Exception {
+        UUID type=type(DefaultTuitionFeeType.PRE_REGISTRATION);
+        UUID fee=tuition.createFee(school,year,new CreateTuitionFeeCommand("Préinscription 6e",new BigDecimal("5000"),"XAF",LocalDate.of(2027,6,30),type,classId,null,null),ACTOR).fee().id();
+        tuition.createFee(school,year,new CreateTuitionFeeCommand("Préinscription 5e",new BigDecimal("7000"),"XAF",LocalDate.of(2027,6,30),type,otherClass,null,null),ACTOR);
+        String url=yearBase()+"/fee-collections/charges";
+        var sixth=Map.<String,Object>of("studentId",student,"schoolClassId",classId);
+        send(url,sixth,CASHIER).andExpect(status().isForbidden());
+        send(url,Map.of("schoolClassId",classId),MANAGER).andExpect(status().isBadRequest());
+        send(url,Map.of("studentId",student),MANAGER).andExpect(status().isOk()).andExpect(jsonPath("$.chargesCreated").value(0));
+        send(url,Map.of("studentId",UUID.randomUUID(),"schoolClassId",classId),MANAGER).andExpect(status().isNotFound());
+        send(url,sixth,MANAGER).andExpect(status().isOk()).andExpect(jsonPath("$.chargesCreated").value(1));
+        // Répéter la demande n'ajoute rien ; changer de classe remplace le frais non payé.
+        send(url,sixth,MANAGER).andExpect(jsonPath("$.chargesCreated").value(0));
+        send(url,Map.of("studentId",student,"schoolClassId",otherClass),MANAGER).andExpect(jsonPath("$.chargesCreated").value(1));
+        assertEquals(List.of("Préinscription 5e"),chargeNames());
+        send(url,sixth,MANAGER).andExpect(jsonPath("$.chargesCreated").value(1));
+        mvc.perform(get(yearBase()+"/tuition-fees/outstanding").with(as("can_tuition_outstanding_read"))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.content",hasSize(1))).andExpect(jsonPath("$.content[0].name").value("Préinscription 6e"))
+            .andExpect(jsonPath("$.content[0].balance").value(5000));
+        form(type,student).andExpect(jsonPath("$.nextStep").value("COLLECT")).andExpect(jsonPath("$.options[0].balance").value(5000));
+        send(yearBase()+"/fee-collections",collection(type,fee,"5000"),CASHIER).andExpect(status().isCreated()).andExpect(jsonPath("$.balance").value(0));
+        // Payé, il est conservé et n'est pas facturé une seconde fois pour une autre classe.
+        send(url,Map.of("studentId",student,"schoolClassId",otherClass),MANAGER).andExpect(jsonPath("$.chargesCreated").value(0));
+        enroll(student).andExpect(status().isCreated());
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM student_fee_charges WHERE student_id=? AND fee_id=?",Integer.class,student,fee));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM student_fee_charges WHERE student_id=?",Integer.class,student));
+        send(url,sixth,MANAGER).andExpect(jsonPath("$.chargesCreated").value(0));
+    }
+
+    @Test void schoolWidePreRegistrationIsDueAsSoonAsTheStudentExistsAndTheClassOneFollows() throws Exception {
+        UUID type=type(DefaultTuitionFeeType.PRE_REGISTRATION);fee(type,"Préinscription","5000");
+        tuition.createFee(school,year,new CreateTuitionFeeCommand("Dossier 6e",new BigDecimal("2000"),"XAF",LocalDate.of(2027,6,30),type,classId,null,null),ACTOR);
+        String url=yearBase()+"/fee-collections/charges";
+        send(url,Map.of("studentId",student),MANAGER).andExpect(jsonPath("$.chargesCreated").value(1));
+        send(url,Map.of("studentId",student),MANAGER).andExpect(jsonPath("$.chargesCreated").value(0));
+        mvc.perform(get(yearBase()+"/tuition-fees/outstanding").with(as("can_tuition_outstanding_read")))
+            .andExpect(jsonPath("$.content",hasSize(1))).andExpect(jsonPath("$.content[0].name").value("Préinscription"));
+        send(url,Map.of("studentId",student,"schoolClassId",classId),MANAGER).andExpect(jsonPath("$.chargesCreated").value(1));
+    }
+
+    @Test void anUnpaidPreRegistrationIsReusedWhenTheStudentEnrolls() throws Exception {
+        UUID type=type(DefaultTuitionFeeType.PRE_REGISTRATION);fee(type,"Préinscription","5000");
+        send(yearBase()+"/fee-collections/charges",Map.of("studentId",student,"schoolClassId",classId),MANAGER).andExpect(jsonPath("$.chargesCreated").value(1));
+        enroll(student).andExpect(status().isCreated());
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM student_fee_charges WHERE student_id=?",Integer.class,student));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM student_payment_schedules WHERE student_id=?",Integer.class,student));
+    }
+
+    private List<String> chargeNames() { return jdbc.queryForList("SELECT name FROM student_fee_charges WHERE student_id=? ORDER BY name",String.class,student); }
+    private void classFee(UUID type,String name,String amount,UUID schoolClass) {
+        tuition.createFee(school,year,new CreateTuitionFeeCommand(name,new BigDecimal(amount),"XAF",LocalDate.of(2027,6,30),type,schoolClass,null,null),ACTOR);
+    }
+
+    @Test void everyConfiguredFeeIsOpenedAndFollowsTheIntendedClassUntilItIsPaid() throws Exception {
+        UUID registration=type(DefaultTuitionFeeType.REGISTRATION),annual=type(DefaultTuitionFeeType.TUITION);
+        UUID common=fee(registration,"Inscription","10000");
+        classFee(annual,"Scolarité 6e","60000",classId);
+        classFee(annual,"Scolarité 5e","70000",otherClass);
+        plan(annual,"Tranches 6e",tranches(PartialPaymentPolicy.ALLOWED,null),List.of(classId),List.of()).andExpect(status().isCreated());
+        String url=yearBase()+"/fee-collections/charges";
+        send(url,Map.of("studentId",student),MANAGER).andExpect(jsonPath("$.chargesCreated").value(1));
+        assertEquals(List.of("Inscription"),chargeNames());
+        send(url,Map.of("studentId",student,"schoolClassId",otherClass),MANAGER).andExpect(jsonPath("$.chargesCreated").value(1));
+        assertEquals(List.of("Inscription","Scolarité 5e"),chargeNames());
+        send(yearBase()+"/fee-collections",collection(registration,common,"10000"),CASHIER).andExpect(status().isCreated()).andExpect(jsonPath("$.balance").value(0));
+        send(url,Map.of("studentId",student,"schoolClassId",classId),MANAGER).andExpect(jsonPath("$.chargesCreated").value(1));
+        assertEquals(List.of("Inscription","Scolarité 6e"),chargeNames());
+        // Le modèle de la classe est proposé à l'encaissement, même sans classe transmise.
+        form(annual,student).andExpect(jsonPath("$.nextStep").value("COLLECT")).andExpect(jsonPath("$.options[0].installments",hasSize(2)));
+        enroll(student).andExpect(status().isCreated());
+        assertEquals(List.of("Inscription","Scolarité 6e"),chargeNames());
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM student_payment_installments WHERE student_id=? AND label LIKE 'Tranche%'",Integer.class,student));
+    }
+
+    @Test void enrollingInAnotherClassDropsTheUnpaidFeesOfTheIntendedOne() throws Exception {
+        classFee(type(DefaultTuitionFeeType.TUITION),"Scolarité 5e","70000",otherClass);
+        send(yearBase()+"/fee-collections/charges",Map.of("studentId",student,"schoolClassId",otherClass),MANAGER).andExpect(jsonPath("$.chargesCreated").value(1));
+        enroll(student).andExpect(status().isCreated());
+        assertEquals(List.of(),chargeNames());
+    }
+
+    @Test void aRecurringFeeWaitsForTheEnrollmentThatSetsItsAmount() throws Exception {
+        UUID type=type(DefaultTuitionFeeType.TUITION);
+        var monthly=new PaymentPlanTerms(Mode.PERIODIC,ChargeMode.RECURRING,null,null,false,null,null,false,false,List.of(),Periodicity.MONTHLY,LocalDate.of(2026,12,5),LocalDate.of(2027,5,5),null,5,0);
+        plan(type,"Mensuel",monthly,List.of(),List.of()).andExpect(status().isCreated());
+        fee(type,"Cantine","1000");
+        send(yearBase()+"/fee-collections/charges",Map.of("studentId",student,"schoolClassId",classId),MANAGER).andExpect(status().isOk()).andExpect(jsonPath("$.chargesCreated").value(0));
+        enroll(student).andExpect(status().isCreated());
+        assertEquals(List.of("Cantine"),chargeNames());
     }
 
     @Test void registrationAndTuitionRequireAnEnrollment() throws Exception {

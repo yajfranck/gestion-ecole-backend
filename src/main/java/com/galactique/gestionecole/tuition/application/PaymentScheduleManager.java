@@ -58,6 +58,33 @@ public class PaymentScheduleManager {
             .filter(plan -> plan.targets(schoolClass,student))
             .filter(plan -> plan.enrollmentType()==null || plan.enrollmentType().equals(enrollmentType)).toList();
     }
+    /**
+     * Vrai si le montant ou les conditions du frais ne sont connus qu'à l'inscription : modèle récurrent, calculé selon la date
+     * d'inscription, ou modèle propre à une classe que le frais seul ne détermine pas.
+     */
+    public boolean dependsOnEnrollment(TuitionFee fee,UUID student,String enrollmentType) {
+        UUID known=soleClass(fee);
+        return schedules.plans(fee.establishmentId()).stream().filter(Plan::enabled)
+            .filter(plan->plan.feeTypeId().equals(fee.feeTypeId()))
+            .filter(plan->plan.feeId()==null || plan.feeId().equals(fee.id()))
+            .filter(plan->plan.academicYearId()==null || plan.academicYearId().equals(fee.academicYearId()))
+            .filter(plan->plan.enrollmentType()==null || plan.enrollmentType().equals(enrollmentType))
+            .filter(plan->plan.targets(known,student) || !plan.schoolClassIds().isEmpty()
+                && (fee.schoolClassIds().isEmpty() || plan.schoolClassIds().stream().anyMatch(fee.schoolClassIds()::contains)))
+            .anyMatch(plan->plan.terms().chargeMode()==PaymentPlanTerms.ChargeMode.RECURRING || !plan.targets(known,student));
+    }
+    /** Classe du frais lorsqu'il n'en vise qu'une. */
+    static UUID soleClass(TuitionFee fee) { return fee.schoolClassIds().size()==1?fee.schoolClassIds().iterator().next():null; }
+    /** Retire les frais d'une autre classe ouverts avant l'inscription, tant que rien ne les engage. */
+    @Transactional
+    public void releaseOtherClasses(UUID school,UUID year,UUID student,UUID schoolClass) {
+        Map<UUID,TuitionFee> fees=new HashMap<>();
+        tuition.findFees(school,year).forEach(fee->fees.put(fee.id(),fee));
+        for(var charge:tuition.findChargesForStudentAndYear(school,student,year)) {
+            var fee=fees.get(charge.feeId());
+            if(fee!=null && !fee.schoolClassIds().isEmpty() && !fee.schoolClassIds().contains(schoolClass)) { tuition.deleteUnusedCharge(charge.id(),school); }
+        }
+    }
     public Plan choosePlan(UUID school, TuitionFee fee, UUID schoolClass, UUID student, String type,
         EnrollmentFinancialSelection selection, boolean requireChoice) {
         return choosePlan(schedules.plans(school),fee,schoolClass,student,type,selection,requireChoice);

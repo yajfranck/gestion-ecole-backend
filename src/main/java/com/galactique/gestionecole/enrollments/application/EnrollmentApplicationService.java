@@ -18,6 +18,7 @@ import com.galactique.gestionecole.schoolclasses.application.SchoolCatalogNotFou
 import com.galactique.gestionecole.schoolclasses.application.SchoolCatalogApplicationService;
 import com.galactique.gestionecole.schoolclasses.application.SchoolCalendarApplicationService;
 import com.galactique.gestionecole.schoolclasses.domain.Classroom;
+import com.galactique.gestionecole.students.application.CreateStudentCommand;
 import com.galactique.gestionecole.students.application.StudentAccessDeniedException;
 import com.galactique.gestionecole.students.application.StudentApplicationService;
 import com.galactique.gestionecole.students.application.StudentNotFoundException;
@@ -176,6 +177,23 @@ public class EnrollmentApplicationService {
 	public Enrollment create(UUID establishmentId, UUID academicYearId, CreateEnrollmentCommand command,
 		EmployeeActor actor) {
 		return create(establishmentId, academicYearId, command, false, null, actor);
+	}
+
+	/** Crée l’élève et l’inscrit : si l’affectation échoue, aucun dossier n’est conservé. */
+	@Transactional
+	public Enrollment createWithNewStudent(UUID establishmentId, UUID academicYearId, CreateStudentCommand newStudent,
+		CreateEnrollmentCommand command, EmployeeActor actor) {
+		validateAcademicYear(establishmentId, academicYearId, actor);
+		UUID studentId;
+		try {
+			studentId = studentApplicationService.create(establishmentId, newStudent, actor).id();
+		} catch (StudentNotFoundException exception) {
+			throw new EnrollmentNotFoundException();
+		} catch (StudentAccessDeniedException exception) {
+			throw new EnrollmentAccessDeniedException();
+		}
+		return create(establishmentId, academicYearId, new CreateEnrollmentCommand(studentId, command.schoolClassId(),
+			command.classroomId(), command.financialSelections()), false, null, actor);
 	}
 
 	/**

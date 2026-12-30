@@ -65,7 +65,7 @@ public class FeeCollectionService {
         requireStudent(school,studentId);
         var enrollment=enrollment(school,year,studentId);
         UUID classId=enrollment.map(Enrollment::schoolClassId).orElse(schoolClassId);
-        // Seule la préinscription s'encaisse avant l'inscription ; les créances déjà ouvertes restent réglables.
+        // Sans créance ouverte, seule la préinscription se crée à l'encaissement avant l'inscription ; les créances ouvertes sont réglables.
         boolean beforeEnrollment=is(type,DefaultTuitionFeeType.PRE_REGISTRATION);
         Map<UUID,StudentFeeCharge> charges=new HashMap<>();
         tuition.findChargesForStudentAndYear(school,studentId,year).forEach(charge->charges.put(charge.feeId(),charge));
@@ -73,7 +73,7 @@ public class FeeCollectionService {
         for(var fee:tuition.findFees(school,year)) {
             if(!fee.enabled() || !type.id().equals(fee.feeTypeId())) { continue; }
             var charge=charges.get(fee.id());
-            if(charge!=null) { options.add(option(fee,charge,classId,enrollment.orElse(null),planId)); }
+            if(charge!=null) { options.add(option(fee,charge,classId==null?PaymentScheduleManager.soleClass(fee):classId,enrollment.orElse(null),planId)); }
             else if((enrollment.isPresent() || beforeEnrollment) && applies(fee,studentId,classId)) {
                 options.add(option(school,fee,studentId,classId,enrollment.orElse(null),planId));
             }
@@ -188,6 +188,36 @@ public class FeeCollectionService {
         });
     }
 
+    /**
+     * Rend dus, dès la création de l'élève et sans rien encaisser, les frais configurés qui s'appliquent à lui, quel que soit leur type.
+     * Sans classe envisagée, seuls les frais communs à l'école ou propres à l'élève sont connus. Si la classe envisagée change, les
+     * frais de l'ancienne classe que rien n'engage sont retirés ; un frais déjà engagé n'est pas doublé par un autre du même type.
+     */
+    @Transactional
+    public int openCharges(UUID school,UUID year,UUID studentId,UUID schoolClassId,EmployeeActor actor) {
+        access.requireSchool(school,actor);
+        requireYear(school,year);
+        var student=requireStudent(school,studentId);
+        years.findForUpdate(year,school).orElseThrow(TuitionNotFoundException::new);
+        if(enrollment(school,year,studentId).isPresent()) { return 0; }
+        if(schoolClassId!=null) { manager.releaseOtherClasses(school,year,studentId,schoolClassId); }
+        var charged=new HashSet<UUID>();
+        tuition.findChargesForStudentAndYear(school,studentId,year).forEach(charge->charged.add(charge.feeId()));
+        var configured=tuition.findFees(school,year);
+        var engagedTypes=new HashSet<UUID>();
+        if(schoolClassId!=null) {
+            configured.stream().filter(fee->charged.contains(fee.id()) && !fee.schoolClassIds().isEmpty() && !fee.schoolClassIds().contains(schoolClassId))
+                .map(TuitionFee::feeTypeId).filter(Objects::nonNull).forEach(engagedTypes::add);
+        }
+        String type=manager.enrollmentType(school,studentId,year);
+        var due=configured.stream().filter(fee->fee.enabled() && fee.feeTypeId()!=null && !charged.contains(fee.id()) && applies(fee,studentId,schoolClassId))
+            .filter(fee->fee.schoolClassIds().isEmpty() || !engagedTypes.contains(fee.feeTypeId()))
+            .filter(fee->!manager.dependsOnEnrollment(fee,studentId,type)).toList();
+        // L'échéancier est créé à l'encaissement ou à l'inscription : le modèle reste au choix de l'agent.
+        due.forEach(fee->tuition.saveCharge(fee,student));
+        return due.size();
+    }
+
     private TuitionFee existingFee(UUID school,UUID year,Command command) {
         return tuition.findFee(command.feeId(),school,year).filter(TuitionFee::enabled)
             .filter(fee->command.feeTypeId().equals(fee.feeTypeId())).orElseThrow(TuitionNotFoundException::new);
@@ -225,7 +255,7 @@ public class FeeCollectionService {
             var schedule=manager.ensureLegacy(existing.get(),actor.username());
             if(selection==null || selection.paymentPlanId().equals(schedule.planId())) { return existing.get(); }
             var current=enrollment(school,year,student.id()).orElse(null);
-            UUID schoolClass=current==null?command.schoolClassId():current.schoolClassId();
+            UUID schoolClass=current!=null?current.schoolClassId():command.schoolClassId()!=null?command.schoolClassId():PaymentScheduleManager.soleClass(fee);
             String type=enrollmentType(school,student.id(),year,current);
             if(manager.replacementPlans(fee,existing.get(),schoolClass,type).stream().noneMatch(plan->plan.id().equals(selection.paymentPlanId()))) {
                 throw new TuitionConflictException();

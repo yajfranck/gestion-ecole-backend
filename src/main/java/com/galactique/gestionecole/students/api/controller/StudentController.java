@@ -24,11 +24,9 @@ import com.galactique.gestionecole.students.api.dto.ChangeStudentStatusRequest;
 import com.galactique.gestionecole.students.api.dto.StudentResponse;
 import com.galactique.gestionecole.students.api.dto.StudentStatusChangeResponse;
 import com.galactique.gestionecole.students.api.dto.UpdateStudentRequest;
-import com.galactique.gestionecole.students.application.CreateStudentCommand;
 import com.galactique.gestionecole.students.application.StudentApplicationService;
 import com.galactique.gestionecole.students.application.UpdateStudentCommand;
 import com.galactique.gestionecole.students.domain.Student;
-import com.galactique.gestionecole.students.domain.StudentCivilStatus;
 import com.galactique.gestionecole.students.domain.StudentPage;
 import com.galactique.gestionecole.students.domain.StudentStatus;
 
@@ -62,10 +60,7 @@ public class StudentController {
 	@ResponseStatus(HttpStatus.CREATED)
 	public StudentResponse createStudent(@PathVariable UUID establishmentId,
 		@Valid @RequestBody CreateStudentRequest request, Authentication authentication) {
-		Student student = studentApplicationService.create(establishmentId,
-			new CreateStudentCommand(request.firstName(), request.lastName(), request.dateOfBirth(), request.healthNotes(),
-				new StudentCivilStatus(request.gender(), request.placeOfBirth(), request.nationalStudentNumber())),
-			toActor(authentication));
+		Student student = studentApplicationService.create(establishmentId, request.toCommand(), toActor(authentication));
 		return StudentResponse.from(student, canReadHealth(authentication));
 	}
 

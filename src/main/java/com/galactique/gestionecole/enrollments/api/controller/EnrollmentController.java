@@ -50,19 +50,23 @@ public class EnrollmentController {
 				: statuses.getOrDefault(enrollment.studentId(), EnrollmentPaymentStatus.NO_FEES))).toList();
 	}
 
-	/** Inscrit un élève dans une classe pour l’année scolaire indiquée. */
+	/** Inscrit un élève dans une classe pour l’année indiquée ; un nouvel élève est créé dans la même transaction. */
 	@PostMapping
 	@PreAuthorize("hasAuthority('can_enrollment_create') and "
+		+ "(#request.newStudent() == null or hasAuthority('can_student_create')) and "
 		+ "(!#request.requiresFinancialOverride() or hasAuthority('can_payment_schedule_override'))")
 	@ResponseStatus(HttpStatus.CREATED)
 	public EnrollmentCreationResponse createEnrollment(@PathVariable UUID establishmentId,
 		@PathVariable UUID academicYearId, @Valid @RequestBody CreateEnrollmentRequest request,
 		Authentication authentication) {
 		if (request.payments() != null && !request.payments().isEmpty()) { throw new EnrollmentPaymentNotAllowedException(); }
-		return EnrollmentCreationResponse.from(enrollmentApplicationService.create(establishmentId, academicYearId,
-			new CreateEnrollmentCommand(request.studentId(), request.schoolClassId(), request.classroomId(),
-				request.financialSelections() == null ? List.of() :
-				request.financialSelections().stream().map(com.galactique.gestionecole.enrollments.api.dto.EnrollmentFinancialSelectionRequest::toCommand).toList()), toActor(authentication)));
+		var command = new CreateEnrollmentCommand(request.studentId(), request.schoolClassId(), request.classroomId(),
+			request.financialSelections() == null ? List.of() :
+			request.financialSelections().stream().map(com.galactique.gestionecole.enrollments.api.dto.EnrollmentFinancialSelectionRequest::toCommand).toList());
+		return EnrollmentCreationResponse.from(request.newStudent() == null
+			? enrollmentApplicationService.create(establishmentId, academicYearId, command, toActor(authentication))
+			: enrollmentApplicationService.createWithNewStudent(establishmentId, academicYearId, request.newStudent().toCommand(),
+				command, toActor(authentication)));
 	}
 
 	@PatchMapping("/{enrollmentId}")

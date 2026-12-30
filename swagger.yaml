@@ -2905,21 +2905,15 @@ paths:
       - Inscriptions
       summary: Inscrire un élève dans une classe
       description: 'Autorisation fonctionnelle : hasAuthority(''can_enrollment_create'')
-        and (#request.payments() == null or #request.payments().isEmpty() or hasAuthority(''can_payment_record''))
+        and (#request.newStudent() == null or hasAuthority(''can_student_create''))
         and (!#request.requiresFinancialOverride() or hasAuthority(''can_payment_schedule_override'')).
-        Requiert can_enrollment_create, STUDENT_RECORDS et SCHOOL_MANAGEMENT actifs
-        et l''accès à l''école. La salle sélectionnée ne doit pas avoir atteint maxStudents.
-        Si des frais actifs s''appliquent, TUITION est aussi requis. financialSelections
-        sélectionne les modalités ; acompte, minimum et échéances obligatoires conditionnent
-        la confirmation. Sans sélection, le comportement historique reste applicable :
-        règlement intégral par défaut ou versement positif avec acceptAdvance=true.
-        Remise, approbation de report et dérogation au minimum exigent un motif et
-        can_payment_schedule_override. Tout encaissement
-        exige can_payment_record. Inscription, créances et paiements sont atomiques.
-        Sans frais applicables, paiement facultatif mais aucun frais étranger ne peut
-        être payé. classroomId est obligatoire sauf si une seule salle est active.
-        La décision et son auteur sont conservés; les frais ajoutés ultérieurement
-        ne révoquent pas une inscription antérieure.'
+        Avec newStudent, l''élève et son inscription sont créés dans la même transaction.
+        Requiert STUDENT_RECORDS et SCHOOL_MANAGEMENT actifs et l''accès à l''école,
+        ainsi que TUITION si des frais actifs s''appliquent. La salle sélectionnée ne doit pas avoir
+        atteint maxStudents ; classroomId est obligatoire sauf si une seule salle est active.
+        Les frais applicables deviennent dus dans la même transaction, sans encaissement ;
+        ils se règlent ensuite par fee-collections. Remise, approbation de report et
+        dérogation au minimum exigent un motif et can_payment_schedule_override.'
       operationId: createEnrollment
       parameters:
       - name: establishmentId
@@ -2940,39 +2934,20 @@ paths:
           application/json:
             schema:
               "$ref": "#/components/schemas/CreateEnrollmentRequest"
-            examples:
-              advance:
-                summary: Accepter une avance à l'inscription
-                value:
-                  studentId: 11111111-1111-4111-8111-111111111111
-                  schoolClassId: 22222222-2222-4222-8222-222222222222
-                  classroomId: 33333333-3333-4333-8333-333333333333
-                  acceptAdvance: true
-                  payments:
-                  - feeId: 44444444-4444-4444-8444-444444444444
-                    amount: 25
-                    paymentMethodCode: CASH
-                    reference: inscription
-              fullPayment:
-                summary: Solder les frais applicables (exemple avec un frais de 100)
-                value:
-                  studentId: 11111111-1111-4111-8111-111111111111
-                  schoolClassId: 22222222-2222-4222-8222-222222222222
-                  payments:
-                  - feeId: 44444444-4444-4444-8444-444444444444
-                    amount: 100
-                    paymentMethodCode: CASH
+            example:
+              studentId: 11111111-1111-4111-8111-111111111111
+              schoolClassId: 22222222-2222-4222-8222-222222222222
+              classroomId: 33333333-3333-4333-8333-333333333333
       responses:
         '201':
-          description: Élève inscrit avec ses paiements et numéros de reçu; aucun
-            encaissement n'est conservé en cas de refus.
+          description: Élève inscrit ; ses frais applicables sont dus.
           content:
             application/json:
               schema:
                 "$ref": "#/components/schemas/EnrollmentCreationResponse"
         '400':
-          description: Corps, UUID, montant ou moyen de paiement invalide; frais dupliqué;
-            salle non choisie quand plusieurs salles sont actives.
+          description: Corps ou UUID invalide, modalité incohérente, salle non choisie quand plusieurs
+            salles sont actives, ou paiement joint (code=ENROLLMENT_PAYMENT_NOT_ALLOWED).
         '401':
           description: JWT absent/invalide/expiré ou compte inactif/verrouillé.
         '403':
@@ -2985,15 +2960,12 @@ paths:
           content:
             application/problem+json:
               schema:
-                anyOf:
-                - $ref: '#/components/schemas/PaymentOrderBlockedProblem'
-                - type: object
-                  description: Autre conflit métier de solde, inscription ou idempotence.
-          description: Inscription déjà existante, salle pleine, surpaiement ou paiement
-            ne satisfaisant pas la décision. Un paiement requis renvoie code=ENROLLMENT_PAYMENT_REQUIRED
-            et unpaidFeeIds. Un élève transféré ou sorti renvoie code=STUDENT_REINTEGRATION_REQUIRED. Toutes les écritures de la tentative sont annulées.
-      x-permission-expression: 'hasAuthority(''can_enrollment_create'') and (#request.payments()
-        == null or #request.payments().isEmpty() or hasAuthority(''can_payment_record''))
+                type: object
+          description: Inscription déjà existante, salle pleine ou conflit avec un échéancier existant.
+            Un élève transféré ou sorti renvoie code=STUDENT_REINTEGRATION_REQUIRED. Toutes les écritures
+            de la tentative sont annulées.
+      x-permission-expression: 'hasAuthority(''can_enrollment_create'')
+        and (#request.newStudent() == null or hasAuthority(''can_student_create''))
         and (!#request.requiresFinancialOverride() or hasAuthority(''can_payment_schedule_override''))'
       security:
       - bearerAuth: []
@@ -6832,6 +6804,42 @@ paths:
         '401': {description: JWT absent ou invalide.}
         '403': {description: Permission ou licence manquante.}
         '404': {description: 'Ressource absente, inactive ou étrangère au périmètre.'}
+  "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/fee-collections/charges":
+    post:
+      tags: [Modalités et échéanciers]
+      summary: Rendre dus les frais configurés avant l'inscription
+      description: Sans encaissement et sans doublon, quel que soit le type de frais. Retire les frais non engagés d'une autre classe. Sans effet si l'élève est inscrit.
+      operationId: openStudentCharges
+      parameters:
+      - {name: establishmentId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: academicYearId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [studentId]
+              properties:
+                studentId: {type: string, format: uuid}
+                schoolClassId: {type: [string, 'null'], format: uuid, description: Classe envisagée, si elle est connue.}
+      responses:
+        '200':
+          description: Nombre de créances créées.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [chargesCreated]
+                properties:
+                  chargesCreated: {type: integer, minimum: 0}
+        '400': {description: Corps invalide.}
+        '401': {description: JWT absent, invalide ou expiré.}
+        '403': {description: Permission, licence ou périmètre insuffisant.}
+        '404': {description: Élève ou année introuvable.}
+      x-permission-expression: hasAuthority('can_enrollment_create')
+      security:
+      - bearerAuth: []
   "/api/v1/establishments/{establishmentId}/school-years/{academicYearId}/fee-collections":
     post:
       tags: [Modalités et échéanciers]
@@ -14126,12 +14134,17 @@ components:
       type: object
       additionalProperties: false
       required:
-      - studentId
       - schoolClassId
+      oneOf:
+      - required: [studentId]
+      - required: [newStudent]
       properties:
         studentId:
           type: string
           format: uuid
+          description: Élève déjà enregistré. Exclusif avec newStudent.
+        newStudent:
+          "$ref": "#/components/schemas/CreateStudentRequest"
         schoolClassId:
           type: string
           format: uuid
@@ -14142,129 +14155,35 @@ components:
           format: uuid
           description: Salle active de la classe. Omission ou null acceptés uniquement
             si une seule salle est active.
-        acceptAdvance:
-          type:
-          - boolean
-          - 'null'
-          default: false
-          description: Absent, null ou false exige de solder tous les frais applicables.
-            true accepte une avance mais impose au moins un paiement positif sur un
-            frais applicable. La décision est conservée.
         payments:
           type:
           - array
           - 'null'
-          maxItems: 100
-          description: Versements manuels enregistrés avec l'inscription. Frais actifs
-            applicables uniquement, un versement par feeId. Omission ou null signifie
-            liste vide. Les paiements déjà enregistrés sont reconnus sans être recréés.
-            Un échec annule toutes les nouvelles écritures.
-          items:
-            "$ref": "#/components/schemas/EnrollmentPaymentRequest"
+          maxItems: 0
+          deprecated: true
+          description: Plus accepté. Un tableau non vide renvoie 400 ENROLLMENT_PAYMENT_NOT_ALLOWED.
+          items: {}
         financialSelections:
           type: array
           maxItems: 100
           items:
             $ref: '#/components/schemas/EnrollmentFinancialSelectionRequest'
           description: Modalités individuelles ; toute remise, approbation ou dérogation au minimum exige can_payment_schedule_override et un motif.
-    EnrollmentPaymentRequest:
-      type: object
-      additionalProperties: false
-      required:
-      - feeId
-      - amount
-      - paymentMethodCode
-      properties:
-        description:
-          type: [string, "null"]
-          maxLength: 500
-          description: Obligatoire et non blanche pour le moyen OTHER ; distincte de reference et conservée sur chaque versement.
-        feeId:
-          type: string
-          format: uuid
-          description: Définition de frais applicable à cet élève et cette classe
-            pour cette année; unique dans la requête.
-        amount:
-          type: number
-          exclusiveMinimum: 0
-          maximum: 9999999999.99
-          multipleOf: 0.01
-          description: Montant dans la devise du frais; ne peut pas dépasser le solde.
-        paymentMethodCode:
-          type: string
-          minLength: 1
-          maxLength: 40
-          description: Moyen actif de cet établissement; normalisé en majuscules.
-        reference:
-          type:
-          - string
-          - 'null'
-          maxLength: 120
-          description: Référence facultative nettoyée; vide ou blanche devient null.
-    EnrollmentPaymentResponse:
-      type: object
-      required:
-      - id
-      - feeId
-      - chargeId
-      - receiptNumber
-      - amount
-      - currency
-      - paymentMethodCode
-      - paymentMethodName
-      - reference
-      - receivedAt
-      - recordedBy
-      - totalPaid
-      - balance
-      properties:
-        id:
-          type: string
-          format: uuid
-        feeId:
-          type: string
-          format: uuid
-        chargeId:
-          type: string
-          format: uuid
-        receiptNumber:
-          type: string
-        amount:
-          type: number
-        currency:
-          type: string
-        paymentMethodCode:
-          type: string
-        paymentMethodName:
-          type: string
-        reference:
-          type:
-          - string
-          - 'null'
-        receivedAt:
-          type: string
-          format: date-time
-        recordedBy:
-          type: string
-        totalPaid:
-          type: number
-          description: Total versé pour cette créance après ce paiement.
-        balance:
-          type: number
-          description: Solde restant de cette créance dans sa devise.
     EnrollmentCreationResponse:
-      allOf:
-      - "$ref": "#/components/schemas/EnrollmentResponse"
-      - type: object
-        required:
-        - payments
-        properties:
-          payments:
-            type: array
-            description: Paiements créés par cette inscription; tableau vide si aucun
-              nouvel encaissement.
-            items:
-              "$ref": "#/components/schemas/EnrollmentPaymentResponse"
+      type: object
+      description: Inscription créée, sans paiement.
+      required: [id, establishmentId, studentId, academicYearId, schoolClassId, classroomId, advanceAccepted, paymentDecisionBy, createdAt, status]
+      properties:
+        id: { type: string, format: uuid }
+        establishmentId: { type: string, format: uuid }
+        studentId: { type: string, format: uuid }
+        academicYearId: { type: string, format: uuid }
+        schoolClassId: { type: string, format: uuid }
+        classroomId: { type: string, format: uuid }
+        advanceAccepted: { type: boolean }
+        paymentDecisionBy: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        status: { type: string, enum: [ACTIVE, CANCELLED] }
     ChangeEnrollmentClassroomRequest:
       type: object
       additionalProperties: false
@@ -16691,6 +16610,7 @@ components:
         studentId:
           type: string
           format: uuid
+          description: Absent pour un élève pas encore enregistré.
         schoolClassId:
           type: string
           format: uuid
@@ -16700,7 +16620,6 @@ components:
             "$ref": "#/components/schemas/EnrollmentFinancialSelectionRequest"
           maxItems: 100
       required:
-      - studentId
       - schoolClassId
     CalculatedPaymentInstallment:
       type: object
@@ -16809,7 +16728,9 @@ components:
       type: object
       properties:
         studentId:
-          type: string
+          type:
+          - string
+          - 'null'
           format: uuid
         academicYearId:
           type: string

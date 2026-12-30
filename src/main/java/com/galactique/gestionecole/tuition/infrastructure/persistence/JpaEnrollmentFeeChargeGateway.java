@@ -65,6 +65,7 @@ public class JpaEnrollmentFeeChargeGateway implements EnrollmentFeeChargeGateway
 			return;
 		}
 		scheduleRepository.lockStudent(enrollment.establishmentId(), enrollment.studentId());
+		schedules.releaseOtherClasses(enrollment.establishmentId(), enrollment.academicYearId(), enrollment.studentId(), enrollment.schoolClassId());
 		var selections = PaymentScheduleApplicationService.selectionMap(financialSelections);
 		var feesById = tuitionRepository.findFees(enrollment.establishmentId(), enrollment.academicYearId())
 			.stream().filter(TuitionFee::enabled)

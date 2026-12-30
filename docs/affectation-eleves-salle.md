@@ -218,7 +218,7 @@ aucune place et n'est pas vérifié contre les frais bloquants.
 #### Erreurs
 
 Les conflits métier sont renvoyés en `application/problem+json` avec une propriété `code`, comme
-`ENROLLMENT_PAYMENT_REQUIRED` et `PAYMENT_ORDER_BLOCKED` aujourd'hui (vérifié).
+`PAYMENT_ORDER_BLOCKED` aujourd'hui (vérifié).
 
 | Statut | `code` | Cause | Données renvoyées |
 |---|---|---|---|

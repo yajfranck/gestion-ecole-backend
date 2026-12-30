@@ -372,7 +372,7 @@ L’API des emplois du temps est exposée sous `/api/v1/establishments/{establis
 - Un parent/tuteur peut être lié à plusieurs enfants.
 - Toute personne peut être tuteur, sans condition de parenté ni restriction liée à son rôle : nouveau contact, tuteur existant, membre du personnel ou administrateur d’établissement. Un compte existant est réutilisé avec ses rôles et son mot de passe conservés ; l’accès tuteur s’ajoute à ses fonctions dans l’établissement.
 - Inscription à une année, une classe et une salle unique de cette classe.
-- L’inscription inclut le règlement des frais actifs applicables à l’élève (année, classe ou frais individuels). Le règlement intégral est exigé par défaut ; l’opérateur peut accepter explicitement une avance avec `acceptAdvance: true`, mais un paiement positif reste obligatoire. Sans frais applicables, aucun paiement n’est requis. L’endpoint existant d’inscription accepte `payments` (frais, montant, moyen de paiement, référence) et enregistre l’inscription, ses créances et les paiements dans une seule transaction. La réponse contient les paiements et leurs numéros de reçu. L’acceptation d’une avance et son auteur sont conservés. Encaisser lors de l’inscription exige aussi `can_payment_record` et la fonctionnalité `TUITION`.
+- L’inscription n’encaisse rien : elle crée, dans la même transaction, les créances des frais actifs applicables à l’élève (année, classe ou frais individuels), avec leur modèle de paiement. Elles apparaissent alors dans Finances › Encaissement, où se fait le versement. Un paiement joint à l’inscription est refusé (`ENROLLMENT_PAYMENT_NOT_ALLOWED`). Avant confirmation, les frais configurés qui s’appliquent à l’élève deviennent déjà dus, quel que soit leur type : les frais communs dès sa création dans le parcours, ceux de la classe dès son choix. Ils peuvent être encaissés avant l’inscription. Si la classe envisagée change, les frais non engagés de l’ancienne classe sont retirés. Un frais récurrent, ou dont le modèle dépend d’une classe encore inconnue, attend l’inscription.
 - E-mails (invitations, compte parent, admissions, mot de passe, certificat) : présentation commune en HTML avec version texte, au nom de l’école concernée. Tout nouvel e-mail passe par `shared/mail/BrandedMailSender` et `MailContent`, qui échappent les valeurs saisies. Le nom affiché de l’expéditeur est « École via Gestion École », sauf si la variable d’adresse d’expéditeur en contient déjà un (`Nom <adresse>`).
 - Certificat de scolarité en PDF (JasperReports, `src/main/resources/reports/enrollment-certificate.jrxml`) pour une inscription active, téléchargeable ou envoyé par e-mail aux seuls tuteurs liés à l’élève. Il exige que les types de frais choisis par l’école (l’inscription au départ) soient soldés ; la version envoyée porte les initiales de l’administrateur de l’établissement. Contrats dans `doc-api.md`.
 - Historique des inscriptions et changements de classe. Une annulation administrative tracée conserve les paiements, ferme les soldes non réglés et libère la capacité ; les remboursements restent explicites. L’élève peut être réinscrit la même année : l’ancienne inscription reste visible, les paiements conservés sont déduits et le reste dû est rouvert.
@@ -494,7 +494,7 @@ Le MVP doit permettre à une école pilote de gérer ses opérations essentielle
 
 1. Création d’un établissement et configuration de base.
 2. Gestion d’une année scolaire, des classes et des utilisateurs.
-3. Gestion des élèves, parents/tuteurs et inscriptions validées avec le règlement intégral des frais applicables ou une avance explicitement acceptée ; inscription sans paiement si aucun frais ne s’applique.
+3. Gestion des élèves, parents/tuteurs et inscriptions, dont les frais applicables sont enregistrés comme dus puis encaissés dans Finances.
 4. Paramétrage de la devise, des types de frais, des frais scolaires et des modes de paiement.
 5. Enregistrement des paiements scolaires, reçus et soldes impayés.
 6. Appel des présences par classe.
@@ -523,7 +523,7 @@ Le MVP doit permettre à une école pilote de gérer ses opérations essentielle
 - Une école ne peut consulter ni modifier les données d’une autre école, y compris en manipulant directement les identifiants d’une requête.
 - Un utilisateur sans permission ne peut pas exécuter l’action correspondante via l’API.
 - Le secrétariat peut inscrire un élève à une classe et associer ses tuteurs.
-- Une inscription avec frais est validée seulement après paiement intégral ou acceptation explicite d’une avance effectivement payée ; le solde restant est suivi. En cas d’échec, l’inscription, les créances et les paiements de la tentative sont annulés ensemble.
+- Une inscription enregistre ses frais applicables comme dus, sans encaissement ; le solde est suivi dans Finances. En cas d’échec, l’inscription et ses créances sont annulées ensemble.
 - Le comptable peut enregistrer un paiement partiel et le solde dû est recalculé correctement.
 - Un reçu peut être retrouvé et exporté sans modifier l’historique du paiement.
 - Un enseignant peut enregistrer l’appel d’une classe et le parent autorisé voit l’information.

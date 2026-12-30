@@ -36,4 +36,13 @@ public class FeeCollectionController {
         @RequestHeader("Idempotency-Key") String key,@Valid @RequestBody CollectFeeRequest request,Authentication auth) {
         return FeeCollectionResponse.from(service.collect(establishmentId,academicYearId,key,request.toCommand(),new EmployeeActor(auth.getName())));
     }
+
+    /** Rend dus les frais configurés d'un élève pas encore inscrit, sans encaissement. Peut être répété sans doublon. */
+    @PostMapping("/charges")
+    @PreAuthorize("hasAuthority('can_enrollment_create')")
+    public ApplyTuitionFeeResponse openCharges(@PathVariable UUID establishmentId,@PathVariable UUID academicYearId,
+        @Valid @RequestBody OpenChargesRequest request,Authentication auth) {
+        return new ApplyTuitionFeeResponse(service.openCharges(establishmentId,academicYearId,request.studentId(),request.schoolClassId(),
+            new EmployeeActor(auth.getName())));
+    }
 }

@@ -6,5 +6,6 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import com.galactique.gestionecole.enrollments.api.dto.EnrollmentFinancialSelectionRequest;
 
-public record EnrollmentFinancePreviewRequest(@NotNull UUID studentId, @NotNull UUID schoolClassId,
+/** @param studentId absent pour un élève pas encore enregistré */
+public record EnrollmentFinancePreviewRequest(UUID studentId, @NotNull UUID schoolClassId,
     @Size(max=100) List<@NotNull @Valid EnrollmentFinancialSelectionRequest> financialSelections) { }

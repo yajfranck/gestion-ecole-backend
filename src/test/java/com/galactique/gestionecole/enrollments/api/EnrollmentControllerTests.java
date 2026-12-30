@@ -142,6 +142,49 @@ class EnrollmentControllerTests {
 			.andExpect(jsonPath("$.detail").value("Cette opération est impossible : aucune salle de classe n'est associée à cette classe. Veuillez d'abord lui affecter au moins une salle."));
 	}
 
+	@Test
+	void createsANewStudentOnlyTogetherWithTheClassAssignment() throws Exception {
+		String establishmentUrl = "/api/v1/establishments/" + createEstablishment().id();
+		String yearId = createYear(establishmentUrl, "2025-2026");
+		String schoolClassId = createClass(establishmentUrl, yearId, "P1-A");
+		String url = enrollmentUrl(establishmentUrl, yearId);
+		String valid = newStudentRequest("Ada", schoolClassId);
+
+		// Sans le droit de créer un élève, avec une classe inconnue ou une identité invalide : aucun dossier conservé.
+		enroll(url, valid, "can_enrollment_create").andExpect(status().isForbidden());
+		enroll(url, newStudentRequest("Ada", UUID.randomUUID().toString()), "can_enrollment_create", "can_student_create")
+			.andExpect(status().isNotFound());
+		enroll(url, newStudentRequest(" ", schoolClassId), "can_enrollment_create", "can_student_create")
+			.andExpect(status().isBadRequest());
+		enroll(url, "{\"schoolClassId\":\"" + schoolClassId + "\"}", "can_enrollment_create", "can_student_create")
+			.andExpect(status().isBadRequest());
+		enroll(url, valid.replaceFirst("\\{", "{\"studentId\":\"" + UUID.randomUUID() + "\","),
+			"can_enrollment_create", "can_student_create").andExpect(status().isBadRequest());
+		mockMvc.perform(get(establishmentUrl + "/students").with(administrator("can_student_read")))
+			.andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
+
+		String created = enroll(url, valid, "can_enrollment_create", "can_student_create").andExpect(status().isCreated())
+			.andExpect(jsonPath("$.schoolClassId").value(schoolClassId)).andReturn().getResponse().getContentAsString();
+		mockMvc.perform(get(establishmentUrl + "/students/" + JsonPath.read(created, "$.studentId"))
+			.with(administrator("can_student_read")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.firstName").value("Ada"))
+			.andExpect(jsonPath("$.dateOfBirth").value("2014-03-08"))
+			.andExpect(jsonPath("$.status").value("ACTIVE"));
+	}
+
+	private org.springframework.test.web.servlet.ResultActions enroll(String url, String body, String... permissions) throws Exception {
+		var authorities = java.util.stream.Stream.concat(java.util.stream.Stream.of("ADMIN_ACCESS"), java.util.Arrays.stream(permissions))
+			.map(SimpleGrantedAuthority::new).toList();
+		return mockMvc.perform(post(url).with(user("admin-tech").authorities(authorities))
+			.contentType(MediaType.APPLICATION_JSON).content(body));
+	}
+
+	private static String newStudentRequest(String firstName, String schoolClassId) {
+		return "{\"newStudent\":{\"firstName\":\"" + firstName + "\",\"lastName\":\"Lovelace\",\"dateOfBirth\":\"2014-03-08\"},"
+			+ "\"schoolClassId\":\"" + schoolClassId + "\"}";
+	}
+
 	private String createYear(String establishmentUrl, String name) throws Exception {
 		String response = mockMvc.perform(post(establishmentUrl + "/school-years")
 			.with(administrator("can_academic_year_create"))

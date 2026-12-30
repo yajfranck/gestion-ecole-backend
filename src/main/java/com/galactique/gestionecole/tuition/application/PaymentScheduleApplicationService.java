@@ -132,24 +132,27 @@ public class PaymentScheduleApplicationService {
     public record FeePreview(TuitionFee fee,List<Plan> allowedPlans,UUID selectedPlanId,PaymentScheduleCalculator.Result calculation,boolean approvalRequired,boolean selectionRequired,boolean locked) { }
     public record EnrollmentPreview(UUID studentId,UUID academicYearId,List<FeePreview> fees) { }
     @Transactional(readOnly=true) public EnrollmentPreview preview(UUID school,UUID year,PaymentScheduleCommands.Preview command,EmployeeActor actor) {
-        requireYear(school,year,actor); requireStudent(school,command.studentId());
+        requireYear(school,year,actor);
+        // Élève pas encore enregistré : un identifiant sans dossier ne trouve ni créance ni inscription antérieure.
+        UUID student=command.studentId()==null?new UUID(0,0):command.studentId();
+        if(command.studentId()!=null) { requireStudent(school,student); }
         classes.findByIdAndEstablishmentId(command.schoolClassId(),school).orElseThrow(TuitionNotFoundException::new);
         var selections=selectionMap(command.financialSelections());
-        String type=repository.renewal(school,command.studentId(),new UUID(0,0),year)?"RENEWAL":"NEW";
+        String type=repository.renewal(school,student,new UUID(0,0),year)?"RENEWAL":"NEW";
         List<FeePreview> result=new ArrayList<>();
-        var existingCharges=tuition.findChargesForStudentAndYear(school,command.studentId(),year).stream()
+        var existingCharges=tuition.findChargesForStudentAndYear(school,student,year).stream()
             .collect(Collectors.toMap(StudentFeeCharge::feeId,charge->charge));
         var reopened=repository.closedByEnrollmentCancellation(school,existingCharges.values().stream().map(StudentFeeCharge::id).toList());
         for(var fee:tuition.findFees(school,year)) {
-            if(!fee.enabled() || fee.studentId()!=null && !fee.studentId().equals(command.studentId())
+            if(!fee.enabled() || fee.studentId()!=null && !fee.studentId().equals(student)
                 || !fee.schoolClassIds().isEmpty() && !fee.schoolClassIds().contains(command.schoolClassId())) { continue; }
             var selection=selections.remove(fee.id());
             var existingCharge=existingCharges.get(fee.id());
             // Une créance fermée par une annulation sera recalculée à la réinscription.
-            var frozen=existingCharge==null || reopened.contains(existingCharge.id())?Optional.<Schedule>empty():repository.schedule(school,command.studentId(),existingCharge.id());
+            var frozen=existingCharge==null || reopened.contains(existingCharge.id())?Optional.<Schedule>empty():repository.schedule(school,student,existingCharge.id());
             if(frozen.isPresent()) {
                 manager.validateExistingSelection(frozen.get(),selection);
-                var items=repository.installments(school,command.studentId(),existingCharge.id()).stream()
+                var items=repository.installments(school,student,existingCharge.id()).stream()
                     .filter(item->item.amount().signum()>0).map(item->new PaymentScheduleCalculator.Installment(item.order(),item.label(),item.amount(),
                         item.dueOn(),item.graceEndsOn(),item.requiredAtEnrollment(),item.dateRule()==null?
                             new PaymentPlanTerms.DateRule(PaymentPlanTerms.Anchor.FIXED,item.dueOn(),null):item.dateRule(),item.deposit())).toList();
@@ -158,9 +161,9 @@ public class PaymentScheduleApplicationService {
                 result.add(new FeePreview(fee,appliedPlan,frozen.get().planId(),calculation,false,false,true));
                 continue;
             }
-            var allowedPlans=manager.applicablePlans(school,fee,command.schoolClassId(),command.studentId(),type);
-            boolean selectionRequired=(selection==null || selection.paymentPlanId()==null) && manager.selectionRequired(allowedPlans,command.studentId());
-            Plan plan=selectionRequired?null:manager.choosePlan(school,fee,command.schoolClassId(),command.studentId(),type,selection,true);
+            var allowedPlans=manager.applicablePlans(school,fee,command.schoolClassId(),student,type);
+            boolean selectionRequired=(selection==null || selection.paymentPlanId()==null) && manager.selectionRequired(allowedPlans,student);
+            Plan plan=selectionRequired?null:manager.choosePlan(school,fee,command.schoolClassId(),student,type,selection,true);
             var calculation=selectionRequired?null:manager.calculate(fee,plan,selection,manager.today(school),school,null);
             result.add(new FeePreview(fee,allowedPlans,plan==null?null:plan.id(),calculation,
                 plan!=null && plan.terms().deferralApprovalRequired() && calculation.requiredAtEnrollment().compareTo(calculation.net())<0,selectionRequired,false));

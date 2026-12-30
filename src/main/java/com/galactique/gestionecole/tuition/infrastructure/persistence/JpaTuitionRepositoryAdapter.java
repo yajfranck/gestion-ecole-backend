@@ -86,6 +86,16 @@ public class JpaTuitionRepositoryAdapter implements TuitionRepository {
 	}
 
 	@Override
+	@Transactional
+	public boolean deleteUnusedCharge(UUID chargeId, UUID establishmentId) {
+		chargeRepository.flush();
+		return jdbc.update("DELETE FROM student_fee_charges WHERE id=? AND establishment_id=?"
+			+ " AND NOT EXISTS(SELECT 1 FROM student_payment_schedules s WHERE s.charge_id=student_fee_charges.id)"
+			+ " AND NOT EXISTS(SELECT 1 FROM tuition_payments p WHERE p.charge_id=student_fee_charges.id)"
+			+ " AND NOT EXISTS(SELECT 1 FROM online_payments o WHERE o.charge_id=student_fee_charges.id)", chargeId, establishmentId) > 0;
+	}
+
+	@Override
 	@Transactional(readOnly = true)
 	public java.util.Set<UUID> findChargedStudentIds(UUID feeId) {
 		return chargeRepository.findStudentIdsByFeeId(feeId);

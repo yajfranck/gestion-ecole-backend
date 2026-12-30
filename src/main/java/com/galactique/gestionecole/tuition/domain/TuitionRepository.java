@@ -18,6 +18,8 @@ public interface TuitionRepository {
 	StudentFeeCharge saveCharge(TuitionFee fee, Student student);
 	/** Insère en lot des créances dont l'identifiant et le montant sont déjà fixés. */
 	void saveCharges(List<StudentFeeCharge> charges);
+	/** Supprime une créance que rien n'engage : ni échéancier, ni versement, ni paiement en ligne, ni historique. */
+	boolean deleteUnusedCharge(UUID chargeId, UUID establishmentId);
 	StudentFeeCharge updateChargeAmount(UUID chargeId, BigDecimal amount);
 	List<StudentFeeCharge> findChargesForStudent(UUID establishmentId, UUID studentId);
 	List<StudentFeeCharge> findChargesForStudentAndYear(UUID establishmentId, UUID studentId, UUID academicYearId);
